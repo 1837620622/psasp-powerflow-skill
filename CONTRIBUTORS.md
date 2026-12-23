@@ -30,3 +30,7 @@
 [MATPOWER](https://github.com/MATPOWER/matpower) 的 runpf、[OpenDSS](https://opendss.epri.com/) 的 COM 服务、[PyPowSyBl](https://github.com/powsybl/pypowsybl) 的 [OpenLoadFlow](https://github.com/powsybl/powsybl-open-loadflow) 和 [单线图接口](https://github.com/powsybl/powsybl-diagram) 分别负责各自的计算或出图。发行包不捆绑这些软件。
 
 本项目自行实现作业输入绑定、16 种单位与符号组合交叉核对、原始画面与导出文件分开留存、修改前值校验与反向副本、批量工况复核和跨端点方向比较。提交问题时请附软件版本、命令、错误码和脱敏后的最少字段，勿附真实工程、许可文件或客户截图。
+
+## 1.1.0 接口与维护
+
+本次参考 [Python 标准编码表](https://docs.python.org/3/library/codecs.html)、[MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)、[PyPowSyBl 潮流校验](https://powsybl.readthedocs.io/projects/pypowsybl/en/stable/reference/api/pypowsybl.loadflow.run_validation.html) 和各客户端公开配置说明。[客户端安装](docs/clients.md)与[其他客户端](docs/other-clients.md)列出逐项来源和实测范围。传康Kk 维护实机排错、原生文件收取、端点映射及发布流程。参考项目不对本工具的适配和计算结果背书。

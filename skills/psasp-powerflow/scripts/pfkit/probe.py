@@ -28,6 +28,28 @@ def _family(version):
     return "unknown" if version == "unknown" else "different-file-version"
 
 
+def conflicting_versions(gui, engine):
+    """Compare published version components up to patch, excluding build numbers."""
+    if not all(isinstance(x, str) and re.fullmatch(r"\d+(?:\.\d+){1,3}", x)
+               for x in (gui, engine)):
+        return False
+    return gui.split(".")[:3] != engine.split(".")[:3]
+
+
+def _resources(engine):
+    # Files reported in public community examples. Do not load vendor DLLs
+    # or infer that every release must include these filenames.
+    result = {}
+    for name in ("WMLFRTMsg.dll", "UDCore.dll", "fastdb.dll", "lforDLL.DLL"):
+        candidate = engine.parent / name
+        try:
+            if candidate.is_file() and not candidate.is_symlink() and candidate.resolve() == candidate:
+                result[name] = _metadata(candidate)["file_version"]
+        except (ValueError, OSError, RuntimeError):
+            continue
+    return result
+
+
 def _metadata(path):
     try:
         version = _version(path)
@@ -58,7 +80,10 @@ def _configured(key):
             pinned = os.environ.get("PSASP_LF_SHA256")
             if pinned:
                 check(digest(path) == pinned.lower(), "引擎摘要与本机配置不符")
-        return dict(status="found", **_metadata(path))
+        info = dict(status="found", **_metadata(path))
+        if key == "PSASP_LF_EXE":
+            info["adjacent_dll_versions"] = _resources(path)
+        return info
     except FileNotFoundError:
         return {"status": "not-found"}
     except (OSError, Problem, RuntimeError, ValueError):
@@ -71,7 +96,7 @@ def probe() -> dict:
                   gui={"status": "windows-only"}, engine={"status": "windows-only"},
                   hints=[], mutations_enabled=False, runtime_verified=False,
                   version_hints=["6.x", "7.x", "7.4.1"], installed_family="unknown",
-                  family_conflict=False, exact_version_verified=False)
+                  family_conflict=False, version_conflict=False, exact_version_verified=False)
     if not result["windows"]:
         result["next"] = "可只读检查工程和已有原生结果。运行引擎和操作界面需要已授权的 Windows 主机。"
         return result
@@ -83,6 +108,8 @@ def probe() -> dict:
         result["installed_family"] = families.pop()
     elif len(families) > 1:
         result["family_conflict"] = True
+    result["version_conflict"] = conflicting_versions(
+        result["gui"].get("file_version"), result["engine"].get("file_version"))
     result["mutations_enabled"] = (os.environ.get("PSASP_ALLOW_UI") == "1"
                                    and result["gui"]["status"] == "found")
     if os.environ.get("PSASP_INSTALL_DIR"):

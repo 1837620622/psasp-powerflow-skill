@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from . import audit, native, operations, protocol
-from .common import Problem, check, load, save, table
+from .common import Problem, check, load, save, table, workspace_root
 from .fieldlog import Journal
 from .probe import probe
 
@@ -49,14 +49,25 @@ def selected_folder(path):
     path = Path(path).expanduser()
     check(path.is_absolute() and not str(path).startswith(("\\", "//"))
           and path.parent != path and not path.is_symlink(), "请选择本地作业副本目录")
-    original = path.resolve(strict=True)
-    check(original == path, "不读取重定向或链接目录")
-    if original.is_file() and original.name.upper() in native.INPUTS:
-        original = original.parent
+    if path.name.upper() in native.INPUTS and path.is_file():
+        path = path.parent
+    original = workspace_root(path, create=False)
     check(original.is_dir(), "请选工程目录或 Temp 文件夹")
     info = protocol.detect(original)
     check(info.get("lf_directory") is not None, "请选择只含一份作业的工程或 Temp 目录")
     return original / info["lf_directory"] if info["lf_directory"] != "." else original
+
+
+def _legacy_path(path):
+    """Report old Windows path risks without including any path text."""
+    text = str(path)
+    info = dict(non_ascii=not text.isascii(), long_path=len(text.encode("utf-16-le")) // 2 >= 240)
+    if sys.platform == "win32":
+        try:
+            info["ansi_roundtrip"] = text.encode("mbcs").decode("mbcs") == text
+        except UnicodeError:
+            info["ansi_roundtrip"] = False
+    return info
 
 
 def encoding_evidence(folder):
@@ -136,6 +147,8 @@ def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=
     snap = operations.snapshot(folder, j.folder)
     j.safe["formats"] = encoding_evidence(j.folder / "Temp")
     j.local["input_hash"] = snap["input_hash"]
+    path_info = _legacy_path(j.folder / "native-temp")
+    j.safe["work_path"] = path_info
     j.step("profile")
     cfg = load(profile) if profile is not None else None
     if profile is not None:

@@ -11,9 +11,10 @@ import stat
 
 from .common import digest
 from .desktop import GUIS, _version
+from .probe import ENGINES, conflicting_versions
 
 _GUI = {name.lower() for name in GUIS}
-_ENGINE = {"wmlfrtmsg.exe", "wmlfmsg.exe"}
+_ENGINE = {name.lower() for name in ENGINES}
 _NAMES = _GUI | _ENGINE
 _BINS = ("bin", ".program", "program")
 _LIMIT = 128
@@ -193,13 +194,6 @@ def _resource(path):
     return None
 
 
-def _conflicting(gui_version, engine_version):
-    # A 7.41 resource cannot be silently paired with a 7.4.1 resource.
-    if not (gui_version and engine_version):
-        return False
-    return gui_version.split(".")[:3] != engine_version.split(".")[:3]
-
-
 def discover(extra_roots=()):
     """Find local installations, never changing environment variables or starting programs."""
     roots, explicit, warnings, seen = {}, {}, [], set()
@@ -320,7 +314,7 @@ def discover(extra_roots=()):
                 break
             sources = sorted(images.get(gui, set()) | images.get(engine, set()))
             gv, ev = versions.get(gui), versions.get(engine)
-            conflict = _conflicting(gv, ev)
+            conflict = conflicting_versions(gv, ev)
             matches = (explicit.get("PSASP_UI_EXE", gui) == gui and
                        explicit.get("PSASP_LF_EXE", engine) == engine and
                        (not configured or "PSASP_INSTALL_DIR" in sources))

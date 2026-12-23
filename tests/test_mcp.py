@@ -35,6 +35,10 @@ class MCPTests(unittest.TestCase):
                     self.assertTrue(items["psasp_diagnose"].annotations.readOnlyHint)
                     guide = await client.read_resource("psasp://guide/sop")
                     self.assertIn("PSASP", guide.contents[0].text)
+                    for key, phrase in [("field", "support.zip"), ("api", "psasp_compare"),
+                                        ("powsybl", "OpenLoadFlow")]:
+                        item = await client.read_resource("psasp://guide/" + key)
+                        self.assertIn(phrase, item.contents[0].text)
                     self.assertIn("diagnose_export", {p.name for p in (await client.list_prompts()).prompts})
                     async def invoke(name, **args):
                         r = await client.call_tool("psasp_" + name, args)

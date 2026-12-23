@@ -1,0 +1,1099 @@
+{
+  "components" : [ {
+    "type" : "BUSBAR_SECTION",
+    "size" : {
+      "width" : 0.0,
+      "height" : 0.0
+    },
+    "styleClass" : "sld-busbar-section"
+  }, {
+    "type" : "GENERATOR",
+    "anchorPoints" : [ {
+      "orientation" : "VERTICAL"
+    }, {
+      "orientation" : "VERTICAL"
+    }, {
+      "orientation" : "HORIZONTAL"
+    }, {
+      "orientation" : "HORIZONTAL"
+    } ],
+    "size" : {
+      "width" : 12.0,
+      "height" : 12.0
+    },
+    "styleClass" : "sld-generator"
+  }, {
+    "type" : "ARROW_REACTIVE",
+    "size" : {
+      "width" : 10.0,
+      "height" : 10.0
+    },
+    "transformations" : {
+      "LEFT" : "ROTATION",
+      "RIGHT" : "ROTATION"
+    },
+    "styleClass" : "sld-reactive-power"
+  }, {
+    "type" : "ARROW_ACTIVE",
+    "size" : {
+      "width" : 10.0,
+      "height" : 10.0
+    },
+    "transformations" : {
+      "LEFT" : "ROTATION",
+      "RIGHT" : "ROTATION"
+    },
+    "styleClass" : "sld-active-power"
+  }, {
+    "type" : "LOAD",
+    "anchorPoints" : [ {
+      "orientation" : "VERTICAL"
+    }, {
+      "orientation" : "VERTICAL"
+    } ],
+    "size" : {
+      "width" : 16.0,
+      "height" : 9.0
+    },
+    "transformations" : {
+      "LEFT" : "ROTATION",
+      "RIGHT" : "ROTATION"
+    },
+    "styleClass" : "sld-load"
+  }, {
+    "type" : "NODE",
+    "anchorPoints" : [ {
+      "orientation" : "NONE"
+    } ],
+    "size" : {
+      "width" : 8.0,
+      "height" : 8.0
+    },
+    "styleClass" : "sld-node"
+  }, {
+    "type" : "LINE",
+    "anchorPoints" : [ {
+      "orientation" : "NONE"
+    } ],
+    "size" : {
+      "width" : 0.0,
+      "height" : 0.0
+    }
+  }, {
+    "type" : "BUS_CONNECTION",
+    "anchorPoints" : [ {
+      "orientation" : "VERTICAL"
+    } ],
+    "size" : {
+      "width" : 8.0,
+      "height" : 8.0
+    },
+    "styleClass" : "sld-bus-connection"
+  } ],
+  "nodes" : [ {
+    "id" : "idL2_45_3_45_1_95_ONE",
+    "vid" : "VL2",
+    "nextVId" : "VL3",
+    "componentType" : "LINE",
+    "open" : false,
+    "direction" : "BOTTOM",
+    "vlabel" : false,
+    "equipmentId" : "L2-3-1",
+    "labels" : [ {
+      "id" : "L2-3-1_ONE_S_LABEL",
+      "positionName" : "S_LABEL"
+    } ]
+  }, {
+    "id" : "idINTERNAL_95_VL1_95_B1_45_G",
+    "vid" : "VL1",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B2_95_B2_45_G",
+    "vid" : "VL2",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idL2_45_5_45_1_95_ONE",
+    "vid" : "VL2",
+    "nextVId" : "VL5",
+    "componentType" : "LINE",
+    "open" : false,
+    "direction" : "BOTTOM",
+    "vlabel" : false,
+    "equipmentId" : "L2-5-1",
+    "labels" : [ {
+      "id" : "L2-5-1_ONE_S_LABEL",
+      "positionName" : "S_LABEL"
+    } ]
+  }, {
+    "id" : "idINTERNAL_95_VL1_95_L1_45_5_45_1_95_ONE",
+    "vid" : "VL1",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idL2_45_4_45_1_95_ONE",
+    "vid" : "VL2",
+    "nextVId" : "VL4",
+    "componentType" : "LINE",
+    "open" : false,
+    "direction" : "TOP",
+    "vlabel" : false,
+    "equipmentId" : "L2-4-1",
+    "labels" : [ {
+      "id" : "L2-4-1_ONE_N_LABEL",
+      "positionName" : "N_LABEL"
+    } ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_5_45_1_95_ONE_45_L2_45_5_45_1_95_ONE",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL1_95_L1_45_2_45_1_95_ONE",
+    "vid" : "VL1",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B2_95_L1_45_2_45_1_95_TWO",
+    "vid" : "VL2",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idL1_45_2_45_1_95_ONE",
+    "vid" : "VL1",
+    "nextVId" : "VL2",
+    "componentType" : "LINE",
+    "open" : false,
+    "direction" : "BOTTOM",
+    "vlabel" : false,
+    "equipmentId" : "L1-2-1",
+    "labels" : [ {
+      "id" : "L1-2-1_ONE_S_LABEL",
+      "positionName" : "S_LABEL"
+    } ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L1_45_2_45_1_95_TWO_45_L1_45_2_45_1_95_TWO",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_L3_45_4_45_1_95_ONE_45_L3_45_4_45_1_95_ONE",
+    "vid" : "VL3",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "unescapedId" : "LABEL_VL_VL3",
+    "id" : "idLABEL_95_VL_95_VL3",
+    "vid" : "VL3",
+    "open" : false,
+    "vlabel" : true,
+    "labels" : [ ]
+  }, {
+    "unescapedId" : "LABEL_VL_VL2",
+    "id" : "idLABEL_95_VL_95_VL2",
+    "vid" : "VL2",
+    "open" : false,
+    "vlabel" : true,
+    "labels" : [ ]
+  }, {
+    "unescapedId" : "LABEL_VL_VL1",
+    "id" : "idLABEL_95_VL_95_VL1",
+    "vid" : "VL1",
+    "open" : false,
+    "vlabel" : true,
+    "labels" : [ ]
+  }, {
+    "id" : "idL1_45_5_45_1_95_ONE",
+    "vid" : "VL1",
+    "nextVId" : "VL5",
+    "componentType" : "LINE",
+    "open" : false,
+    "direction" : "TOP",
+    "vlabel" : false,
+    "equipmentId" : "L1-5-1",
+    "labels" : [ {
+      "id" : "L1-5-1_ONE_N_LABEL",
+      "positionName" : "N_LABEL"
+    } ]
+  }, {
+    "id" : "idBUSCO_95_B2_95_B2_45_L",
+    "vid" : "VL2",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B3_95_L3_45_4_45_1_95_ONE",
+    "vid" : "VL3",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_5_45_1_95_ONE_45_L1_45_5_45_1_95_ONE",
+    "vid" : "VL1",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_L2_45_3_45_1_95_TWO_45_L2_45_3_45_1_95_TWO",
+    "vid" : "VL3",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_L_45_B2_45_L",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_L1_45_2_45_1_95_TWO",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idL2_45_3_45_1_95_TWO",
+    "vid" : "VL3",
+    "nextVId" : "VL2",
+    "componentType" : "LINE",
+    "open" : false,
+    "direction" : "TOP",
+    "vlabel" : false,
+    "equipmentId" : "L2-3-1",
+    "labels" : [ {
+      "id" : "L2-3-1_TWO_N_LABEL",
+      "positionName" : "N_LABEL"
+    } ]
+  }, {
+    "id" : "idBUSCO_95_B1_95_B1_45_G",
+    "vid" : "VL1",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B2_95_L2_45_5_45_1_95_ONE",
+    "vid" : "VL2",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_G_45_B3_45_G",
+    "vid" : "VL3",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B2_95_L2_45_4_45_1_95_ONE",
+    "vid" : "VL2",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idB2",
+    "vid" : "VL2",
+    "componentType" : "BUSBAR_SECTION",
+    "open" : false,
+    "vlabel" : false,
+    "equipmentId" : "B2",
+    "labels" : [ {
+      "id" : "B2_NW_LABEL",
+      "positionName" : "NW_LABEL"
+    } ]
+  }, {
+    "id" : "idB2_45_G",
+    "vid" : "VL2",
+    "componentType" : "GENERATOR",
+    "open" : false,
+    "direction" : "BOTTOM",
+    "vlabel" : false,
+    "equipmentId" : "B2-G",
+    "labels" : [ {
+      "id" : "B2-G_S_LABEL",
+      "positionName" : "S_LABEL"
+    } ]
+  }, {
+    "id" : "idB1",
+    "vid" : "VL1",
+    "componentType" : "BUSBAR_SECTION",
+    "open" : false,
+    "vlabel" : false,
+    "equipmentId" : "B1",
+    "labels" : [ {
+      "id" : "B1_NW_LABEL",
+      "positionName" : "NW_LABEL"
+    } ]
+  }, {
+    "id" : "idB3",
+    "vid" : "VL3",
+    "componentType" : "BUSBAR_SECTION",
+    "open" : false,
+    "vlabel" : false,
+    "equipmentId" : "B3",
+    "labels" : [ {
+      "id" : "B3_NW_LABEL",
+      "positionName" : "NW_LABEL"
+    } ]
+  }, {
+    "id" : "idINTERNAL_95_VL3_95_L2_45_3_45_1_95_TWO",
+    "vid" : "VL3",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_2_45_1_95_ONE_45_L1_45_2_45_1_95_ONE",
+    "vid" : "VL1",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idB2_45_L",
+    "vid" : "VL2",
+    "componentType" : "LOAD",
+    "open" : false,
+    "direction" : "TOP",
+    "vlabel" : false,
+    "equipmentId" : "B2-L",
+    "labels" : [ {
+      "id" : "B2-L_N_LABEL",
+      "positionName" : "N_LABEL"
+    } ]
+  }, {
+    "id" : "idINTERNAL_95_VL3_95_B3_45_L",
+    "vid" : "VL3",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B2_95_L2_45_3_45_1_95_ONE",
+    "vid" : "VL2",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_L_45_B3_45_L",
+    "vid" : "VL3",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B1_95_L1_45_5_45_1_95_ONE",
+    "vid" : "VL1",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idB1_45_G",
+    "vid" : "VL1",
+    "componentType" : "GENERATOR",
+    "open" : false,
+    "direction" : "TOP",
+    "vlabel" : false,
+    "equipmentId" : "B1-G",
+    "labels" : [ {
+      "id" : "B1-G_N_LABEL",
+      "positionName" : "N_LABEL"
+    } ]
+  }, {
+    "id" : "idINTERNAL_95_VL3_95_B3_45_G",
+    "vid" : "VL3",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_3_45_1_95_ONE_45_L2_45_3_45_1_95_ONE",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_G_45_B2_45_G",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idB3_45_L",
+    "vid" : "VL3",
+    "componentType" : "LOAD",
+    "open" : false,
+    "direction" : "TOP",
+    "vlabel" : false,
+    "equipmentId" : "B3-L",
+    "labels" : [ {
+      "id" : "B3-L_N_LABEL",
+      "positionName" : "N_LABEL"
+    } ]
+  }, {
+    "id" : "idBUSCO_95_B1_95_L1_45_2_45_1_95_ONE",
+    "vid" : "VL1",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idB3_45_G",
+    "vid" : "VL3",
+    "componentType" : "GENERATOR",
+    "open" : false,
+    "direction" : "BOTTOM",
+    "vlabel" : false,
+    "equipmentId" : "B3-G",
+    "labels" : [ {
+      "id" : "B3-G_S_LABEL",
+      "positionName" : "S_LABEL"
+    } ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_B2_45_G",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B3_95_B3_45_G",
+    "vid" : "VL3",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL1_95_BUSCO_95_B1_95_B1_45_G_45_B1_45_G",
+    "vid" : "VL1",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_B2_45_L",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL3_95_L3_45_4_45_1_95_ONE",
+    "vid" : "VL3",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_4_45_1_95_ONE_45_L2_45_4_45_1_95_ONE",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idL1_45_2_45_1_95_TWO",
+    "vid" : "VL2",
+    "nextVId" : "VL1",
+    "componentType" : "LINE",
+    "open" : false,
+    "direction" : "TOP",
+    "vlabel" : false,
+    "equipmentId" : "L1-2-1",
+    "labels" : [ {
+      "id" : "L1-2-1_TWO_N_LABEL",
+      "positionName" : "N_LABEL"
+    } ]
+  }, {
+    "id" : "idL3_45_4_45_1_95_ONE",
+    "vid" : "VL3",
+    "nextVId" : "VL4",
+    "componentType" : "LINE",
+    "open" : false,
+    "direction" : "BOTTOM",
+    "vlabel" : false,
+    "equipmentId" : "L3-4-1",
+    "labels" : [ {
+      "id" : "L3-4-1_ONE_S_LABEL",
+      "positionName" : "S_LABEL"
+    } ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_L2_45_3_45_1_95_ONE",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_L2_45_5_45_1_95_ONE",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B3_95_L2_45_3_45_1_95_TWO",
+    "vid" : "VL3",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idBUSCO_95_B3_95_B3_45_L",
+    "vid" : "VL3",
+    "componentType" : "BUS_CONNECTION",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  }, {
+    "id" : "idINTERNAL_95_VL2_95_L2_45_4_45_1_95_ONE",
+    "vid" : "VL2",
+    "componentType" : "NODE",
+    "open" : false,
+    "vlabel" : false,
+    "labels" : [ ]
+  } ],
+  "wires" : [ {
+    "id" : "_95_VL2_95_BUSCO_95_B2_95_B2_45_L_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_L_45_B2_45_L",
+    "nodeId1" : "idBUSCO_95_B2_95_B2_45_L",
+    "nodeId2" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_L_45_B2_45_L",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_B3_95_BUSCO_95_B3_95_B3_45_G",
+    "nodeId1" : "idB3",
+    "nodeId2" : "idBUSCO_95_B3_95_B3_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_BUSCO_95_B1_95_L1_45_2_45_1_95_ONE_95_INTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_2_45_1_95_ONE_45_L1_45_2_45_1_95_ONE",
+    "nodeId1" : "idBUSCO_95_B1_95_L1_45_2_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_2_45_1_95_ONE_45_L1_45_2_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_INTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_L_45_B3_45_L_95_INTERNAL_95_VL3_95_B3_45_L",
+    "nodeId1" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_L_45_B3_45_L",
+    "nodeId2" : "idINTERNAL_95_VL3_95_B3_45_L",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_B3_95_BUSCO_95_B3_95_B3_45_L",
+    "nodeId1" : "idB3",
+    "nodeId2" : "idBUSCO_95_B3_95_B3_45_L",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_INTERNAL_95_VL3_95_BUSCO_95_B3_95_L2_45_3_45_1_95_TWO_45_L2_45_3_45_1_95_TWO_95_INTERNAL_95_VL3_95_L2_45_3_45_1_95_TWO",
+    "nodeId1" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_L2_45_3_45_1_95_TWO_45_L2_45_3_45_1_95_TWO",
+    "nodeId2" : "idINTERNAL_95_VL3_95_L2_45_3_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "idL1_45_2_45_1",
+    "nodeId1" : "idL1_45_2_45_1_95_ONE",
+    "nodeId2" : "idL1_45_2_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : true
+  }, {
+    "id" : "_95_VL3_95_INTERNAL_95_VL3_95_L2_45_3_45_1_95_TWO_95_L2_45_3_45_1_95_TWO",
+    "nodeId1" : "idINTERNAL_95_VL3_95_L2_45_3_45_1_95_TWO",
+    "nodeId2" : "idL2_45_3_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_BUSCO_95_B2_95_L2_45_3_45_1_95_ONE_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_3_45_1_95_ONE_45_L2_45_3_45_1_95_ONE",
+    "nodeId1" : "idBUSCO_95_B2_95_L2_45_3_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_3_45_1_95_ONE_45_L2_45_3_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_INTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_G_45_B3_45_G_95_INTERNAL_95_VL3_95_B3_45_G",
+    "nodeId1" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_G_45_B3_45_G",
+    "nodeId2" : "idINTERNAL_95_VL3_95_B3_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_L2_45_5_45_1_95_ONE_95_L2_45_5_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL2_95_L2_45_5_45_1_95_ONE",
+    "nodeId2" : "idL2_45_5_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_INTERNAL_95_VL3_95_B3_45_G_95_B3_45_G",
+    "nodeId1" : "idINTERNAL_95_VL3_95_B3_45_G",
+    "nodeId2" : "idB3_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_B1_95_BUSCO_95_B1_95_B1_45_G",
+    "nodeId1" : "idB1",
+    "nodeId2" : "idBUSCO_95_B1_95_B1_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_L1_45_2_45_1_95_TWO_45_L1_45_2_45_1_95_TWO_95_INTERNAL_95_VL2_95_L1_45_2_45_1_95_TWO",
+    "nodeId1" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L1_45_2_45_1_95_TWO_45_L1_45_2_45_1_95_TWO",
+    "nodeId2" : "idINTERNAL_95_VL2_95_L1_45_2_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_BUSCO_95_B1_95_L1_45_5_45_1_95_ONE_95_INTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_5_45_1_95_ONE_45_L1_45_5_45_1_95_ONE",
+    "nodeId1" : "idBUSCO_95_B1_95_L1_45_5_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_5_45_1_95_ONE_45_L1_45_5_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_BUSCO_95_B2_95_L1_45_2_45_1_95_TWO_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_L1_45_2_45_1_95_TWO_45_L1_45_2_45_1_95_TWO",
+    "nodeId1" : "idBUSCO_95_B2_95_L1_45_2_45_1_95_TWO",
+    "nodeId2" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L1_45_2_45_1_95_TWO_45_L1_45_2_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_5_45_1_95_ONE_45_L2_45_5_45_1_95_ONE_95_INTERNAL_95_VL2_95_L2_45_5_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_5_45_1_95_ONE_45_L2_45_5_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL2_95_L2_45_5_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_BUSCO_95_B3_95_B3_45_L_95_INTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_L_45_B3_45_L",
+    "nodeId1" : "idBUSCO_95_B3_95_B3_45_L",
+    "nodeId2" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_L_45_B3_45_L",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_BUSCO_95_B2_95_B2_45_G_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_G_45_B2_45_G",
+    "nodeId1" : "idBUSCO_95_B2_95_B2_45_G",
+    "nodeId2" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_G_45_B2_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_BUSCO_95_B2_95_L2_45_5_45_1_95_ONE_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_5_45_1_95_ONE_45_L2_45_5_45_1_95_ONE",
+    "nodeId1" : "idBUSCO_95_B2_95_L2_45_5_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_5_45_1_95_ONE_45_L2_45_5_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_INTERNAL_95_VL1_95_BUSCO_95_B1_95_B1_45_G_45_B1_45_G_95_INTERNAL_95_VL1_95_B1_45_G",
+    "nodeId1" : "idINTERNAL_95_VL1_95_BUSCO_95_B1_95_B1_45_G_45_B1_45_G",
+    "nodeId2" : "idINTERNAL_95_VL1_95_B1_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_BUSCO_95_B1_95_B1_45_G_95_INTERNAL_95_VL1_95_BUSCO_95_B1_95_B1_45_G_45_B1_45_G",
+    "nodeId1" : "idBUSCO_95_B1_95_B1_45_G",
+    "nodeId2" : "idINTERNAL_95_VL1_95_BUSCO_95_B1_95_B1_45_G_45_B1_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_3_45_1_95_ONE_45_L2_45_3_45_1_95_ONE_95_INTERNAL_95_VL2_95_L2_45_3_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_3_45_1_95_ONE_45_L2_45_3_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL2_95_L2_45_3_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_L2_45_4_45_1_95_ONE_95_L2_45_4_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL2_95_L2_45_4_45_1_95_ONE",
+    "nodeId2" : "idL2_45_4_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_B2_45_L_95_B2_45_L",
+    "nodeId1" : "idINTERNAL_95_VL2_95_B2_45_L",
+    "nodeId2" : "idB2_45_L",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_B2_95_BUSCO_95_B2_95_L2_45_3_45_1_95_ONE",
+    "nodeId1" : "idB2",
+    "nodeId2" : "idBUSCO_95_B2_95_L2_45_3_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_INTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_5_45_1_95_ONE_45_L1_45_5_45_1_95_ONE_95_INTERNAL_95_VL1_95_L1_45_5_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_5_45_1_95_ONE_45_L1_45_5_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL1_95_L1_45_5_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_BUSCO_95_B3_95_L2_45_3_45_1_95_TWO_95_INTERNAL_95_VL3_95_BUSCO_95_B3_95_L2_45_3_45_1_95_TWO_45_L2_45_3_45_1_95_TWO",
+    "nodeId1" : "idBUSCO_95_B3_95_L2_45_3_45_1_95_TWO",
+    "nodeId2" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_L2_45_3_45_1_95_TWO_45_L2_45_3_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_B3_95_BUSCO_95_B3_95_L3_45_4_45_1_95_ONE",
+    "nodeId1" : "idB3",
+    "nodeId2" : "idBUSCO_95_B3_95_L3_45_4_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_INTERNAL_95_VL3_95_B3_45_L_95_B3_45_L",
+    "nodeId1" : "idINTERNAL_95_VL3_95_B3_45_L",
+    "nodeId2" : "idB3_45_L",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_INTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_2_45_1_95_ONE_45_L1_45_2_45_1_95_ONE_95_INTERNAL_95_VL1_95_L1_45_2_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL1_95_BUSCO_95_B1_95_L1_45_2_45_1_95_ONE_45_L1_45_2_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL1_95_L1_45_2_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_B1_95_BUSCO_95_B1_95_L1_45_5_45_1_95_ONE",
+    "nodeId1" : "idB1",
+    "nodeId2" : "idBUSCO_95_B1_95_L1_45_5_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_INTERNAL_95_VL1_95_B1_45_G_95_B1_45_G",
+    "nodeId1" : "idINTERNAL_95_VL1_95_B1_45_G",
+    "nodeId2" : "idB1_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_L1_45_2_45_1_95_TWO_95_L1_45_2_45_1_95_TWO",
+    "nodeId1" : "idINTERNAL_95_VL2_95_L1_45_2_45_1_95_TWO",
+    "nodeId2" : "idL1_45_2_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_B2_95_BUSCO_95_B2_95_L2_45_4_45_1_95_ONE",
+    "nodeId1" : "idB2",
+    "nodeId2" : "idBUSCO_95_B2_95_L2_45_4_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_B1_95_BUSCO_95_B1_95_L1_45_2_45_1_95_ONE",
+    "nodeId1" : "idB1",
+    "nodeId2" : "idBUSCO_95_B1_95_L1_45_2_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_B2_45_G_95_B2_45_G",
+    "nodeId1" : "idINTERNAL_95_VL2_95_B2_45_G",
+    "nodeId2" : "idB2_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_B2_95_BUSCO_95_B2_95_L2_45_5_45_1_95_ONE",
+    "nodeId1" : "idB2",
+    "nodeId2" : "idBUSCO_95_B2_95_L2_45_5_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_B3_95_BUSCO_95_B3_95_L2_45_3_45_1_95_TWO",
+    "nodeId1" : "idB3",
+    "nodeId2" : "idBUSCO_95_B3_95_L2_45_3_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "idL2_45_3_45_1",
+    "nodeId1" : "idL2_45_3_45_1_95_ONE",
+    "nodeId2" : "idL2_45_3_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : true
+  }, {
+    "id" : "_95_VL1_95_INTERNAL_95_VL1_95_L1_45_2_45_1_95_ONE_95_L1_45_2_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL1_95_L1_45_2_45_1_95_ONE",
+    "nodeId2" : "idL1_45_2_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_L2_45_3_45_1_95_ONE_95_L2_45_3_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL2_95_L2_45_3_45_1_95_ONE",
+    "nodeId2" : "idL2_45_3_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_B2_95_BUSCO_95_B2_95_L1_45_2_45_1_95_TWO",
+    "nodeId1" : "idB2",
+    "nodeId2" : "idBUSCO_95_B2_95_L1_45_2_45_1_95_TWO",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_INTERNAL_95_VL3_95_L3_45_4_45_1_95_ONE_95_L3_45_4_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL3_95_L3_45_4_45_1_95_ONE",
+    "nodeId2" : "idL3_45_4_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_BUSCO_95_B2_95_L2_45_4_45_1_95_ONE_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_4_45_1_95_ONE_45_L2_45_4_45_1_95_ONE",
+    "nodeId1" : "idBUSCO_95_B2_95_L2_45_4_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_4_45_1_95_ONE_45_L2_45_4_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_G_45_B2_45_G_95_INTERNAL_95_VL2_95_B2_45_G",
+    "nodeId1" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_G_45_B2_45_G",
+    "nodeId2" : "idINTERNAL_95_VL2_95_B2_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_INTERNAL_95_VL3_95_BUSCO_95_B3_95_L3_45_4_45_1_95_ONE_45_L3_45_4_45_1_95_ONE_95_INTERNAL_95_VL3_95_L3_45_4_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_L3_45_4_45_1_95_ONE_45_L3_45_4_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL3_95_L3_45_4_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_L_45_B2_45_L_95_INTERNAL_95_VL2_95_B2_45_L",
+    "nodeId1" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_B2_45_L_45_B2_45_L",
+    "nodeId2" : "idINTERNAL_95_VL2_95_B2_45_L",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_B2_95_BUSCO_95_B2_95_B2_45_G",
+    "nodeId1" : "idB2",
+    "nodeId2" : "idBUSCO_95_B2_95_B2_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_BUSCO_95_B3_95_L3_45_4_45_1_95_ONE_95_INTERNAL_95_VL3_95_BUSCO_95_B3_95_L3_45_4_45_1_95_ONE_45_L3_45_4_45_1_95_ONE",
+    "nodeId1" : "idBUSCO_95_B3_95_L3_45_4_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_L3_45_4_45_1_95_ONE_45_L3_45_4_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL3_95_BUSCO_95_B3_95_B3_45_G_95_INTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_G_45_B3_45_G",
+    "nodeId1" : "idBUSCO_95_B3_95_B3_45_G",
+    "nodeId2" : "idINTERNAL_95_VL3_95_BUSCO_95_B3_95_B3_45_G_45_B3_45_G",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL1_95_INTERNAL_95_VL1_95_L1_45_5_45_1_95_ONE_95_L1_45_5_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL1_95_L1_45_5_45_1_95_ONE",
+    "nodeId2" : "idL1_45_5_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_B2_95_BUSCO_95_B2_95_B2_45_L",
+    "nodeId1" : "idB2",
+    "nodeId2" : "idBUSCO_95_B2_95_B2_45_L",
+    "straight" : false,
+    "snakeLine" : false
+  }, {
+    "id" : "_95_VL2_95_INTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_4_45_1_95_ONE_45_L2_45_4_45_1_95_ONE_95_INTERNAL_95_VL2_95_L2_45_4_45_1_95_ONE",
+    "nodeId1" : "idINTERNAL_95_VL2_95_BUSCO_95_B2_95_L2_45_4_45_1_95_ONE_45_L2_45_4_45_1_95_ONE",
+    "nodeId2" : "idINTERNAL_95_VL2_95_L2_45_4_45_1_95_ONE",
+    "straight" : false,
+    "snakeLine" : false
+  } ],
+  "lines" : [ ],
+  "feederInfos" : [ {
+    "id" : "idB3_45_L_95_ARROW_95_REACTIVE",
+    "equipmentId" : "B3-L",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idL2_45_3_45_1_95_TWO_95_ARROW_95_ACTIVE",
+    "equipmentId" : "L2-3-1",
+    "side" : "TWO",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idB3_45_G_95_ARROW_95_REACTIVE",
+    "equipmentId" : "B3-G",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idB3_45_G_95_ARROW_95_ACTIVE",
+    "equipmentId" : "B3-G",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idL1_45_2_45_1_95_TWO_95_ARROW_95_ACTIVE",
+    "equipmentId" : "L1-2-1",
+    "side" : "TWO",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idL2_45_4_45_1_95_ONE_95_ARROW_95_REACTIVE",
+    "equipmentId" : "L2-4-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idL3_45_4_45_1_95_ONE_95_ARROW_95_REACTIVE",
+    "equipmentId" : "L3-4-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idL1_45_2_45_1_95_ONE_95_ARROW_95_REACTIVE",
+    "equipmentId" : "L1-2-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idL1_45_5_45_1_95_ONE_95_ARROW_95_REACTIVE",
+    "equipmentId" : "L1-5-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idL2_45_3_45_1_95_ONE_95_ARROW_95_REACTIVE",
+    "equipmentId" : "L2-3-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idL2_45_3_45_1_95_ONE_95_ARROW_95_ACTIVE",
+    "equipmentId" : "L2-3-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idL2_45_5_45_1_95_ONE_95_ARROW_95_REACTIVE",
+    "equipmentId" : "L2-5-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idL1_45_5_45_1_95_ONE_95_ARROW_95_ACTIVE",
+    "equipmentId" : "L1-5-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idL3_45_4_45_1_95_ONE_95_ARROW_95_ACTIVE",
+    "equipmentId" : "L3-4-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idL2_45_4_45_1_95_ONE_95_ARROW_95_ACTIVE",
+    "equipmentId" : "L2-4-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idB3_45_L_95_ARROW_95_ACTIVE",
+    "equipmentId" : "B3-L",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idB1_45_G_95_ARROW_95_REACTIVE",
+    "equipmentId" : "B1-G",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idB1_45_G_95_ARROW_95_ACTIVE",
+    "equipmentId" : "B1-G",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idL1_45_2_45_1_95_ONE_95_ARROW_95_ACTIVE",
+    "equipmentId" : "L1-2-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idL1_45_2_45_1_95_TWO_95_ARROW_95_REACTIVE",
+    "equipmentId" : "L1-2-1",
+    "side" : "TWO",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idL2_45_5_45_1_95_ONE_95_ARROW_95_ACTIVE",
+    "equipmentId" : "L2-5-1",
+    "side" : "ONE",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idL2_45_3_45_1_95_TWO_95_ARROW_95_REACTIVE",
+    "equipmentId" : "L2-3-1",
+    "side" : "TWO",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idB2_45_L_95_ARROW_95_REACTIVE",
+    "equipmentId" : "B2-L",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idB2_45_L_95_ARROW_95_ACTIVE",
+    "equipmentId" : "B2-L",
+    "componentType" : "ARROW_ACTIVE"
+  }, {
+    "id" : "idB2_45_G_95_ARROW_95_REACTIVE",
+    "equipmentId" : "B2-G",
+    "componentType" : "ARROW_REACTIVE"
+  }, {
+    "id" : "idB2_45_G_95_ARROW_95_ACTIVE",
+    "equipmentId" : "B2-G",
+    "componentType" : "ARROW_ACTIVE"
+  } ],
+  "busInfos" : [ ],
+  "layoutParams" : {
+    "verticalSpaceBus" : 25.0,
+    "horizontalBusPadding" : 20.0,
+    "cellWidth" : 50.0,
+    "externCellHeight" : 250.0,
+    "internCellHeight" : 40.0,
+    "stackHeight" : 30.0,
+    "horizontalSnakeLinePadding" : 20.0,
+    "verticalSnakeLinePadding" : 25.0,
+    "spaceForFeederInfos" : 50.0,
+    "adaptCellHeightToContent" : true,
+    "maxComponentHeight" : 12.0,
+    "minSpaceBetweenComponents" : 15.0,
+    "minExternCellHeight" : 80.0,
+    "voltageLevelPadding" : {
+      "left" : 20.0,
+      "top" : 60.0,
+      "right" : 20.0,
+      "bottom" : 60.0
+    },
+    "diagramPadding" : {
+      "left" : 20.0,
+      "top" : 20.0,
+      "right" : 20.0,
+      "bottom" : 20.0
+    },
+    "busbarsAlignment" : "FIRST",
+    "componentsOnBusbars" : [ "DISCONNECTOR" ],
+    "removeFictitiousSwitchNodes" : false,
+    "zoneLayoutSnakeLinePadding" : 90,
+    "displayTeePointsInVoltageLevels" : false
+  },
+  "svgParams" : {
+    "prefixId" : "",
+    "undefinedValueSymbol" : "—",
+    "languageTag" : "en",
+    "voltageValuePrecision" : 1,
+    "powerValuePrecision" : 0,
+    "angleValuePrecision" : 1,
+    "currentValuePrecision" : 0,
+    "percentageValuePrecision" : 0,
+    "activePowerUnit" : "",
+    "reactivePowerUnit" : "",
+    "currentUnit" : "",
+    "busInfoMargin" : 0.0,
+    "feederInfosIntraMargin" : 10.0,
+    "feederInfosOuterMargin" : 20.0,
+    "feederInfoSymmetry" : false,
+    "busesLegendAdded" : false,
+    "useName" : false,
+    "angleLabelShift" : 15.0,
+    "labelCentered" : false,
+    "labelDiagonal" : false,
+    "busLabelDiagonal" : false,
+    "tooltipEnabled" : false,
+    "svgWidthAndHeightAdded" : true,
+    "cssLocation" : "INSERTED_IN_SVG",
+    "avoidSVGComponentsDuplication" : false,
+    "diagramName" : null,
+    "drawStraightWires" : false,
+    "showGrid" : false,
+    "showInternalNodes" : false,
+    "displayEquipmentNodesLabel" : false,
+    "displayConnectivityNodesId" : false,
+    "unifyVoltageLevelColors" : false
+  }
+}

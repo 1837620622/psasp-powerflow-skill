@@ -41,6 +41,13 @@ class ProtocolTests(unittest.TestCase):
         }.items():
             (self.job / name).write_bytes(body.encode("gb18030"))
 
+    def test_matching_file_release_and_patches(self):
+        self.assertFalse(probe.conflicting_versions("7.4.1.20", "7.4.1.30"))
+        self.assertTrue(probe.conflicting_versions("7.41.0", "7.4.1"))
+        self.assertTrue(probe.conflicting_versions("7.4.1.0", "7.4.2.0"))
+        self.assertFalse(probe.conflicting_versions(None, "7.4.1"))
+        self.assertFalse(probe.conflicting_versions("unknown", "7.4.1"))
+
     def test_resource_number(self):
         self.assertEqual(probe.file_family("6.28.0.7"), "6.x")
         self.assertEqual(probe.file_family("7.4.11"), "7.x")

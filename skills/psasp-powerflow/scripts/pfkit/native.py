@@ -19,7 +19,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from . import textcodec
-from .common import Problem, check, digest, env_path, fingerprint, number, save
+from .probe import ENGINES
+from .common import Problem, check, digest, fingerprint, number, save
 
 # Only data files. Never take executables, libraries, batch files or previous
 # solutions from an uploaded project into the working directory.
@@ -472,8 +473,9 @@ def _executable():
     check(os.name == "nt", "PSASP 原生计算仅支持 Windows，请使用 Windows 或导入已生成的原生结果")
     raw = os.getenv("PSASP_LF_EXE", "")
     check(not raw.startswith(("\\", "//")), "拒绝网络路径")
-    exe = env_path("PSASP_LF_EXE")
-    check(exe and exe.is_file() and exe.name.lower() in ("wmlfrtmsg.exe", "wmlfmsg.exe"),
+    from .discovery import _local
+    exe = _local(raw)
+    check(exe and exe.name.lower() in {name.lower() for name in ENGINES},
           "请在可信主机设置 PSASP_LF_EXE 指向已授权安装目录的 WMLFRTMsg.exe 或 Wmlfmsg.exe")
     check(not str(exe).startswith("\\\\"), "仅允许本机安装路径")
     pinned = os.getenv("PSASP_LF_SHA256")
@@ -537,6 +539,7 @@ def _execute(folder, dest, profile, timeout, expected_hash):
                                   stdout=out, stderr=err, timeout=timeout, check=False,
                                   shell=False)
         log["exit_code"] = proc.returncode
+        log["exit_hex"] = f"0x{proc.returncode & 0xFFFFFFFF:08X}"
         check(proc.returncode == 0, f"原生程序返回 {proc.returncode}，请核查工作目录日志")
         result = read_raw(work) if profile is None else read_result(work, profile)
         current = result["evidence"]["files"]

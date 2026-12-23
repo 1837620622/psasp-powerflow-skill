@@ -8,7 +8,7 @@
 
 ```powershell
 $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
-$work = Join-Path $env:USERPROFILE 'PSASP-Workspace'
+$work = Join-Path $env:USERPROFILE 'PSASP-Work'
 New-Item -ItemType Directory -Force $work | Out-Null
 python scripts/pf.py doctor --root $work
 ```
@@ -71,7 +71,9 @@ Get-PsaspWindowEvidence @{ action = 'list_windows'; application = 'powerfactory'
 
 `controls` 返回标准控件、菜单路径和可用状态。可用 `match` 筛选文字，`offset` 从 0 开始，每次增加 20，菜单和控件分别计数。筛选不会改变用于校验的完整布局。控件没有可读标签时，先用原图核实位置。工具不会主动读取编辑框旧值，截图里仍可能出现可见字段。切换方案或重算前请保留现场。
 
-写入时仅对已授权的 PSASP 操作设置 `PSASP_ALLOW_UI=1`，并在本次 CLI 调用传 `--confirm` 或在工具顶层传 `confirm=true`。完成后关闭写入权限。除 `launch` 外，写入都要指定活动窗口的 `hwnd` 和最新 `token`。令牌有效期 300 秒，绑定窗口、进程、布局、可读标签和菜单。截图可以带令牌校验。图层内容或未读字段变化时令牌可能仍然有效，请同时核对实际作业。
+批量计算、读表或收图时保持窗口写入关闭。普通截图可用 `psasp_window`。需要处理只有图形界面才能完成的步骤时，先 `psasp_observe`，用 `psasp_figure` 查看本轮原图。优先用控件和命令。只能按原图单击时，`psasp_act` 的 `space` 与所看图一致，`view` 对应裁图，`window` 对应整窗。坐标来自原图物理像素。动作前若图像变化会拒绝坐标操作。每次观察只能消费一次，动作后重新查看截图，遇到超时先核实现场，禁止自动重复点击。
+
+所有 CLI 写操作在选项文件中填 `fallback_reason`，MCP 的 `psasp_operate`、`psasp_invoke`、`psasp_act` 在顶层填写。按实际情况选择 `no_native_interface`（没有原生接口）、`dialog_only`（仅对话框支持）或 `manual_recovery`（人工恢复）。写入时仅对已授权的 PSASP 操作设置 `PSASP_ALLOW_UI=1`，并在本次 CLI 调用传 `--confirm` 或在工具顶层传 `confirm=true`。完成后关闭写入权限。除 `launch` 外，写入都要指定活动窗口的 `hwnd` 和最新 `token`。令牌有效期 300 秒，绑定窗口、进程、布局、可读标签和菜单。截图可以带令牌校验。图层内容或未读字段变化时令牌可能仍然有效，请同时核对实际作业。
 
 | action | 额外参数和行为 |
 | --- | --- |

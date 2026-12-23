@@ -61,3 +61,7 @@ SOFTWARE.
 [openpyxl](https://pypi.org/project/openpyxl/) 与 [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 由使用者安装。MATPOWER、GNU Octave、MATLAB、EPRI OpenDSS、pywin32 与 PowSyBl 按需要单独配置。发布包不含这些程序及其安装包。
 
 仓库 docs/media/ieee14-vl4.svg 由 [PyPowSyBl](https://github.com/powsybl/pypowsybl) 1.16.1 调用 [PowSyBl Diagram](https://github.com/powsybl/powsybl-diagram) 在 IEEE 14 节点网络上导出。原始图及内嵌样式保留上游署名和许可，相关部分遵循 [EPL-2.0](https://www.eclipse.org/legal/epl-2.0/)。配套 JSON 标明计算引擎、算例与图文件摘要。
+
+[Pillow](https://python-pillow.github.io/) 用于只读校验原始位图，遵循其 [HPND 许可](https://github.com/python-pillow/Pillow/blob/main/LICENSE)。[PyPowSyBl 1.16.1](https://pypi.org/project/pypowsybl/1.16.1/) 为选装依赖。安装器从配置的包源获取依赖，发行包不包含上述库的副本。
+
+仓库中 `docs/media/ieee14-s1-s3.svg` 和同名 JSON 由 PowSyBl Diagram 通过 PyPowSyBl 1.16.1 多站单线图接口直接导出。图形、样式和元数据保留上游权利声明，适用同一份 EPL-2.0 许可。
