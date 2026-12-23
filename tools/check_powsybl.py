@@ -1,4 +1,4 @@
-"""Solve IEEE 14 in OpenLoadFlow and match both VL4 diagrams to the raw terminal data."""
+"""Exercise real OpenLoadFlow, native validation, SLD, NAD and XIIDM limit checks."""
 import csv
 import json
 import math
@@ -53,10 +53,63 @@ def verify_diagram(path, values):
     return seen
 
 
+def verify_checks(dest, result):
+    checks = result["validation"]
+    check(checks["native_valid"] and checks["bus-balance"] == {"rows": 14, "failed": 0}
+          and checks["branch-flows"] == {"rows": 20, "failed": 0},
+          "IEEE14 native balance or branch validation failed")
+    check(checks["terminal_count"] == 40 and not checks["mapping_errors"],
+          "Not all line and transformer ends match the network topology")
+    check(checks["incomplete_voltage_checks"] == 14 and checks["incomplete_current_checks"] == 40,
+          "IEEE14 missing limits should remain unassessed")
+    check(result["voltage_levels"] == 14 and "VL5" in result["voltage_level_ids"],
+          "Voltage level inventory incomplete")
+    check([(d["kind"], d["container"]) for d in result["diagrams"]] ==
+          [("SLD", "VL4"), ("SLD", "VL5"), ("NAD", None)], "Unexpected SVG inventory")
+    for record in result["diagrams"]:
+        check(digest(dest / record["file"]) == record["sha256"], "SVG hash mismatch")
+    nad = ET.parse(dest / "network-area.svg")
+    for name, expected in (("nad-vl-nodes", 14), ("nad-branch-edges", 20)):
+        group = nad.find(".//{*}g[@class='" + name + "']")
+        check(group is not None and len(group) == expected, "Invalid NAD group " + name)
+
+
+def verify_xiidm_limits(folder):
+    # Adjust two limits on a fresh copy of the official tutorial example so the
+    # comparison has known positive cases. Re-import and solve the actual XIIDM.
+    import pypowsybl as pp
+    example = pp.network.create_eurostag_tutorial_example1_network()
+    example.update_voltage_levels(id="VLHV1", low_voltage_limit=410.)
+    example.update_loading_limits(element_id="NHV1_NHV2_1", side="ONE", type="CURRENT",
+                                      acceptable_duration=-1, group_name="DEFAULT", value=400.)
+    source = folder / "modified-tutorial.xiidm"
+    source.write_text(example.save_to_string("XIIDM"), encoding="utf-8")
+    dest = folder / "tutorial-limits"
+    dest.mkdir()
+    result = run(source, dest, {"checks": True})
+    c = result["validation"]
+    check(result["input_hash"] == digest(source) and not result["diagrams"], "XIIDM identity lost")
+    check(c["native_valid"] and c["voltage_violations"] == c["current_violations"] == 1,
+          "Unexpected tutorial voltage or current assessment")
+    with (dest / "terminal-checks.csv").open(encoding="utf-8-sig", newline="") as stream:
+        hits = [(r["id"], r["side"]) for r in csv.DictReader(stream) if r["status"] == "over"]
+    check(hits == [("NHV1_NHV2_1", "ONE")], "A limit was associated with the wrong end")
+    with (dest / "voltage-checks.csv").open(encoding="utf-8-sig", newline="") as stream:
+        hits = [r["voltage_level"] for r in csv.DictReader(stream) if r["status"] == "low"]
+    check(hits == ["VLHV1"], "Wrong voltage level on the low-voltage alarm")
+
+
 if __name__ == "__main__":
     dest = Path("out/powsybl")
     dest.mkdir(exist_ok=False, parents=True)
-    result = run(None, dest, {})
+    result = run(None, dest, {"checks": True, "containers": ["VL4", "VL5"], "nad": True})
+    verify_checks(dest, result)
+    verify_xiidm_limits(dest)
+    dc = dest / "ieee14-dc"
+    dc.mkdir()
+    dc_result = run(None, dc, {"method": "dc", "container": None})
+    check(dc_result["converged"] and dc_result["validation"] is None
+          and not dc_result["diagrams"], "DC case incorrectly used AC post-processing")
     check(result["buses"] == 14 and result["converged"], "IEEE14 did not solve")
     expected = terminal_values(dest)
     actual = verify_diagram(dest / "single-line.svg", expected)

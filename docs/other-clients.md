@@ -1,6 +1,6 @@
 # 在其他客户端连接本机 PSASP
 
-按[安装说明](clients.md)准备好本机工作区，打开其中的 `client-configs`。安装器只在这个目录生成下表列出的接入文件，不会替这些客户端改用户设置。若遇到同名文件且内容不同，原件保留，新文件名会加一段摘要。以安装输出 `client_configs` 列出的实际路径为准。
+Windows 完整解压后双击 `01-install.cmd`，Linux 在解压目录执行 `sh 01-install.sh`。按[安装说明](clients.md)准备好本机工作区，打开其中的 `client-configs`。下表这些客户端都需要手动接入，安装器只生成配置文件。遇到同名文件且内容不同时，原件保留，新文件名会加一段摘要。以安装输出 `client_configs` 列出的实际路径为准。
 
 本地 MCP 通过标准输入输出（stdio）连接。解释器、`mcp_server.py` 和工作区都要在启动服务的电脑上存在。打开所选客户端的原配置，只合并 `psasp-powerflow` 这一项，保留其他服务、权限、环境变量和注释。若已有同名服务，请先对比解释器、脚本和工作区，避免把其他项目指向这份数据。每台电脑都应单独生成配置。
 
@@ -17,7 +17,7 @@
 | [VS Code](https://code.visualstudio.com/docs/agent-customization/mcp-servers) | 本地 stdio 配置 | 从 `vscode-mcp.json` 取 `servers` 条目合入 `.vscode/mcp.json` |
 | 其他客户端 | 按格式手动接入 | 明确支持 `mcpServers`、`command` 和 `args` 时用 `mcpServers.json`。只有远程 HTTP 接口的客户端不能直接填本机脚本地址 |
 
-表中列的是按官方格式生成的配置。已检查配置结构和本地 CLI 参数，未逐款完成客户端连接及 Windows 真机验收。连接后先让客户端调用 `psasp_doctor`，然后让它检查已知副本，例如用 `psasp_scan` 核对 `Job` 目录。核对返回的软件版本、可用模块和作业路径后再继续。能看到工具列表只说明连接成功。
+表中的配置按各家官方格式生成。已逐项解析本包导出的 9 份 JSON、JSONC 和 YAML 文件，核对其中的 MCP 解释器、脚本及工作区参数与 Linux 上 Codex CLI 实际读回的启动参数一致。尚未在表中每款客户端里完成连接验收。接入后请先调用 `psasp_doctor`，再用 `psasp_scan` 核对 `Job` 目录。能看到工具列表无法证明软件授权或作业已经核实。
 
 如果希望客户端也能读取操作说明，可把已安装的整个 `psasp-powerflow` 技能目录放在受信任项目的 `.agents/skills/` 下，保留脚本和参考资料，已有同名目录先核对。官方技能说明见 [Cursor](https://cursor.com/docs/context/skills)、[Devin](https://docs.devin.ai/desktop/devin-local/customizations)、[Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)、[OpenCode](https://opencode.ai/docs/skills/) 和 [DSH](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md)。按授权范围使用，避免将本机路径、凭据或工程随仓库公开。
 
@@ -34,6 +34,8 @@ dsh web --patch "$PWD/client-configs/dsh-mcp.yaml"
 ## 没有 MCP 时
 
 打开 `local-cli.md`，直接复制符合当前终端的 `doctor` 命令。确认环境后，把 `Job`、`Job/Temp` 换成真实相对目录，再运行 `scan`、`temp`。可执行本地进程的宿主也可读取 `cli-argv.json`，将所需动作的数组作为进程参数传入，禁用 shell，保留每个元素的边界。数组中的 `mcp_stdio` 专用于 MCP 宿主。核查报告时将 `runs/RUN` 换成实际返回的运行目录。
+
+Linux 环境中要保留虚拟环境里的 `bin/python` 软链接。Windows 路径里有中文、空格或不同盘符时，保留原来的绝对路径和参数分隔。换电脑或把工作区移到另一块盘后，重新生成接入文件，再对照客户端现有设置逐项更新。
 
 ## 远程会话怎么接力
 

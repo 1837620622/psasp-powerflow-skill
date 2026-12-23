@@ -121,7 +121,8 @@ def capture_export(path, dest, since_ns, seconds):
     previous, deadline = None, time.monotonic() + seconds
     while time.monotonic() < deadline:
         if path.exists():
-            check(path.is_file() and not path.is_symlink() and path.resolve() == path,
+            check(path.is_file() and not path.is_symlink() and path.resolve() == path
+                  and path.lstat().st_nlink == 1,
                   "目标必须为普通文件")
             st = path.stat()
             check(st.st_size <= 64_000_000, "文件太大")
@@ -131,7 +132,11 @@ def capture_export(path, dest, since_ns, seconds):
                 blob = path.read_bytes()
                 check(len(blob) == st.st_size and path.stat().st_mtime_ns == st.st_mtime_ns,
                       "软件仍在写入，请稍后核对")
-                _signature(ext, blob)
+                from .deliver import _check_content, _DRAWINGS
+                if ext in _DRAWINGS:
+                    _check_content(ext, blob)
+                else:
+                    _signature(ext, blob)
                 copy = dest / ("export" + ext)
                 with copy.open("xb") as stream:
                     stream.write(blob)

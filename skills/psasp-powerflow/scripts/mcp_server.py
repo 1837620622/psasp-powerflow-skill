@@ -123,9 +123,12 @@ def server(root):
         return svc.call("audit", run, other=exported, options=mapping)
 
     @app.tool(annotations=NEW)
-    def psasp_compare(left: str, right: str) -> dict[str, Any]:
-        """Compare two sealed runs by stable IDs, accounting for interchanged branch ends."""
-        return svc.call("diff", left, other=right)
+    def psasp_compare(left: str, right: str, mapping: dict | None = None) -> dict[str, Any]:
+        """Compare sealed PSASP results. For a PowSyBl AC right side supply explicit bus and branch
+        maps, a reference bus and absolute kV, deg, MW, Mvar tolerances. Never infers equivalence."""
+        if mapping is not None:
+            check(mapping, "不能使用空映射")
+        return svc.call("diff", left, other=right, options=mapping)
 
     @app.tool(annotations=READ)
     def psasp_verify(run: str) -> dict[str, Any]:

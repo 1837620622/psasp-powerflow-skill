@@ -1,0 +1,88 @@
+"""Option boundaries and optional integration tests. No substitute network or solver."""
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "skills" / "psasp-powerflow" / "scripts"))
+from pfkit import powsybl
+from pfkit.common import Problem, digest, load
+from pfkit.service import Service
+
+
+class PowSyBlOptions(unittest.TestCase):
+    def test_old_options(self):
+        self.assertEqual(powsybl._options({}, True), ("ac", ["VL4"], .01))
+        self.assertEqual(powsybl._options({}, False)[1], [])
+        self.assertEqual(powsybl._options({"container": None, "nad": True}, True)[1], [])
+        self.assertEqual(powsybl._options({"container": "站 甲"}, False)[1], ["站 甲"])
+
+    def test_closed_parameters(self):
+        for options in ({"nad": 1}, {"checks": "false"}, {"checks": True, "method": "dc"},
+                        {"method": "opf"}, {"container": "VL4", "containers": ["VL5"]},
+                        {"containers": []}, {"containers": "all"}, {"containers": ["VL1"] * 2},
+                        {"containers": ["  "]}, {"containers": ["VL1", None]},
+                        {"containers": [str(i) for i in range(21)]}, {"container": "x\ny"},
+                        {"validation_threshold": .1}, {"checks": True, "validation_threshold": 0},
+                        {"checks": True, "validation_threshold": float("nan")},
+                        {"checks": True, "validation_threshold": True}, {"output": "../file.svg"}):
+            with self.subTest(options=options), self.assertRaises(Problem):
+                powsybl._options(options, True)
+
+    def test_no_external_references(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "不受信任.xiidm"
+            for xml in ('<!DOCTYPE network><network/>', '<other/>',
+                        '<network xmlns:e="http://www.w3.org/2001/XInclude"><e:include/></network>'):
+                path.write_text(xml, encoding="utf-8")
+                with self.assertRaises(Problem):
+                    powsybl.run(path, Path(d), {})
+            self.assertEqual(list(Path(d).iterdir()), [path])
+
+
+@unittest.skipUnless(importlib.util.find_spec("pypowsybl"), "requires actual PyPowSyBl")
+class NativeIntegration(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.service = Service(Path(tmp.name) / "原生试验")
+
+    def solve(self, options):
+        result = self.service.call("bridge", engine="powsybl", options=options, confirm=True)
+        self.assertTrue(self.service.call("verify", result["run"])["ok"])
+        self.assertEqual(result["source"], "powsybl-native")
+        return result, self.service.resolve(result["run"])
+
+    def test_legacy_diagram_and_default_inventory(self):
+        result, folder = self.solve({})
+        self.assertEqual(result["container"], "VL4")
+        self.assertEqual(result["diagram_sha256"], digest(folder / "single-line.svg"))
+        self.assertEqual(result["voltage_levels"], 14)
+        self.assertIn("S4", result["substation_ids"])
+
+    def test_ac_native_validation_and_multi_diagram(self):
+        result, folder = self.solve(dict(nad=True, checks=True, containers=["VL4", "VL5"]))
+        self.assertEqual(len(result["diagrams"]), 3)
+        self.assertEqual(result["validation"], load(folder / "validation.json"))
+        self.assertTrue(result["validation"]["native_valid"])
+        self.assertEqual(result["validation"]["incomplete_voltage_checks"], 14)
+        self.assertEqual(result["validation"]["incomplete_current_checks"], 40)
+        for item in result["diagrams"]:
+            self.assertEqual(digest(folder / item["file"]), item["sha256"])
+
+    def test_strict_validation_is_separate_from_convergence(self):
+        result, _ = self.solve(dict(checks=True, container=None, validation_threshold=1e-8))
+        self.assertTrue(result["converged"])
+        self.assertFalse(result["validation"]["native_valid"])
+        self.assertGreater(result["validation"]["bus-balance"]["failed"], 0)
+
+    def test_no_fallback_on_unknown_container(self):
+        with self.assertRaises(Problem):
+            self.solve({"containers": ["VL4", "../missing"]})
+        self.assertFalse(list(self.service.root.rglob("*.svg")))
+
+
+if __name__ == "__main__":
+    unittest.main()
