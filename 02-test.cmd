@@ -1,6 +1,8 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
+set "PYTHONNOUSERSITE=1"
 set "PYTHONPATH="
 set "PYTHONHOME="
 set "PSASP_PY=%LOCALAPPDATA%\PSASP-Powerflow\venv\Scripts\python.exe"

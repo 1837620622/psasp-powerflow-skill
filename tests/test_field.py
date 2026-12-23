@@ -47,6 +47,16 @@ class FieldChecks(unittest.TestCase):
         with self.assertRaises(Problem):
             field.selected_folder(self.job.parent)
 
+    def test_discovery_does_not_claim_a_solver_run(self):
+        for success in (True, False):
+            j = Journal(self.root)
+            j.safe.update(discovery_only=True, ok=success)
+            receipt = j.finish()
+            status = (j.folder / "检查结果.txt").read_text(encoding="utf-8-sig")
+            self.assertIn("安装检查通过，未执行原生计算" if success else "安装检查未通过", status)
+            self.assertNotIn("实机检查通过", status)
+            self.assertFalse(receipt["native_tested"])
+
     def test_share_contains_no_local_values(self):
         j = Journal(self.root)
         j.step("native")

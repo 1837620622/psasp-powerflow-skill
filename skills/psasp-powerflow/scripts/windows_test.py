@@ -97,6 +97,7 @@ def main():
     try:
         check(sys.platform == "win32", "实机检查要求 Windows")
         j.step("discovery")
+        j.safe["discovery_only"] = args.check_only
         if not args.rebind and not args.install_dir:
             binding.restore(work)
         choice = installation(args, quiet or args.check_only)
@@ -106,7 +107,7 @@ def main():
         print("计算", choice["engine"], choice["engine_version"])
         if args.check_only:
             print("只检查安装，不启动任何程序。")
-            j.safe["discovery_only"] = True
+            j.safe["ok"] = True
         else:
             j.step("project")
             folder = get_case(work, choice, args, quiet)
@@ -148,8 +149,6 @@ def main():
             os.startfile(str(j.folder))
         except OSError:
             pass
-    if args.check_only and result.get("discovery_only"):
-        return 0
     return 0 if result["ok"] else 2
 
 

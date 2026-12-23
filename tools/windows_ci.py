@@ -33,7 +33,7 @@ def main():
         env = dict(os.environ, PSASP_NONINTERACTIVE="1", PSASP_WORKSPACE=str(work),
                    HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(local),
                    CODEX_HOME=str(home / ".codex"), CLAUDE_CONFIG_DIR=str(home / ".claude"),
-                   PYTHONUTF8="1")
+                   PYTHONUTF8="1", PYTHONIOENCODING="ascii")
         app = local / "PSASP-Powerflow"
 
         def launch(entry, *args, expected=0):
@@ -55,7 +55,15 @@ def main():
         check(not list(home.rglob("psasp-backups")), "unexpected second backup")
         servers = json.loads(target.read_text("utf-8"))["mcpServers"]
         check(servers["other"]["command"] == "untouched", "lost unrelated config")
-        check(servers["psasp-powerflow"]["args"][-1] == str(work), "workspace differs")
+        # Windows TEMP can be given as an 8.3 name. Check the actual directory
+        # and the complete launch chain, independently of its path spelling.
+        server = servers["psasp-powerflow"]
+        script, option, directory = server["args"]
+        check(Path(server["command"]).samefile(app / "venv/Scripts/python.exe"), "interpreter differs")
+        check(Path(script).samefile(home / ".gemini/config/skills/psasp-powerflow/scripts/mcp_server.py"),
+              "server differs")
+        check(option == "--root" and Path(directory).is_absolute() and Path(directory).samefile(work),
+              "workspace differs")
         check((work / "client-configs/mcpServers.json").is_file(), "missing MCP templates")
         launch("02-test.cmd", "--check-only", expected=2)
         launch("02-test.cmd", expected=2)

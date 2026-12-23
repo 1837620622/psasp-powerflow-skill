@@ -96,7 +96,11 @@ class Journal:
         report = dict(self.safe, **self.local)
         save(self.folder / "report.json", report)
         save(self.folder / "support.json", self.safe)
-        lines = ["PSASP Powerflow " + VERSION, "实机检查通过" if self.safe["ok"] else "存在未完成的检查",
+        if self.safe.get("discovery_only"):
+            status = "安装检查通过，未执行原生计算" if self.safe["ok"] else "安装检查未通过"
+        else:
+            status = "实机检查通过" if self.safe["ok"] else "存在未完成的检查"
+        lines = ["PSASP Powerflow " + VERSION, status,
                  "原生潮流完成校验 " + str(self.safe["native_tested"]),
                  "获得原始输出表 " + str(self.safe["raw_export"]),
                  "已按校准配置换算 " + str(self.safe["calibrated"]),
