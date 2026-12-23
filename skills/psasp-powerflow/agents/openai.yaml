@@ -1,0 +1,4 @@
+interface:
+  display_name: "PSASP 潮流仿真与出图"
+  short_description: "检查潮流结果，运行原生或独立仿真，核对功率方向并导出潮流分布图"
+  default_prompt: "使用 $psasp-powerflow 检查这份工程，验证潮流收敛、导出数据与图上的功率方向。"

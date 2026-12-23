@@ -1,0 +1,31 @@
+# 对照导出表
+
+只选一份已核实的原生导入结果或独立计算结果作为基准，记下来源。比较之前核实时间、工况、系统基准、ID、方向和单位。已有可用结果的目录应有 `result.json`、`manifest.json`。在工作区创建 `mapping.json`，按实际标题逐项填写。
+
+```json
+{
+  "table": "buses",
+  "key": "id",
+  "sheet": "潮流母线",
+  "header": 2,
+  "id_column": "节点编号",
+  "columns": {"vm": "电压百分值", "deg": "相角"},
+  "scale": {"vm": 0.01},
+  "decimals": {"vm": 2, "deg": 3},
+  "atol": 0.00001
+}
+```
+
+```bash
+python scripts/pf.py audit runs/RUN --root work --other exported.xlsx --options mapping.json
+python scripts/pf.py diff runs/RUN --root work --other runs/RUN2
+```
+
+- CSV、TSV 或单工作表 XLSX 可省略 sheet。header 从 1 起，key 可用唯一 id 或 name。母线可选 vm、deg、kv、pd、qd、pg、qg。支路选 branches，使用 pi、qi、pj、qj、loss、load_pct。空值、公式、重复和遗漏会影响判定。源表的原始百分比数值若已为 1.02，省略 0.01 换算。
+- 导出数值乘 scale 后比较。容差取 atol 和末位半单位乘换算系数绝对值的较大者。只在表的输出精度明确时指定 decimals。
+- MATCH 表示本次映射字段通过。EMPTY 表示缺少有效数据。ALL_ZERO、ZERO_COLUMN、PARTIAL_ZERO 分别提示全表所选量、某整列或部分值出现异常零。MISMATCH 包括缺项和其他差异。检查 summary.json 与存在时的 issues.csv。核对状态不能直接推出软件故障。
+- diff 对比两个封存结果。支路编号相同且起止母线恰好互换时对调两端量，按流入支路为正的定义比较，不取绝对值。相角参考不一致时应先处理基准。
+
+对关闭并复制后的数据库，可运行 `database db --root work`，只读取固定行布局的 MYD 候选表。支持 cdb_bus、cdb_acline、cdb_trans_2w、cdb_generat、cdb_load。核对行数、名称、标称电压、单位和本机报表后方可引用。跳过未知表，不能据此判断最后一次潮流结果。任何原始数据库、现场截图、业务文件和运行输出都应留在受控工作区。
+
+随包 assets/options/audit.json 对应 results.xlsx 的 Buses 工作表，audit-csv.json 对应 buses.csv。虚拟星点没有额定电压、两侧 kV 也为空时，该单元格会列入 excluded_virtual_kv 并从应核项数中扣除。若导出文件给它写入了 0 或任意实数则告警。CLI 正常完成返回 0，参数或运行失败返回 1，核对不通过返回 2。读取 JSON 中的 status 和 issues 判断原因。

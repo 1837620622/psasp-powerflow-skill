@@ -1,0 +1,70 @@
+# 7.4.1 候选接口与导出清零排查
+
+运行原生引擎需要已授权的 Windows 安装。目录诊断、导入结果、改卡副本可在 Windows、macOS、Linux 上运行。适配目标是普通交流潮流。文件名和版本号只能筛选候选安装。本包使用合成数据和模拟进程测试，没有在厂商 7.4.1 环境上完成验收，也没有附带厂商软件或算例。不同补丁或其他作业生成的卡片可能不兼容。
+
+## 先保住现场
+
+若界面还有数值，先保存作业名、系统基准、结果截图、导出文件，等写盘完成后把该作业的整个 Temp 复制到工作区并保留文件时间。切换作业、再次计算、点清空之前先做这一份。把示例中的 work、Temp 换成自己的目录，在技能根目录执行。
+
+```bash
+python scripts/pf.py temp Temp --root work
+python scripts/pf.py import Temp --root work --profile native-profile.json --render
+```
+
+先看 temp 返回的 issues、warnings、case、trace、input_hash。ready_to_run 只代表通过输入结构初筛，缺少结果仍可为真。ok 通过也只说明已知的结构和时效检查通过。卡片存在且正常、导出表为零时，再用 audit 查导出列、作业、单位与匹配关系。若卡片缺失、时间冲突或求解失败，需要从保留的输入重新计算。工具不能还原已经被覆盖的数值。停运、空载、孤立母线也可能出现零，先在界面确认。
+
+从 assets/native-profile.json 复制配置到 work 并逐项校准。示例只代表一种布局。建议用一条明显有损的支路，核对两端有功、无功和损耗，再核对一条母线的相角、电压与发电机功率。
+
+| 配置项 | 与界面或厂商资料核对的内容 |
+| --- | --- |
+| base_mva | 系统容量基准，必须与 LF.L0 一致 |
+| voltage、angle | LF.LP1 为 pu 或 kV，相角为 deg 或 rad。星点无基准电压时只接受 pu |
+| power | pu 乘系统容量换算，MW 表示 P、Q 已是 MW、Mvar |
+| j_end | injection 表示两端均以流入支路为正。through 表示 J 端沿 I 到 J 方向为正，读入后 J 端 P、Q 同时变号 |
+| expected_case、expected_input_hash | 可选，限定作业名和输入指纹。建议从已核实且留档的输入取得 |
+| max_age_hours | 默认 168，归档须核对时效再调整。调整后仍检查输入先后和结果时间跨度 |
+| require_trace | 模板为 true，要求能核对末次失配。省略或 false 时缺失轨迹会警告，已有末次失配超限仍拒绝 |
+| vmin、vmax、title | 可选的统一电压告警界限和图名，限值单位 pu |
+
+### 识别的文本前缀
+
+逗号分隔，允许行尾逗号、单引号名称及 D 指数，优先 UTF-8，失败后尝试 GB18030。列号从 1 开始。导入前需核实本机生成的布局。
+
+| 文件 | 实际读取的字段 |
+| --- | --- |
+| LF.L0 | 第 1 行母线、线路、变压器行数，第 2 行第 1、4 列为容量和容差。末行可为作业编号、名称 |
+| LF.L1 | 每条非空记录依次编号，前两列为母线名与基准 kV |
+| LF.L2、LF.L3 | 投运标志 1 或 0、I、J、回路号。负编号只用作变压器星点。线路第 14 列按 kA，变压器第 18 列按 MVA。缺失或非正不算负载率 |
+| LF.CAL | 支持首行两个数值标志 1,0，其他组合未确认。若次行前两列可拼成 14 位日期时间则核对文件时间 |
+| LFCAL.LIS、LFREPORT.LIS | 识别部分失败信息。前者支持三列序号、母线、最大失配 pu |
+| LF.LP1 | 母线编号、电压幅值、相角 |
+| LF.LP2、LF.LP3 | I、J、回路号、Pi、Qi、Pj、Qj，必须与在运支路端点顺序和回路号一致。相同端点的并联元件单列 |
+| LF.LP5、LF.LP6 | 可选，依次为母线、Pg、Qg 和母线、负荷号、Pl、Ql。无记录保留 null。同母线多机未适配。若机组号插在 Pg 前，该布局不适用 |
+
+超过单文件 48 MiB、总计 160 MiB、结果时间跨度超过 5 分钟、有效结果早于本轮输入、卡片重复、非有限值、电压非正、跨节点潮流全零、有功支路损耗小于 −0.00001 MW 等均暂停导入。复制文件会改变时间戳，文件时间和 SHA-256 不能单独证明卡片属于同一个作业。导入状态基于文件证据，不代替全网功率平衡校验。模型可转换时，用 [cards.md](cards.md) 做独立复算。
+
+## 在本机重新计算
+
+在同一 PowerShell 会话设置可信安装目录中计算程序的绝对路径。支持候选名 WMLFRTMsg.exe、Wmlfmsg.exe。如已有独立核实的 SHA-256，可用 PSASP_LF_SHA256 锁定。不要从外来工程包启动任何程序。
+
+```powershell
+$env:PSASP_LF_EXE = 'D:\Apps\PSASP7\WMLFRTMsg.exe'
+python scripts/pf.py doctor
+python scripts/pf.py native Temp --root work --profile native-profile.json --confirm
+```
+
+只把 LF.L0 至 LF.L7、LF.NL4、LF.ML4 白名单输入复制到新建的 native-temp 子目录。非空的直流卡不受支持。命令不经 shell，不加参数，不继承旧结果文件。退出码为零后仍检查新生成的文件、时间、状态标志、输入指纹和数值。默认 120 秒，options 文件中可设 timeout 为 1 至 1800 的整数。保留 native-run.json、标准输出和错误日志。工作目录分离不能约束厂商进程访问其他文件。若安装需要界面、特定路径、额外参数或许可证对话框，请改用已授权界面计算并导入该次 Temp 结果。
+
+## 只改副本
+
+将下面的示例写成工作区内的 patch-options.json，核对当前行、字段和原值。执行 `python scripts/pf.py patch Temp --root work --options patch-options.json`。
+
+```json
+{"patches":[{"file":"LF.L6","row":1,"field":"pl","expected":"0.50","value":"0.45"}]}
+```
+
+row 从 1 开始计非空记录。只改已投入设备，数值沿用输入卡原单位。LF.L2 允许 r、x、b_half，LF.L3 允许 r、x、tap，LF.L6 允许 pl、ql。LF.L5 必须指定列布局。Pg 在第 4 列时用 pg4、qg4、v04，在第 5 列时用 pg5、qg5、v05。一次最多 200 项，不能混用布局。新输入在本轮目录 inputs 中。patch.json 的 reverse 可作为下次的 patches 作用于该副本，恢复数值，原始小数表示方式可能不同。变更后须重新确认输入指纹并计算。
+
+## 格式核对线索
+
+对照了 [PyPSASP 的字段表](https://github.com/liu2bao/PyPSASP/blob/master/PyPSASP/constants/const.py)、[PSASP 收敛辅助项目](https://github.com/linkparkss/PSASP/tree/main/powerflow-convergence) 和 [CN121639396B 的卡片示例](https://patents.google.com/patent/CN121639396B/zh)。这些公开线索存在布局差异，不能替代本机 7.4.1 帮助文档和同一作业的实测对照。

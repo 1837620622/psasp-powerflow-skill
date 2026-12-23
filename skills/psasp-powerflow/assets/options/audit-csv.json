@@ -1,0 +1,11 @@
+{
+  "table": "buses",
+  "key": "id",
+  "id_column": "id",
+  "columns": {
+    "vm": "vm",
+    "deg": "deg",
+    "kv": "kv"
+  },
+  "atol": 1e-06
+}

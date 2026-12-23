@@ -1,0 +1,11 @@
+{
+  "table": "buses",
+  "sheet": "Buses",
+  "key": "id",
+  "id_column": "id",
+  "columns": {
+    "vm": "vm",
+    "deg": "deg"
+  },
+  "atol": 1e-06
+}
