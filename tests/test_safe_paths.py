@@ -135,6 +135,16 @@ class SafePathTests(unittest.TestCase):
         finally:
             link.rmdir()
 
+    def test_service_uses_the_same_root_and_relative_checks(self):
+        from pfkit.service import Service
+        svc = Service(self.root)
+        self.assertEqual(svc.resolve(r"客户 工程\.program\LF.L1"), self.source)
+        for path in (r"\drive-relative", r"\\host\resource", self.root.anchor):
+            with self.assertRaises(Problem):
+                Service(path)
+        with self.assertRaises(Problem):
+            svc.resolve(r"客户 工程\..\..\private")
+
     def test_manifest_missing_and_extra_files(self):
         m = seal(self.root, "scan", "local")
         self.assertEqual(list(m["files"]), ["客户 工程/.program/LF.L1"])

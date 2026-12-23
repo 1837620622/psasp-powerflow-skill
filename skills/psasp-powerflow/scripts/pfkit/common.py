@@ -101,7 +101,8 @@ def _physical(path):
 def workspace_root(root, *, create=True):
     """Bind a local directory once, before resolving any untrusted relative inputs."""
     raw = _path_text(root)
-    check(not raw.startswith("//"), "工作区不接受 UNC 或设备路径")
+    check(not raw.startswith("//") and not os.fspath(root).startswith("\\"),
+          "工作区不接受 UNC、设备或无盘符的 Windows 根路径")
     if os.name == "nt":
         check(not raw.startswith("/") and (":" not in raw or re.match(r"^[A-Za-z]:/[^:]*$", raw)),
               "请使用本机完整盘符路径或相对目录")
@@ -109,15 +110,17 @@ def workspace_root(root, *, create=True):
         check(not re.match(r"^[A-Za-z]:", raw), "请使用本机目录，不接受 Windows 盘符")
     folder = Path(raw).expanduser()
     if os.name == "nt":
-        check(not folder.drive or re.fullmatch(r"[A-Za-z]:", folder.drive), "请使用本机工作区")
+        import ctypes
+        absolute = folder.absolute()
+        check(re.fullmatch(r"[A-Za-z]:", absolute.drive), "请使用本机工作区")
+        drive = ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(absolute.anchor))
+        check(drive != 4, "不接受网络映射盘作为工作区")
         for part in folder.parts[1 if folder.anchor else 0:]:
             if part != "..":
                 _segment(part)
-        for entry in (*reversed(folder.absolute().parents), folder.absolute()):
+        for entry in (*reversed(absolute.parents), absolute):
             info = _physical(entry)
-            if info is None:
-                break
-            check(stat.S_ISDIR(info.st_mode), "工作区路径必须是实体目录")
+            check(info is None or stat.S_ISDIR(info.st_mode), "工作区路径必须是实体目录")
     # POSIX may map /tmp, /var or the user's home via links. Trust the operator's
     # chosen parent, then bind its physical location. Never accept a linked leaf.
     info = _physical(folder)
@@ -194,7 +197,7 @@ def seal(folder, action, source, **extra):
 def verify(folder):
     folder = workspace_root(folder, create=False)
     m = load(inside(folder, "manifest.json"))
-    check(isinstance(m.get("files"), dict) and m["files"], "清单为空")
+    check(isinstance(m, dict) and isinstance(m.get("files"), dict) and m["files"], "清单为空")
     diff = []
     for f, h in m["files"].items():
         p = inside(folder, f, existing=False)
