@@ -1,0 +1,11 @@
+{
+  "base_mva": 100.0,
+  "voltage": "pu",
+  "angle": "deg",
+  "power": "pu",
+  "j_end": "injection",
+  "require_trace": true,
+  "max_age_hours": 168,
+  "vmin": 0.9,
+  "vmax": 1.1
+}

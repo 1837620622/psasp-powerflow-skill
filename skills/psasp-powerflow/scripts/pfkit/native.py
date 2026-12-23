@@ -1,0 +1,597 @@
+"""PSASP 7.4.1 candidate adapter for ordinary AC power flow, with strict checks.
+
+The conventions here are documented in references/native.md. Tests use synthetic
+cards, not a vendor installation. This module never edits an input directory.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import math
+import os
+import re
+import stat
+import subprocess
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from .common import Problem, check, digest, env_path, fingerprint, number, save
+
+# Only data files. Never take executables, libraries, batch files or previous
+# solutions from an uploaded project into the working directory.
+INPUTS = frozenset(f"LF.L{x}" for x in "01234567") | {"LF.NL4", "LF.ML4"}
+RESULTS = frozenset(f"LF.LP{x}" for x in "1234567") | {
+    "LF.CAL", "LFCAL.LIS", "LFREPORT.LIS", "LF.NP4", "LF.MP4",
+}
+NON_AC = {"LF.L4", "LF.NL4", "LF.ML4", "LF.LP4", "LF.NP4", "LF.MP4"}
+MAX_FILE = 48 * 1024**2
+MAX_TOTAL = 160 * 1024**2
+FIELD_INDEX = {
+    "LF.L2": {"r": 4, "x": 5, "b_half": 6},
+    "LF.L3": {"r": 4, "x": 5, "tap": 6},
+    "LF.L5": {"pg4": 3, "qg4": 4, "v04": 5, "pg5": 4, "qg5": 5, "v05": 6},
+    "LF.L6": {"pl": 4, "ql": 5},
+}
+_NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[DdEe][+-]?\d+)?")
+_FAIL = re.compile(
+    r"不收敛|未收敛|不成功|计算失败|计算发散|未通过校验|"
+    r"\b(?:failed to converge|not converged|no convergence|diverged)\b",
+    re.IGNORECASE,
+)
+
+
+def _snapshot(folder, only_inputs=False):
+    """Read one stable binary copy. Refuse aliases and mid-read changes."""
+    root = Path(folder)
+    check(root.is_dir() and not root.is_symlink(), "请提供实体 Temp 目录")
+    allowed = INPUTS if only_inputs else INPUTS | RESULTS
+    data, files = {}, {}
+    total = 0
+    for item in sorted(root.iterdir()):
+        name = item.name.upper()
+        if name not in allowed:
+            continue
+        check(name not in data, f"同名文件冲突 {name}")
+        st = item.lstat()
+        check(stat.S_ISREG(st.st_mode) and not getattr(st, "st_file_attributes", 0) & 1024,
+              f"拒绝链接或特殊文件 {name}")
+        total += st.st_size
+        check(st.st_size <= MAX_FILE and total <= MAX_TOTAL, "Temp 文件超出读取上限")
+        blob = item.read_bytes()
+        after = item.lstat()
+        check(len(blob) == st.st_size and os.path.samestat(st, after)
+              and st.st_mtime_ns == after.st_mtime_ns, f"文件正在变化 {name}")
+        files[name] = dict(bytes=len(blob), mtime_ns=st.st_mtime_ns,
+                           sha256=hashlib.sha256(blob).hexdigest())
+        data[name] = blob
+    # Catch a new computation starting while the last file was read.
+    live = [x for x in root.iterdir() if x.name.upper() in allowed]
+    check(len(live) == len(files), "Temp 文件清单发生变化")
+    for item in live:
+        meta = files.get(item.name.upper())
+        now = item.lstat()
+        check(meta and now.st_mtime_ns == meta["mtime_ns"] and now.st_size == meta["bytes"],
+              "Temp 有更新，请在计算结束后重试")
+    return data, files
+
+
+def _decode(blob):
+    for enc in ("utf-8-sig" if blob.startswith(b"\xef\xbb\xbf") else "utf-8", "gb18030"):
+        try:
+            return blob.decode(enc), enc
+        except UnicodeDecodeError:
+            continue
+    raise Problem("无法识别文本编码，请检查是否为原始 Temp 卡片")
+
+
+def _row(line):
+    quote = '"' if '"' in line and "'" not in line else "'"
+    try:
+        normalized = re.sub(r"(['\"])\s+(?=,|$)", r"\1", line)
+        raw = next(csv.reader([normalized], skipinitialspace=True, quotechar=quote, strict=True))
+    except csv.Error as exc:
+        raise Problem("卡片分隔符或引号格式错误") from exc
+    return [s.strip() for s in raw]
+
+
+def _rows(data, filename):
+    text = _decode(data.get(filename, b""))[0]
+    check("\x00" not in text, f"{filename} 含非文本数据")
+    return [_row(line) for line in text.splitlines() if line.strip()]
+
+
+def _int(s):
+    check(re.fullmatch(r"[+-]?\d{1,10}", str(s)) is not None, f"编号格式不支持 {s!r}")
+    return int(s)
+
+
+def _values(row, start, count, field):
+    part = row[start:start + count]
+    check(len(part) == count and all(_NUMBER.fullmatch(v) for v in part),
+          f"{field} 第 {start+1} 至 {start+count} 列缺失或不是数值")
+    return tuple(map(number, part))
+
+
+def _input_hash(files):
+    return fingerprint({k: v["sha256"] for k, v in files.items() if k in INPUTS})
+
+
+def _header(data):
+    header = _rows(data, "LF.L0")
+    check(len(header) >= 2 and len(header[0]) >= 3 and len(header[1]) >= 4,
+          "LF.L0 未匹配两行式数量与参数卡")
+    counts = [_int(x) for x in header[0][:3]]
+    check(counts[0] > 0 and min(counts) >= 0, "LF.L0 设备数量错误")
+    if len(header[0]) > 3 and header[0][3]:
+        check(_int(header[0][3]) == 0, "LF.L0 包含直流设备，普通交流适配不支持")
+    base, tol = number(header[1][0]), number(header[1][3])
+    check(0 < base <= 1e6 and 0 < tol < 1, "LF.L0 基准容量或精度错误")
+    name, no = None, None
+    if len(header) > 2:
+        tail = list(header[-1])
+        while tail and not tail[-1]:
+            tail.pop()
+        if len(tail) == 2 and re.fullmatch(r"-?\d+", tail[0]):
+            no, name = _int(tail[0]), tail[1].strip("'\" ")
+    return dict(case_name=name, case_no=no, base_mva=base, tolerance_pu=tol,
+                bus_count=counts[0], line_count=counts[1], transformer_count=counts[2])
+
+
+def _key(row, col, field):
+    check(len(row) >= col + 3, f"{field} 端点或回路编号缺失")
+    i, j, circuit = map(_int, row[col:col+3])
+    check(i != 0 and j != 0, f"{field} 端点为零")
+    return i, j, circuit
+
+
+def _topology(data, info):
+    nodes, elements = {}, {}
+    for n, r in enumerate(_rows(data, "LF.L1"), 1):
+        check(len(r) >= 2 and bool(r[0]), f"LF.L1 第 {n} 行缺名称或基准电压")
+        base = number(r[1])
+        check(base > 0, f"LF.L1 第 {n} 行基准电压非法")
+        nodes[n] = r[0], base
+    check(len(nodes) == info["bus_count"], "LF.L1 母线数量与 LF.L0 不符")
+    for k, count in ((2, "line_count"), (3, "transformer_count")):
+        filename = f"LF.L{k}"
+        rows = _rows(data, filename)
+        check(len(rows) == info[count], f"{filename} 行数与 LF.L0 不符")
+        by_key = {}
+        for row in rows:
+            flag = _int(row[0])
+            check(flag in (0, 1), f"{filename} 开断标志不支持 {flag}")
+            key = _key(row, 1, filename)
+            check(key not in by_key, f"{filename} 端点及回路编号重复 {key}")
+            if flag:
+                for n in key[:2]:
+                    if k == 3 and n < 0:
+                        nodes.setdefault(n, (f"虚拟节点 {n}", None))
+                    check(n in nodes, f"{filename} 引用了未知母线 {n}")
+            by_key[key] = (flag, row)
+        elements[k] = by_key
+    return nodes, elements
+
+
+def _iterations(log):
+    trace = []
+    for line in log.splitlines():
+        fields = [s.strip() for s in line.rstrip(" ,\t").split(",")]
+        if (len(fields) == 3 and fields[0].isdecimal() and fields[1]
+                and _NUMBER.fullmatch(fields[2])):
+            trace.append(dict(iteration=int(fields[0]), bus=fields[1].strip("'\""),
+                              mismatch_pu=abs(number(fields[2]))))
+    return trace
+
+
+def _diagnose(data, files, max_age_h=168):
+    problems, notes = [], []
+    output = dict(files=files, issues=problems, warnings=notes, input_hash=_input_hash(files),
+                  profile="7.4.1-candidate", trace=[], case={}, ready_to_run=False)
+    for k in ("LF.L0", "LF.L1"):
+        if not data.get(k):
+            problems.append("缺少输入 " + k)
+    if any(data.get(k, b"").strip() for k in NON_AC & INPUTS):
+        problems.append("发现直流或多端设备输入卡，仅支持纯交流适配")
+    if not problems:
+        try:
+            case = output["case"] = _header(data)
+            _topology(data, case)
+            output["ready_to_run"] = True
+        except (ValueError, IndexError) as exc:
+            problems.append(f"输入结构 {exc}")
+    if any(data.get(k, b"").strip() for k in NON_AC & RESULTS):
+        problems.append("发现直流或多端设备结果卡")
+    required = ["LF.CAL", "LF.LP1"]
+    case = output["case"]
+    if case.get("line_count"):
+        required.append("LF.LP2")
+    if case.get("transformer_count"):
+        required.append("LF.LP3")
+    for k in required:
+        if not data.get(k, b"").strip():
+            problems.append("缺失或空白结果 " + k)
+    result_tags = [k for k in files if k in RESULTS and data[k].strip() and
+                   k not in ("LFREPORT.LIS", "LF.LP7")]
+    latest = max((m["mtime_ns"] for k, m in files.items() if k in INPUTS), default=0)
+    now_ns = time.time_ns()
+    for k in sorted(result_tags):
+        t = files[k]["mtime_ns"]
+        if t < latest:
+            problems.append(f"旧结果 {k} 早于最近输入")
+        if t > now_ns + 60 * 10**9:
+            problems.append(f"{k} 时间戳超前，请检查系统时钟")
+        if now_ns - t > max_age_h * 3600 * 10**9:
+            problems.append(f"结果 {k} 超过 {max_age_h:g} 小时，请重新计算或核实归档时效")
+    if result_tags:
+        times = [files[k]["mtime_ns"] for k in result_tags]
+        if max(times) - min(times) > 300 * 10**9:
+            problems.append("结果卡片写入时间跨度超过 5 分钟，疑似混用不同作业")
+    if data.get("LF.CAL"):
+        first = _rows(data, "LF.CAL")
+        status = [s for s in first[0] if s] if first else []
+        if status != ["1", "0"] or first[0][:2] != ["1", "0"]:
+            problems.append("LF.CAL 首行不是已支持的成功标志 1,0")
+        if len(first) > 1 and len(first[1]) >= 2:
+            clock = "".join(first[1][:2])
+            if re.fullmatch(r"\d{14}", clock):
+                local = datetime.strptime(clock, "%Y%m%d%H%M%S")
+                output["solver_local_time"] = local.isoformat()
+                if abs(local.timestamp() - files["LF.CAL"]["mtime_ns"] / 1e9) > 27 * 3600:
+                    problems.append("LF.CAL 内部日期与文件时间矛盾")
+    for k in ("LFCAL.LIS", "LFREPORT.LIS"):
+        if not data.get(k):
+            continue
+        log = _decode(data[k])[0]
+        if _FAIL.search(log):
+            problems.append(f"{k} 声明计算失败或未收敛")
+        if k == "LFCAL.LIS":
+            trace = output["trace"] = _iterations(log)
+            if trace:
+                output["recurring_buses"] = dict(Counter(r["bus"] for r in trace).most_common(5))
+                if case and trace[-1]["mismatch_pu"] > case["tolerance_pu"]:
+                    problems.append("LFCAL.LIS 末次失配大于 LF.L0 容差")
+    if not output["trace"]:
+        notes.append("无可识别的迭代序列，不能核对末次失配")
+    if not case.get("case_name"):
+        notes.append("LF.L0 没有可识别的作业名，需在界面核对作业")
+    output["ok"] = not problems
+    return output
+
+
+def inspect_temp(folder: Path) -> dict:
+    """Diagnose without interpreting power units or updating files."""
+    try:
+        data, files = _snapshot(folder)
+        report = _diagnose(data, files)
+        if report["ready_to_run"]:
+            try:
+                nodes, _, _ = _parse_rows(data, report["case"])
+                _source_rows(data, {str(n): dict(pg=None, qg=None, pd=None, qd=None)
+                                    for n in nodes}, 1)
+            except (ValueError, IndexError) as exc:
+                report["issues"].append(f"结果结构 {exc}")
+        report["ok"] = not report["issues"]
+        return report
+    except (ValueError, OSError, IndexError) as exc:
+        return dict(ok=False, ready_to_run=False, issues=[str(exc)], warnings=[], files={})
+
+
+def _parse_rows(data, case):
+    nodes, elements = _topology(data, case)
+    voltages = {}
+    for row in _rows(data, "LF.LP1"):
+        n = _int(row[0])
+        check(n in nodes, f"LF.LP1 引用了未知母线 {n}")
+        check(n not in voltages, f"LF.LP1 母线重复 {n}")
+        voltages[n] = _values(row, 1, 2, "LF.LP1")
+        check(voltages[n][0] > 0, "LF.LP1 电压为零或为负，请核对作业、停运状态和结果时间")
+    check(nodes.keys() == voltages.keys(), "LF.LP1 与输入的母线集合不一致")
+    lines = []
+    for k, by_key in elements.items():
+        filename = f"LF.LP{k}"
+        active = {key for key, (flag, _) in by_key.items() if flag}
+        seen = set()
+        for row in _rows(data, filename):
+            key = _key(row, 0, filename)
+            check(key in by_key, f"{filename} 未匹配输入端点与回路号 {key}")
+            check(key not in seen, f"{filename} 重复支路 {key}")
+            seen.add(key)
+            flow = _values(row, 3, 4, filename)
+            if key not in active:
+                check(not any(flow), f"{filename} 已停运支路存在非零潮流 {key}")
+                continue
+            lines.append((k, key, flow, by_key[key][1]))
+        check(active.issubset(seen), f"{filename} 缺少在运支路结果")
+    check(bool(lines), "无在运支路")
+    check(any(any(item[2]) for item in lines), "支路功率全部为零，需确认是否为空载作业")
+    return nodes, voltages, lines
+
+
+def _check_profile(p):
+    check(isinstance(p, dict), "需要提供适配配置 JSON")
+    allowed = {"voltage", "angle", "power", "j_end", "base_mva", "title", "expected_case",
+               "expected_input_hash", "max_age_hours", "vmin", "vmax", "require_trace"}
+    check(all(isinstance(key, str) for key in p), "配置键需为字符串")
+    check(not set(p) - allowed, f"未知适配字段 {sorted(set(p) - allowed)}")
+    for k, options in (("voltage", ("pu", "kV")), ("angle", ("deg", "rad")),
+                       ("power", ("pu", "MW")), ("j_end", ("injection", "through"))):
+        check(p.get(k) in options, f"请明确指定 {k}，取值 {options}")
+    check(0 < number(p.get("base_mva", 0)) <= 1e6, "请提供有效的 base_mva")
+    check(0 < number(p.get("vmin", 0.9)) < number(p.get("vmax", 1.1)) < 3, "电压限值错误")
+    check(0 < number(p.get("max_age_hours", 168)) <= 876000, "归档时效范围无效")
+    check(isinstance(p.get("require_trace", False), bool), "require_trace 必须为布尔值")
+    for k in ("expected_case", "title"):
+        if k in p:
+            check(isinstance(p[k], str) and p[k].strip() and p[k].isprintable(),
+                  f"{k} 应为非空文本")
+
+
+def _identity(case, files, p):
+    check(math.isclose(number(p["base_mva"]), case["base_mva"], abs_tol=1e-8),
+          "LF.L0 与适配配置的基准容量不一致")
+    if "expected_case" in p:
+        check(case["case_name"] == p["expected_case"], "LF.L0 作业名与指定作业不匹配")
+    if "expected_input_hash" in p:
+        check(_input_hash(files) == p["expected_input_hash"], "输入指纹与指定作业不匹配")
+
+
+def _load_pct(k, raw, row, indexed):
+    """Use both winding MVA or both bus voltages for branch loading."""
+    idx = 13 if k == 2 else 17
+    if len(raw) <= idx or not raw[idx]:
+        return None
+    rating = number(raw[idx])
+    if rating <= 0:
+        return None
+    si = math.hypot(row["pi"], row["qi"])
+    sj = math.hypot(row["pj"], row["qj"])
+    if k == 2:
+        vi, vj = indexed[row["i"]]["kv"], indexed[row["j"]]["kv"]
+        if not vi or not vj:
+            return None
+        si /= math.sqrt(3) * vi
+        sj /= math.sqrt(3) * vj
+    return number(100 * max(si, sj) / rating)
+
+
+def _source_rows(data, indexed, pscale):
+    for file, cols, bus_fields in (("LF.LP5", 1, ("pg", "qg")), ("LF.LP6", 2, ("pd", "qd"))):
+        seen = set()
+        for raw in _rows(data, file):
+            n = str(_int(raw[0]))
+            check(n in indexed and int(n) > 0, f"{file} 未知实体母线 {n}")
+            check(len(raw) >= cols + 2, f"{file} 记录过短")
+            key = (n, _int(raw[1]) if cols == 2 else None)
+            check(key not in seen, f"{file} 记录重复或不支持同母线多机 {key}")
+            seen.add(key)
+            for fld, value in zip(bus_fields, _values(raw, cols, 2, file)):
+                indexed[n][fld] = number((indexed[n][fld] or 0.0) + value * pscale)
+
+
+def read_result(folder: Path, profile: dict) -> dict:
+    """Parse a consistent snapshot. Never assume missing records are zero."""
+    _check_profile(profile)
+    data, files = _snapshot(folder)
+    state = _diagnose(data, files, number(profile.get("max_age_hours", 168)))
+    check(state["ok"], " | ".join(state["issues"]))
+    case = state["case"]
+    _identity(case, files, profile)
+    nodes, voltages, lines = _parse_rows(data, case)
+    notes, trace = state["warnings"], state["trace"]
+    check(trace or not profile.get("require_trace"), "要求迭代记录，但无法核验 LFCAL.LIS")
+    if "expected_case" not in profile and "expected_input_hash" not in profile:
+        notes.append("未指定预期作业或输入指纹，未独立验证作业身份")
+    lower = number(profile.get("vmin", .9))
+    upper = number(profile.get("vmax", 1.1))
+    pscale = case["base_mva"] if profile["power"] == "pu" else 1.0
+    j_sign = 1 if profile["j_end"] == "injection" else -1
+    buses = []
+    for n, (name, kv) in nodes.items():
+        u, phase = voltages[n]
+        if profile["voltage"] == "kV":
+            check(kv is not None, "虚拟节点没有基准电压，不能把 kV 换算为标幺值")
+            u /= kv
+        if profile["angle"] == "rad":
+            phase = math.degrees(phase)
+        check(0.02 <= u <= 3 and abs(phase) <= 360, f"母线 {n} 电压或相角超出预期范围，请核对单位")
+        if n > 0 and not lower <= u <= upper:
+            notes.append(f"母线 {n} 电压越限")
+        buses.append(dict(id=str(n), name=name, base_kv=kv, vm=u, deg=phase, virtual=n < 0,
+                          kv=None if kv is None else number(u * kv), type="N/A", vmin=lower,
+                          vmax=upper, pg=None, qg=None, pd=None, qd=None))
+    indexed = {b["id"]: b for b in buses}
+    _source_rows(data, indexed, pscale)
+    edges, shunts = [], []
+    for k, (i, j, cid), flow, raw in lines:
+        pi, qi, pj, qj = [number(v * pscale) for v in flow]
+        pj, qj = j_sign * pj, j_sign * qj
+        key = f"{'L' if k == 2 else 'T'}{i}_{j}_{cid}"
+        loss = number(pi + pj)
+        check(loss >= -1e-5, f"{key} 有功损耗为负，请核对两端符号、单位、作业")
+        kind = "line" if k == 2 else ("3W" if min(i, j) < 0 else "2W")
+        row = dict(id=key, i=str(i), j=str(j), kind=kind, pi=pi, qi=qi, pj=pj, qj=qj,
+                   loss=loss, circuit=cid)
+        if i == j:
+            check(k == 2, "变压器端点相同，无法判明接线")
+            shunts.append(row)
+            continue
+        row["load_pct"] = _load_pct(k, raw, row, indexed)
+        if (row["load_pct"] or 0) > 100.00001:
+            notes.append(f"支路 {key} 过载")
+        edges.append(row)
+    check(edges, "未识别到跨母线交流支路")
+    check(any(any(e[f] for f in ("pi", "qi", "pj", "qj")) for e in edges),
+          "跨母线功率全部为零，请核对作业与空载状态")
+    if shunts:
+        notes.append(f"{len(shunts)} 条同母线并联支路另列在 shunts，未绘制跨节点箭头")
+    real = [b["vm"] for b in buses if not b["virtual"]]
+    summary = dict(loss_mw=math.fsum(e["loss"] for e in edges),
+                   shunt_mw=math.fsum(e["loss"] for e in shunts) if shunts else None,
+                   min_vm=min(real), max_vm=max(real), residual_mw=None,
+                   iterations=trace[-1]["iteration"] if trace else None,
+                   max_mismatch_pu=trace[-1]["mismatch_pu"] if trace else None)
+    return dict(source="psasp-import", converged=True, base_mva=case["base_mva"],
+                title=profile.get("title") or case["case_name"] or "PSASP 交流潮流",
+                input_hash=state["input_hash"], buses=buses, branches=edges, shunts=shunts,
+                summary=summary, warnings=notes, trace=trace, q_limits=[],
+                evidence=dict(profile=profile, case=case, files=files,
+                              solver_local_time=state.get("solver_local_time")))
+
+
+def _source(folder):
+    data, files = _snapshot(folder, only_inputs=True)
+    check(not any(data.get(k, b"").strip() for k in NON_AC), "暂不支持直流卡")
+    case = _header(data)
+    _topology(data, case)
+    return data, files, case
+
+
+def _write_cards(folder, dest, name, data):
+    check(Path(folder).resolve() != Path(dest).resolve(), "禁止原位操作")
+    dest = Path(dest)
+    dest.mkdir(exist_ok=True, parents=True)
+    work = dest / name
+    check(not work.exists() and not work.is_symlink(), f"输出已存在 {name}")
+    work.mkdir()
+    for key, blob in data.items():
+        check(key in INPUTS, "遇到非法输入名称")
+        with (work / key).open("xb") as handle:
+            handle.write(blob)
+    return work
+
+
+def _executable():
+    check(os.name == "nt", "PSASP 原生计算仅支持 Windows，请改用离线导入或独立复算")
+    raw = os.getenv("PSASP_LF_EXE", "")
+    check(not raw.startswith(("\\", "//")), "拒绝网络路径")
+    exe = env_path("PSASP_LF_EXE")
+    check(exe and exe.is_file() and exe.name.lower() in ("wmlfrtmsg.exe", "wmlfmsg.exe"),
+          "请在可信主机设置 PSASP_LF_EXE 指向已授权安装目录的 WMLFRTMsg.exe 或 Wmlfmsg.exe")
+    check(not str(exe).startswith("\\\\"), "仅允许本机安装路径")
+    pinned = os.getenv("PSASP_LF_SHA256")
+    if pinned:
+        check(digest(exe) == pinned.lower(), "PSASP 计算引擎摘要与本机配置不符")
+    return exe
+
+
+def run_native(folder: Path, dest: Path, profile: dict, timeout: int = 120) -> dict:
+    """Launch the configured solver without a shell or pre-existing results."""
+    check(type(timeout) is int and 1 <= timeout <= 1800, "timeout 必须在 1 至 1800 秒之间")
+    _check_profile(profile)
+    exe = _executable()
+    cards, files, case = _source(folder)
+    _identity(case, files, profile)
+    check(not exe.is_relative_to(Path(folder).resolve()), "计算引擎不能来自待处理的输入目录")
+    details = Path(dest) / "native-run.json"
+    check(not details.exists() and not details.is_symlink(), "native-run.json 已存在")
+    work = _write_cards(folder, dest, "native-temp", cards)
+    log = dict(engine=exe.name, engine_sha256=digest(exe), timeout_seconds=timeout,
+               input_hash=_input_hash(files), started_utc=datetime.now(timezone.utc).isoformat(),
+               ok=False)
+    if os.name == "nt":
+        from .desktop import _version
+        log["engine_file_version"] = _version(exe)
+    try:
+        started_ns = time.time_ns()
+        with (work / "stdout.log").open("xb") as out, (work / "stderr.log").open("xb") as err:
+            proc = subprocess.run([str(exe)], cwd=work, stdin=subprocess.DEVNULL,
+                                  stdout=out, stderr=err, timeout=timeout, check=False,
+                                  shell=False)
+        log["exit_code"] = proc.returncode
+        check(proc.returncode == 0, f"原生程序返回 {proc.returncode}，请核查工作目录日志")
+        result = read_result(work, profile)
+        current = result["evidence"]["files"]
+        check(log["input_hash"] == result["input_hash"], "运行中输入发生变化，结果不予采信")
+        check(all(v["mtime_ns"] >= started_ns - 2_000_000_000
+                  for k, v in current.items() if k in RESULTS and v["bytes"]),
+              "检测到早于本次计算的缓存结果")
+        log["ok"] = True
+        result["source"] = "psasp-native"
+        result["evidence"]["engine_sha256"] = log["engine_sha256"]
+        result["evidence"]["engine_file_version"] = log.get("engine_file_version")
+        return result
+    except subprocess.TimeoutExpired as exc:
+        log["error"] = "timeout"
+        raise Problem(f"本次原生进程超过 {timeout} 秒，保留隔离现场，未采信结果") from exc
+    except (OSError, ValueError) as exc:
+        log["error"] = str(exc)
+        raise
+    finally:
+        log["ended_utc"] = datetime.now(timezone.utc).isoformat()
+        save(details, log)
+
+
+def _change(blob, name, target, field, before, after):
+    """Modify numeric prefix fields only, leaving all unrelated bytes intact."""
+    idx = FIELD_INDEX[name][field]
+    check(type(target) is int and target > 0, "row 需从 1 开始")
+    lines = blob.splitlines(keepends=True)
+    rows = [i for i, raw in enumerate(lines) if raw.strip()]
+    check(target <= len(rows), f"{name} 找不到记录 {target}")
+    offset = rows[target - 1]
+    raw = lines[offset]
+    parts = raw.split(b",")
+    check(len(parts) > idx and not any(q in b",".join(parts[:idx + 1]) for q in (b"'", b'"')),
+          "不是可修改的数值前缀，不得按位置修改")
+    check(parts[0].lstrip(b"\xef\xbb\xbf").strip() == b"1", "仅调整已投入元件的值")
+    chunk = parts[idx]
+    prior = chunk.strip().decode("ascii")
+    check(_NUMBER.fullmatch(prior) is not None, "待调整列不是数值")
+    for token in (before, after):
+        check(type(token) in (float, int, str) and len(str(token)) <= 48
+              and _NUMBER.fullmatch(str(token)), "期望值与目标值须为有限数值")
+        check(abs(number(token)) <= 1e7, "调整值超出范围")
+    try:
+        check(Decimal(prior.upper().replace("D", "E")) ==
+              Decimal(str(before).upper().replace("D", "E")), "原值和 expected 不一致")
+    except InvalidOperation as exc:
+        raise Problem("原值的数值格式无法校验") from exc
+    new_value = number(after)
+    if field in {"tap", "v04", "v05"}:
+        check(0 < new_value <= 5, "分接比或电压必须是合理标幺值")
+    if field == "r":
+        check(new_value >= 0, "有功电阻不能为负")
+    replacement = str(after).upper().replace("D", "E").encode("ascii")
+    parts[idx] = chunk.replace(chunk.strip(), replacement)
+    if field in {"r", "x"}:
+        check(any(number(token.decode("ascii")) != 0 for token in parts[4:6]),
+              "不接受零阻抗支路")
+    lines[offset] = b",".join(parts)
+    return b"".join(lines)
+
+
+def stage_patch(folder: Path, dest: Path, patches: list[dict]) -> dict:
+    """Prepare a fresh, reversible, inputs-only case. No in-place writes."""
+    check(isinstance(patches, list) and 1 <= len(patches) <= 200, "修改清单需有 1 至 200 条")
+    cards, files, case = _source(folder)
+    seen, log = set(), []
+    layouts = set()
+    for p in patches:
+        check(isinstance(p, dict) and set(p) == {"file", "row", "field", "expected", "value"},
+              "每项需包含 file、row、field、expected、value")
+        name, field, row = str(p["file"]).upper(), str(p["field"]).lower(), p["row"]
+        check(name in cards and field in FIELD_INDEX.get(name, {}), "文件或字段不在修改白名单")
+        check(type(row) is int, "row 须为正整数")
+        if name == "LF.L5":
+            layouts.add(field[-1])
+            check(len(layouts) == 1, "LF.L5 不能混用两种布局")
+        k = name, row, field
+        check(k not in seen, "修改清单存在重复字段")
+        seen.add(k)
+        cards[name] = _change(cards[name], name, row, field, p["expected"], p["value"])
+        log.append(dict(file=name, row=row, field=field, expected=p["expected"], value=p["value"]))
+    _topology(cards, case)
+    audit = Path(dest) / "patch.json"
+    check(not audit.exists() and not audit.is_symlink(), "patch.json 已存在")
+    work = _write_cards(folder, dest, "inputs", cards)
+    _, current, _ = _source(work)
+    check(all(current[k]["sha256"] == hashlib.sha256(v).hexdigest() for k, v in cards.items()),
+          "输入卡写后回读失败")
+    undo = [dict(p, expected=p["value"], value=p["expected"]) for p in reversed(log)]
+    receipt = dict(ok=True, inputs="inputs", before_hash=_input_hash(files),
+                   after_hash=_input_hash(current), patches=log, reverse=undo, case=case)
+    save(audit, receipt)
+    return receipt
