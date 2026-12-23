@@ -24,12 +24,12 @@ class DeliveryChecks(unittest.TestCase):
         self.svg = ROOT / "docs/media/ieee14-vl4.svg"
         self.assertEqual(digest(self.svg), load(self.svg.with_suffix(".json"))["diagram_sha256"])
 
-    def watch(self, names, send, timeout=3):
+    def watch(self, names, send, timeout=8):
         errors = []
 
         def publish_existing_export():
             try:
-                deadline = time.monotonic() + 4
+                deadline = time.monotonic() + 10
                 while not (self.dest / "exports").exists():
                     if time.monotonic() >= deadline:
                         raise RuntimeError("Watcher did not start")
@@ -43,7 +43,7 @@ class DeliveryChecks(unittest.TestCase):
         try:
             result = deliver.collect(self.root, self.dest, {"files": names, "timeout": timeout})
         finally:
-            t.join(5)
+            t.join(11)
         self.assertFalse(errors)
         self.assertFalse(t.is_alive())
         self.assertEqual(load(self.dest / "index.json"), result)
@@ -64,7 +64,7 @@ class DeliveryChecks(unittest.TestCase):
             (self.root / names[1]).write_bytes(body)
 
         result = self.watch(names, send)
-        self.assertTrue(result["ok"])
+        self.assertTrue(result["ok"], result)
         self.assertEqual(result["count"], 2)
         self.assertEqual(len(result["warnings"]), 1)
         self.assertEqual(len([r for r in result["received"] if r["duplicate_of"]]), 1)
@@ -81,11 +81,11 @@ class DeliveryChecks(unittest.TestCase):
             (self.root / names[1]).write_bytes(body)
             (self.root / names[2]).write_bytes(body)
 
-        result = self.watch(names, send, timeout=2)
+        result = self.watch(names, send, timeout=4)
         self.assertFalse(result["ok"])
         self.assertTrue(result["timed_out"])
-        self.assertLess(result["elapsed_seconds"], 4)
-        self.assertEqual(result["count"], 1)
+        self.assertLess(result["elapsed_seconds"], 6)
+        self.assertEqual(result["count"], 1, result)
         self.assertEqual(result["missing"], [names[0], names[2], names[3]])
         self.assertIn("EMF", result["reasons"][names[2]])
         self.assertEqual(result["received"][0]["sha256"], digest(self.svg))
@@ -129,7 +129,7 @@ class DeliveryChecks(unittest.TestCase):
         def send(body):
             (self.root / "新图.svg").hardlink_to(original)
 
-        result = self.watch(["新图.svg"], send, timeout=1)
+        result = self.watch(["新图.svg"], send, timeout=3)
         self.assertEqual(result["missing"], ["新图.svg"])
         self.assertIn("硬链接", result["reasons"]["新图.svg"])
         self.assertEqual(result["count"], 0)

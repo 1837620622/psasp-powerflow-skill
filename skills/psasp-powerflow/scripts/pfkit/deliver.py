@@ -106,9 +106,19 @@ def _read(path, stamp):
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as stream:
         current = os.fstat(stream.fileno())
-        check(_stamp(current) == stamp and current.st_nlink == 1, "打开时文件发生变化")
+        # Windows lstat and CRT descriptor metadata may use different time
+        # precision and volume IDs. Compare each source to its own snapshot.
+        handle_stamp = _stamp(current)
+        check(stat.S_ISREG(current.st_mode) and current.st_nlink == 1
+              and current.st_size == stamp[2], "文件类型、链接数或长度发生变化")
+        if os.name == "nt":
+            with path.open("rb") as other:
+                check(os.path.samestat(current, os.fstat(other.fileno()))
+                      and _stamp(_physical(path)) == stamp, "打开时文件发生变化")
+        else:
+            check(handle_stamp == stamp, "打开时文件发生变化")
         blob = stream.read(current.st_size + 1)
-        check(len(blob) == current.st_size and _stamp(os.fstat(stream.fileno())) == stamp,
+        check(len(blob) == current.st_size and _stamp(os.fstat(stream.fileno())) == handle_stamp,
               "仍在写入")
     _check_content(path.suffix.lower(), blob)
     check(_stamp(_physical(path)) == stamp, "读取后文件又已变化")
