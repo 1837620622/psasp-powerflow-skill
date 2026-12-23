@@ -308,14 +308,35 @@ def audit_export(path, result, mapping):
                 issues=issues, ok=status == "MATCH")
 
 
+def _pair_reversed(a, b):
+    """Only pair missing native LF IDs if the complete reverse tuple exists."""
+    aligned = b.copy()
+    for key in sorted(a.keys() - b.keys()):
+        left = a[key]
+        if not re.fullmatch(r"[LT]-?[0-9]+_-?[0-9]+_[0-9]+", key):
+            continue
+        i, j, circuit = left["i"], left["j"], left["circuit"]
+        reverse = f"{key[0]}{j}_{i}_{circuit}"
+        if reverse not in b or reverse in a:
+            continue
+        right = b[reverse]
+        if (left["kind"], circuit, i, j) == (
+                right.get("kind"), right.get("circuit"), right["j"], right["i"]):
+            aligned[key] = aligned.pop(reverse)
+    return aligned
+
+
 def diff(left, right):
     check(all(r.get("converged") is True and not r.get("stale") and r.get("fresh") is not False
               for r in (left, right)), "两批结果均须收敛且未过期")
     changes, reversed_branches = [], []
     other_end = {"pi": "pj", "pj": "pi", "qi": "qj", "qj": "qi"}
     for name, cols in [("buses", ("vm", "kv", "deg", "pg", "pd", "qg", "qd")),
-                       ("branches", ("pi", "qi", "pj", "qj", "loss", "load_pct"))]:
-        a, b = [_index(r[name], "id") for r in (left, right)]
+                       ("branches", ("pi", "qi", "pj", "qj", "loss", "load_pct")),
+                       ("shunts", ("pi", "qi", "pj", "qj", "loss"))]:
+        a, b = [_index(r.get(name, []), "id") for r in (left, right)]
+        if name == "branches":
+            b = _pair_reversed(a, b)
         for k in sorted(a.keys() | b.keys()):
             if k not in b or k not in a:
                 changes.append(dict(table=name, id=k, field="removed" if k not in b else "added"))
@@ -347,7 +368,7 @@ def workbook(folder, result):
     for label, data in (("Run", [{"source": result["source"], "input_hash": result["input_hash"],
                                   "base_mva": result["base_mva"], **result["summary"]}]),
                         ("Buses", result["buses"]), ("Branches", result["branches"]),
-                        ("Iterations", result.get("trace")), ("PV-PQ", result.get("q_limits")),
+                        ("Shunts", result.get("shunts")), ("Iterations", result.get("trace")), ("PV-PQ", result.get("q_limits")),
                         ("Warnings", [{"warning": str(t)} for t in result.get("warnings", [])])):
         if not data:
             continue

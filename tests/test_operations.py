@@ -141,6 +141,12 @@ class TestOperations(unittest.TestCase):
         second = self.call("prepare", "Temp", options=options)
         self.assertEqual(first["plan_hash"], second["plan_hash"])
 
+    def test_parent_project_family_must_agree(self):
+        (self.root / "main.dat").write_bytes(b"PSASP6.21 LF\n9L\n0B\n")
+        (self.job / "local.dat").write_bytes(b"PSASP7.4 LF\n9L\n0B\n")
+        with self.assertRaisesRegex(Problem, "冲突"):
+            self.call("native", "Temp", profile="units.json", confirm=True)
+
     def test_batch_rejects_unconfirmed_or_modified_plan_before_launch(self):
         prepared = self.call("prepare", "Temp", options={"outages": [[1]]})
         args = dict(other=prepared["run"], profile="units.json",

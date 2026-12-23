@@ -170,6 +170,28 @@ class ExportChecks(unittest.TestCase):
         with self.assertRaises(Problem):
             audit.diff(self.r, other)
 
+    def test_native_id_changes_with_orientation(self):
+        self.r["branches"][0].update(id="L1_2_1", circuit=1, kind="line")
+        other = copy.deepcopy(self.r)
+        b = other["branches"][0]
+        b.update(id="L2_1_1", i="2", j="1", pi=-50, qi=-8, pj=51, qj=7)
+        result = audit.diff(self.r, other)
+        self.assertEqual(result["changed"], 0)
+        self.assertEqual(result["reversed_branches"], ["L1_2_1"])
+        b.update(id="L2_1_2", circuit=2)
+        self.assertEqual(audit.diff(self.r, other)["changed"], 2)
+
+    def test_shunts_compared_and_present_in_workbook(self):
+        self.r["shunts"] = [dict(id="L2_2_1", i="2", j="2", pi=0, qi=-4, pj=0, qj=0, loss=0)]
+        other = copy.deepcopy(self.r)
+        other["shunts"][0]["qi"] = -5
+        result = audit.diff(self.r, other)
+        self.assertEqual(result["changed"], 1)
+        self.assertEqual(result["differences"][0]["table"], "shunts")
+        audit.workbook(self.folder, other)
+        with ZipFile(self.folder / "results.xlsx") as archive:
+            self.assertIn(b'Shunts', archive.read("xl/workbook.xml"))
+
     def test_reject_duplicate_reference_and_stale_run(self):
         for attr in ({"converged": False}, {"fresh": False}, {"stale": True},
                      {"buses": [self.r["buses"][0], dict(id=1)]}):

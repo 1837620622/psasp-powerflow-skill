@@ -18,3 +18,9 @@
 ## 自动检查
 
 Windows 和 Ubuntu 跑单元测试、CLI 和真实 stdio 会话。两项独立外部程序测试分别使用 GNU Octave 运行 MATPOWER case9 以及 OpenLoadFlow 运行 IEEE 14。所有任务通过后，Actions 从同一提交打包两次，比较 SHA-256，再在含空格的解压目录里重跑自检。CI 没有安装 PSASP，不执行其图形桌面或授权验证。现场目录包含工程数据，不上传到公开 CI。
+
+## 可复核的对照结果
+
+[Windows、Ubuntu 及两套外部程序的运行记录](https://github.com/1837620622/psasp-powerflow-skill/actions/runs/51396575847)中，MATPOWER 8.1 的 case9 经过 4 次迭代收敛，发电 319.641021 MW、负荷 315 MW，支路两端有功之和 4.641021 MW。该检查还核对母线顺序、机组、额定电压范围和结果清单。
+
+IEEE 14 取 VL4 的三条线路、两台变压器和一处负荷，按端点匹配有功和无功。check_powsybl.py 核对节点净注入、图面舍入、测量类型及方向。README 图和新生成的图都要通过同一份数值检查。详见每次 Actions 的 powsybl-evidence 中的 diagram-check.json。

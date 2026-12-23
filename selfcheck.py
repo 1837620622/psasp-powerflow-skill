@@ -62,7 +62,7 @@ def run(args, report):
         snap = record("snapshot", "snapshot", args.live)
         source = snap["run"] + "/Temp"
         reference = record("baseline", "import", source, profile=args.profile)
-        current = record("native", "native", source, profile=args.profile, confirm=True)
+        current = record("native", "native", args.live, profile=args.profile, confirm=True)
         check(current["verified_simulation"] and current["converged"] and
               current["input_hash"] == reference["input_hash"] == snap["input_hash"],
               "原生计算与基准输入不一致")
