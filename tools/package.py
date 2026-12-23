@@ -15,7 +15,7 @@ SKILL = "skills/psasp-powerflow/"
 VERSION_PATH = SKILL + "scripts/pfkit/__init__.py"
 # Keep the published surface small. Review new asset formats before adding them here.
 PUBLIC = re.compile(
-    r"(?:CHANGELOG\.md|CONTRIBUTORS\.md|README(?:[-.][\w-]+)?\.md|THIRD_PARTY_NOTICES\.md|01-install\.cmd|02-test\.cmd|tools/bootstrap\.ps1|LICENSE|\.gitattributes|\.gitignore|"
+    r"(?:CHANGELOG\.md|CONTRIBUTORS\.md|README(?:[-.][\w-]+)?\.md|THIRD_PARTY_NOTICES\.md|01-install\.(?:cmd|sh)|02-test\.cmd|03-collect\.cmd|tools/bootstrap\.ps1|LICENSE|\.gitattributes|\.gitignore|"
     r"requirements(?:-[\w-]+)?\.txt|(?:install|selfcheck)\.py|"
     r"\.github/workflows/[\w-]+\.ya?ml|docs/[\w-]+\.md|"
     r"docs/media/ieee14-vl4\.(?:json|svg)|tests/test_[\w]+\.py|tools/[\w-]+\.py|"
@@ -63,7 +63,10 @@ def sources():
         validate(name, body)
         files[name] = (body, int(mode, 8))
     required = {VERSION_PATH, SKILL + "SKILL.md", SKILL + "scripts/pf.py",
-                "README.md", "LICENSE", "selfcheck.py", "install.py", "tools/package.py"}
+                "README.md", "LICENSE", "selfcheck.py", "install.py", "tools/package.py",
+                "requirements.txt", "requirements-powsybl.txt", "tools/clients.py", "tools/bootstrap.ps1",
+                "01-install.cmd", "01-install.sh", "02-test.cmd", "03-collect.cmd",
+                SKILL + "scripts/windows_test.py", SKILL + "scripts/collect_drawings.py"}
     if not required <= files.keys():
         raise ValueError(f"Required release paths missing: {sorted(required - files.keys())}")
     return files

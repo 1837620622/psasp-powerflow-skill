@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePath
 import shlex
 import stat
 
@@ -74,33 +74,27 @@ def _guide(commands):
     return "\n".join(lines)
 
 
-def generate(work: Path, launch: list[str]) -> dict[str, str]:
-    """Return logical filenames mapped to actual exported paths, including any conflict suffix."""
-    work = Path(work)
+def _templates(work: PurePath, launch: list[str]) -> dict:
+    """Form argument vectors in the workspace's path syntax, without resolving a venv link."""
+    path = type(work)
     if (not work.is_absolute() or work.parent == work or ".." in work.parts or
             not isinstance(launch, list) or len(launch) != 4 or
             any(not isinstance(x, str) or not x.isprintable() or not x for x in launch) or
-            not Path(launch[0]).is_absolute() or not Path(launch[1]).is_absolute() or
-            Path(launch[1]).name != "mcp_server.py" or launch[2] != "--root" or
-            Path(launch[3]) != work):
+            not path(launch[0]).is_absolute() or not path(launch[1]).is_absolute() or
+            path(launch[1]).name != "mcp_server.py" or launch[2] != "--root" or
+            path(launch[3]) != work):
         raise ValueError("请提供绝对路径的解释器、mcp_server.py、--root 和同一工作区")
-    folder = work / "client-configs"
-    for parent in (*reversed(folder.parents), folder):
-        info = _stat(parent)
-        if info and not stat.S_ISDIR(info.st_mode):
-            raise ValueError(f"输出目录不可用 {parent}")
-    folder.mkdir(parents=True, exist_ok=True)
     stdio = dict(command=launch[0], args=launch[1:])
     typed = dict(type="stdio", **stdio)
     common = {"mcpServers": {NAME: stdio}}
     local = dict(type="local", command=list(launch))
-    pf = [launch[0], str(Path(launch[1]).with_name("pf.py"))]
+    pf = [launch[0], str(path(launch[1]).with_name("pf.py"))]
     commands = {k: [*pf, *args, *launch[2:]] for k, args in (
         ("doctor", ["doctor"]), ("scan", ["scan", "Job"]), ("temp", ["temp", "Job/Temp"]),
         ("diagnose", ["diagnose", "Job/Temp"]), ("verify", ["verify", "runs/RUN"]))}
     commands["help"] = [*pf, "--help"]
     commands["mcp_stdio"] = launch
-    exports = {
+    return {
         "mcpServers.json": common,
         "vscode-mcp.json": {"servers": {NAME: typed}},
         "cursor-mcp.json": {"mcpServers": {NAME: typed}},
@@ -113,4 +107,16 @@ def generate(work: Path, launch: list[str]) -> dict[str, str]:
         "cli-argv.json": commands,
         "local-cli.md": _guide(commands),
     }
+
+
+def generate(work: Path, launch: list[str]) -> dict[str, str]:
+    """Return logical filenames mapped to actual exported paths, including any conflict suffix."""
+    work = Path(work)
+    exports = _templates(work, launch)
+    folder = work / "client-configs"
+    for parent in (*reversed(folder.parents), folder):
+        info = _stat(parent)
+        if info and not stat.S_ISDIR(info.st_mode):
+            raise ValueError(f"输出目录不可用 {parent}")
+    folder.mkdir(parents=True, exist_ok=True)
     return {name: _save(folder, name, body) for name, body in exports.items()}

@@ -8,7 +8,7 @@ import sys
 import time
 
 from pfkit import VERSION, binding, discovery, field
-from pfkit.common import check
+from pfkit.common import check, workspace_root
 from pfkit.fieldlog import Journal
 
 
@@ -35,7 +35,7 @@ def pick_dir(prompt):
     except Exception:
         selected = input(prompt + "，粘贴文件夹路径 > ").strip().strip('"')
     check(selected, "已取消目录选择")
-    return Path(selected).resolve(strict=True)
+    return Path(selected).absolute()
 
 
 def installation(args, quiet):
@@ -59,7 +59,7 @@ def installation(args, quiet):
 def get_case(work, choice, args, quiet):
     job = args.job or os.getenv("PSASP_JOB")
     if job:
-        return field.selected_folder(Path(job).expanduser().resolve(strict=True))
+        return field.selected_folder(Path(job).expanduser().absolute())
     hits = field.folders([work])
     if not hits:
         base = Path(choice["root"])
@@ -89,9 +89,8 @@ def main():
     cli.add_argument("--rebind", action="store_true")
     args = cli.parse_args()
     quiet = os.getenv("PSASP_NONINTERACTIVE") == "1"
-    work = Path(args.root).expanduser().resolve()
+    work = workspace_root(args.root)
     check(not Path.home().is_relative_to(work), "请指定独立的工作区")
-    work.mkdir(parents=True, exist_ok=True)
     j = Journal(work)
     print("PSASP Powerflow", VERSION, "\n本地记录", j.folder, flush=True)
     try:
