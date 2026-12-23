@@ -15,7 +15,7 @@ SKILL = "skills/psasp-powerflow/"
 VERSION_PATH = SKILL + "scripts/pfkit/__init__.py"
 # Keep the published surface small. Review new asset formats before adding them here.
 PUBLIC = re.compile(
-    r"(?:CHANGELOG\.md|CONTRIBUTORS\.md|README(?:[-.][\w-]+)?\.md|THIRD_PARTY_NOTICES\.md|LICENSE|\.gitignore|"
+    r"(?:CHANGELOG\.md|CONTRIBUTORS\.md|README(?:[-.][\w-]+)?\.md|THIRD_PARTY_NOTICES\.md|LICENSE|\.gitattributes|\.gitignore|"
     r"requirements(?:-[\w-]+)?\.txt|(?:install|selfcheck)\.py|"
     r"\.github/workflows/[\w-]+\.ya?ml|docs/[\w-]+\.md|"
     r"docs/media/ieee14-vl4\.(?:json|svg)|tests/test_[\w]+\.py|tools/[\w-]+\.py|"
