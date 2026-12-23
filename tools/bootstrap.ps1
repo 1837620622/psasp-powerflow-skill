@@ -141,7 +141,8 @@ try {
     [void][IO.Directory]::CreateDirectory($logs)
     $logFile = Join-Path $logs ("install-{0}-{1}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), $PID)
     Write-InstallLog "PSASP Powerflow 安装日志 $logFile"
-    foreach ($name in 'requirements.txt', 'selfcheck.py', 'install.py', 'skills\psasp-powerflow\SKILL.md') {
+    foreach ($name in 'requirements.txt', 'selfcheck.py', 'install.py', 'tools\clients.py',
+                        'skills\psasp-powerflow\SKILL.md', 'skills\psasp-powerflow\scripts\windows_test.py') {
         if (-not (Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) {
             throw "缺少 $name，请先完整解压下载包。"
         }
