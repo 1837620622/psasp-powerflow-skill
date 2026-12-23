@@ -233,6 +233,21 @@ def server(root):
         return (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(
             encoding="utf-8")
 
+    @app.resource("psasp://guide/field", mime_type="text/markdown")
+    def field_guide() -> str:
+        """Windows field workflow, native-only evidence and encoding checks."""
+        return (Path(__file__).resolve().parents[1] / "references/field.md").read_text(encoding="utf-8")
+
+    @app.resource("psasp://guide/api", mime_type="text/markdown")
+    def api_guide() -> str:
+        """Python and MCP calls, mapping PSASP measurements to a PowSyBl AC run."""
+        return (Path(__file__).resolve().parents[1] / "references/api.md").read_text(encoding="utf-8")
+
+    @app.resource("psasp://guide/powsybl", mime_type="text/markdown")
+    def bridge_guide() -> str:
+        """Native PowSyBl options, external engine setup and limits."""
+        return (Path(__file__).resolve().parents[1] / "references/bridges.md").read_text(encoding="utf-8")
+
     @app.prompt()
     def diagnose_export(folder: str, exported: str) -> str:
         """Start a conservative read-only export investigation."""

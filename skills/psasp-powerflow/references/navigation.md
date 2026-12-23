@@ -1,6 +1,6 @@
 # 按当前 PSASP 界面选择原生命令
 
-先列出当前窗口的菜单和按钮，核对工程、作业和准备点击的完整名称。不同版本、语言和工作模块里的命令编号可能变化，不能把一台机器上的编号带到另一台机器。这里的 `menu` 只生成计划，在 `invoke` 收到确认后才向 PSASP 发送一次窗口消息。实际出现的是设置页、计算窗口还是结果图，要看当前安装和作业状态。
+常规潮流与批处理用 [原生接口](native.md)。仅在没有对应脚本接口、功能只在对话框中提供或人工排障时才操作界面。先列出当前窗口的菜单和按钮，核对工程、作业和准备点击的完整名称。不同版本、语言和工作模块里的命令编号可能变化，不能把一台机器上的编号带到另一台机器。这里的 `menu` 只生成计划，在 `invoke` 收到确认后才向 PSASP 发送一次窗口消息。实际出现的是设置页、计算窗口还是结果图，要看当前安装和作业状态。
 
 先按[窗口操作](desktop.md)配置 `PSASP_UI_EXE`，在有授权的 Windows 交互桌面打开工程副本。这个入口只操作 PSASP。先用 `list_windows` 查标题和窗口句柄，再看原图。省略 `hwnd` 时只检查前台窗口，终端盖在软件前面时请指定句柄。
 
@@ -27,7 +27,7 @@
 在技能根目录运行。下面的 `$work` 是已准备好的本机工作区。
 
 ```powershell
-$work = Join-Path $env:USERPROFILE 'PSASP-Workspace'
+$work = Join-Path $env:USERPROFILE 'PSASP-Work'
 $window = [long](Read-Host '从窗口列表选取 PSASP hwnd')
 @{ intent = 'power_flow'; hwnd = $window } | ConvertTo-Json |
     Set-Content (Join-Path $work 'power-flow.json') -Encoding utf8
@@ -38,11 +38,14 @@ python scripts/pf.py menu --root $work --options power-flow.json
 
 ```powershell
 $run = Read-Host '上一步返回的 run 相对目录'
+# 此处假定该操作只在对话框内提供，原因要与现场一致
+@{ fallback_reason = 'dialog_only' } | ConvertTo-Json |
+    Set-Content (Join-Path $work 'fallback.json') -Encoding utf8
 $env:PSASP_ALLOW_UI = '1'
 try {
     # 这几秒切回计划中的 PSASP 窗口
     Start-Sleep -Seconds 4
-    python scripts/pf.py invoke $run --root $work --confirm
+    python scripts/pf.py invoke $run --root $work --options fallback.json --confirm
 } finally {
     Remove-Item Env:PSASP_ALLOW_UI -ErrorAction SilentlyContinue
 }
@@ -74,4 +77,4 @@ python scripts/pf.py export current-diagram.png --root $work
 
 监听开始后，回到另存为窗口，把图保存到相同的工作区路径和文件名。默认等待 90 秒，写盘完成后查看独立导出记录，打开原图核对标注、支路和功率方向。回执里的 `next_steps` 会提示这些操作，`verified_export` 始终为假。只需要保留眼前能看到的画面时，可直接用 `capture_view` 取同帧原图和裁图。
 
-调用 Python 接口时，`plan(options, dest)` 返回的 `plan` 字段是本次冻结的选择。核对后用 `invoke({"plan": result["plan"], "confirm": True}, dest)`，保留原令牌和原文字。命令行会从所选运行目录读取它，不用手填令牌或命令编号。
+调用 Python 时通过 `Service.call("invoke", run, options={"fallback_reason":"dialog_only"}, confirm=True)` 传入已确认的实际计划目录和原因。命令行会从所选运行目录读取它，不用手填令牌或命令编号。

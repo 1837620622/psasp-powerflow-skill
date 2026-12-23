@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "psasp-powerflow" / "scripts"))
@@ -30,6 +31,15 @@ class PowSyBlOptions(unittest.TestCase):
                         {"checks": True, "validation_threshold": True}, {"output": "../file.svg"}):
             with self.subTest(options=options), self.assertRaises(Problem):
                 powsybl._options(options, True)
+
+    def test_matrix_shape_and_unique_station_ids(self):
+        many = [[str(5 * i + j) for j in range(5)] for i in range(5)]
+        for value in (None, [], "all", ["S1", "S2"], [[]], [["S1"]], [["S1"], ["S1"]],
+                      [["S1", "S2"], ["S3"]], [["S1", None]], [["S1", "  "]],
+                      [["S1", "x\ny"]], many, [[str(i)] for i in range(7)],
+                      [[str(i) for i in range(7)]]):
+            with self.subTest(matrix=value), self.assertRaises(Problem):
+                powsybl._options({"matrix": value}, True)
 
     def test_no_external_references(self):
         with tempfile.TemporaryDirectory() as d:
@@ -71,6 +81,37 @@ class NativeIntegration(unittest.TestCase):
         self.assertEqual(result["validation"]["incomplete_current_checks"], 40)
         for item in result["diagrams"]:
             self.assertEqual(digest(folder / item["file"]), item["sha256"])
+
+    def test_matrix_native_pair_and_metadata(self):
+        matrix = [["S1", "S2"], ["S4", "S5"]]
+        result, folder = self.solve(dict(containers=["VL4", "VL5"], nad=True, matrix=matrix))
+        self.assertEqual([d["kind"] for d in result["diagrams"]], ["SLD", "SLD", "NAD", "MATRIX"])
+        record = result["diagrams"][-1]
+        self.assertEqual(record["matrix"], matrix)
+        self.assertEqual(record["file"], "multi-station.svg")
+        self.assertEqual(record["metadata_file"], "multi-station.json")
+        svg, metadata = folder / record["file"], folder / record["metadata_file"]
+        self.assertEqual(record["sha256"], digest(svg))
+        self.assertEqual(record["metadata_sha256"], digest(metadata))
+        native = load(metadata)
+        ids = {v.get("id") for v in ET.parse(svg).iter()}
+        self.assertTrue(all(v["id"] in ids for v in native["feederInfos"]))
+        self.assertEqual(len(native["feederInfos"]), record["feeder_infos"])
+        self.assertGreater(record["feeder_infos"], 0)
+        self.assertEqual(len(native["nodes"]), record["nodes"])
+        self.assertEqual(len(native["wires"]), record["wires"])
+        levels = {v["vid"] for v in native["nodes"] if v.get("vid")}
+        self.assertTrue({"VL1", "VL2", "VL4", "VL5"}.issubset(levels))
+
+    def test_matrix_only_and_invalid_station(self):
+        for bad in ("VL4", "unknown-station"):
+            with self.assertRaises(Problem):
+                self.solve(dict(matrix=[["S1", bad]]))
+        self.assertFalse(list(self.service.root.rglob("*.svg")))
+        result, folder = self.solve(dict(container=None, matrix=[["S1", "S2"]]))
+        self.assertEqual(len(result["diagrams"]), 1)
+        self.assertTrue((folder / "multi-station.svg").is_file())
+        self.assertFalse((folder / "single-line.svg").exists())
 
     def test_strict_validation_is_separate_from_convergence(self):
         result, _ = self.solve(dict(checks=True, container=None, validation_threshold=1e-8))

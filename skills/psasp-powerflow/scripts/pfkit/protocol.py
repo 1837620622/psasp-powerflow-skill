@@ -123,6 +123,8 @@ def detect(folder, options=None):
         if markers["pro_files"] or markers["psasp_files"]:
             report["candidates"].append("project-extension-only")
         installation = report["probe"]
+        if installation.get("version_conflict"):
+            report["warnings"].append("图形程序与潮流引擎的版本冲突，请确认同一套安装和补丁")
         if installation["family_conflict"] or (
                 hints and installation["installed_family"] not in ("unknown", hints[0])):
             report["warnings"].append("工程或本机程序家族线索冲突，请核对实际安装及对应作业")

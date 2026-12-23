@@ -105,6 +105,9 @@ class Journal:
                  "获得原始输出表 " + str(self.safe["raw_export"]),
                  "已按校准配置换算 " + str(self.safe["calibrated"]),
                  "获得运行后窗口图 " + str(self.safe["screenshot"])]
+        path_info = self.safe.get("work_path", {})
+        if path_info.get("long_path") or path_info.get("ansi_roundtrip") is False:
+            lines.append("工作区路径较长或当前 Windows 代码页无法无损表示。若旧程序打不开文件，可改用短英文工作区复测。")
         for m in self.local.get("messages", []):
             lines += ["", m["stage"], m["detail"], STAGES[m["stage"]]]
         lines += ["", "截图仅记录本机图窗，隔离计算不会刷新原工程。",

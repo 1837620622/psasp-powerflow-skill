@@ -28,7 +28,7 @@ python scripts/pf.py import Temp --root work --profile native-profile.json
 
 ### 识别的文本前缀
 
-逗号分隔，允许行尾逗号、单引号名称及 D 指数，优先 UTF-8，失败后尝试 GB18030。列号从 1 开始。导入前需核实本机生成的布局。
+逗号分隔，允许行尾逗号、单引号名称及 D 指数，支持 ASCII、UTF-8、GBK、GB18030 与可判定字节序的 UTF-16，编码不明确时按[字符集检查](field.md)核对。列号从 1 开始。导入前需核实本机生成的布局。
 
 | 文件 | 实际读取的字段 |
 | --- | --- |

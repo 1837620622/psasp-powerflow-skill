@@ -13,21 +13,26 @@ from pfkit.powsybl import run
 from pfkit.common import check, digest, load, save, seal, verify
 
 
-def terminal_values(folder):
-    expected = {}
-    for table in ("lines", "transformers", "loads"):
+def terminal_values(folder, levels=("VL4",)):
+    expected, balances = {}, {}
+    for table in ("lines", "transformers", "loads", "generators"):
         with (folder / (table + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
             for row in csv.DictReader(stream):
-                for end, suffix in (("", ""),) if table == "loads" else (("1", "_ONE"), ("2", "_TWO")):
-                    if row["voltage_level" + end + "_id"] != "VL4":
+                for end, suffix in (("", ""),) if table in ("loads", "generators") else (("1", "_ONE"), ("2", "_TWO")):
+                    if row["voltage_level" + end + "_id"] not in levels:
                         continue
                     for col, marker in (("p", "ACTIVE"), ("q", "REACTIVE")):
                         key = row["id"] + suffix + "_ARROW_" + marker
                         expected[key] = float(row[col + end])
-    check(len(expected) == 12, "Expected P and Q on six VL4 feeders")
-    for marker in ("_ACTIVE", "_REACTIVE"):
-        total = math.fsum(v for k, v in expected.items() if k.endswith(marker))
-        check(abs(total) < 1e-4, f"Unbalanced VL4 {marker}: {total}")
+                        balances.setdefault((row["bus" + end + "_id"], marker), []).append(expected[key])
+    check(len(expected) == (12 if len(levels) == 1 else 26), "Incomplete terminal measurements")
+    # OpenLoadFlow reports a residual on the slack bus separately. Compare it
+    # with the sum of the original (unrounded) terminal readings at that bus.
+    component, = load(folder / "components.json")
+    slack = {x["bus"]: x["mismatch_mw"] for x in component["slack"]}
+    for (bus, marker), values in balances.items():
+        residual = slack.get(bus, 0.) if marker == "ACTIVE" else 0.
+        check(abs(math.fsum(values) - residual) < 1e-4, f"Unbalanced {bus} {marker}")
     return expected
 
 
@@ -44,12 +49,12 @@ def verify_diagram(path, values):
         value = values[key]
         label = group.findtext("{*}text")
         check(label and abs(float(label) - value) <= .500001, f"Bad rounded value for {key}")
-        direction = "sld-in" if value < 0 else "sld-out"
+        direction = "sld-in" if math.copysign(1., value) < 0 else "sld-out"
         check(set(classes) & {"sld-in", "sld-out"} == {direction}, f"Wrong arrow for {key}")
         measure = "sld-reactive-power" if key.endswith("_REACTIVE") else "sld-active-power"
         check(measure in classes, f"Wrong power type for {key}")
         seen[key] = dict(measured=value, displayed=label, direction=direction)
-    check(seen.keys() == values.keys(), "VL4 diagram lacks terminal measurements")
+    check(seen.keys() == values.keys(), "Diagram lacks terminal measurements")
     return seen
 
 
@@ -65,7 +70,7 @@ def verify_checks(dest, result):
     check(result["voltage_levels"] == 14 and "VL5" in result["voltage_level_ids"],
           "Voltage level inventory incomplete")
     check([(d["kind"], d["container"]) for d in result["diagrams"]] ==
-          [("SLD", "VL4"), ("SLD", "VL5"), ("NAD", None)], "Unexpected SVG inventory")
+          [("SLD", "VL4"), ("SLD", "VL5"), ("NAD", None), ("MATRIX", None)], "Unexpected SVG inventory")
     for record in result["diagrams"]:
         check(digest(dest / record["file"]) == record["sha256"], "SVG hash mismatch")
     nad = ET.parse(dest / "network-area.svg")
@@ -102,7 +107,8 @@ def verify_xiidm_limits(folder):
 if __name__ == "__main__":
     dest = Path("out/powsybl")
     dest.mkdir(exist_ok=False, parents=True)
-    result = run(None, dest, {"checks": True, "containers": ["VL4", "VL5"], "nad": True})
+    result = run(None, dest, {"checks": True, "containers": ["VL4", "VL5"], "nad": True,
+                              "matrix": [["S1", "S2", "S3"]]})
     verify_checks(dest, result)
     verify_xiidm_limits(dest)
     dc = dest / "ieee14-dc"
@@ -119,6 +125,19 @@ if __name__ == "__main__":
           "README SVG checksum differs")
     check(verify_diagram(original, expected) == actual, "README terminal values differ")
     save(dest / "diagram-check.json", actual)
+    stations = terminal_values(dest, ("VL1", "VL2", "VL3"))
+    displayed = verify_diagram(dest / "multi-station.svg", stations)
+    banner = media / "ieee14-s1-s3.svg"
+    check(verify_diagram(banner, stations) == displayed, "README three-station measurements differ")
+    for meta, svg in [(banner.with_suffix(".json"), banner),
+                      (dest / "multi-station.json", dest / "multi-station.svg")]:
+        sheet = load(meta)
+        ids = {item["id"] for item in sheet["feederInfos"]}
+        markers = {g.get("id") for g in ET.parse(svg).findall(".//{*}g")
+                   if "sld-feeder-info" in g.get("class", "").split()}
+        check(ids == markers and len(ids) == 26, "Incorrect multi-station feeder metadata")
+        check(len(sheet["nodes"]) == 58 and len(sheet["wires"]) == 54, "Unexpected native layout")
+    save(dest / "stations-check.json", displayed)
     seal(dest, "ieee14", result["source"])
     check(verify(dest)["ok"], "Invalid PowSyBl manifest")
-    print(json.dumps(dict(result, verified_diagram_values=len(actual)), ensure_ascii=False, indent=2))
+    print(json.dumps(dict(result, verified_diagram_values=len(actual) + len(displayed)), ensure_ascii=False, indent=2))

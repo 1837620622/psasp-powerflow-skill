@@ -29,3 +29,7 @@ python scripts/pf.py diff runs/RUN --root work --other runs/RUN2
 对关闭并复制后的数据库，可运行 `database db --root work`，只读取固定行布局的 MYD 候选表。支持 cdb_bus、cdb_acline、cdb_trans_2w、cdb_generat、cdb_load。核对行数、名称、标称电压、单位和本机报表后方可引用。跳过未知表，不能据此判断最后一次潮流结果。任何原始数据库、现场截图、业务文件和运行输出都应留在受控工作区。
 
 随包 assets/options/audit.json 对应 results.xlsx 的 Buses 工作表，audit-csv.json 对应 buses.csv。虚拟星点没有额定电压、两侧 kV 也为空时，该单元格会列入 excluded_virtual_kv 并从应核项数中扣除。若导出文件给它写入了 0 或任意实数则告警。CLI 正常完成返回 0，参数或运行失败返回 1，核对不通过返回 2。读取 JSON 中的 status 和 issues 判断原因。
+
+## 文本表乱码
+
+先 `encoding 导出.csv` 查看编码、BOM 和换行，文件位于工作区内。若可确定软件导出的 CSV 或 TSV 为 GBK，可在映射文件中增加 `"encoding":"cp936"`。已有 BOM 与指定值冲突会报错。不要给 XLSX 指定文本编码。详见[字符集说明](field.md)。

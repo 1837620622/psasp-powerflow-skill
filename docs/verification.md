@@ -1,4 +1,12 @@
-# 实机验收记录
+# Windows 现场验收与自动测试范围
+
+## 首次使用
+
+在完整发行包内双击 `01-install.cmd`，打开已授权软件，选好普通交流作业副本，把作业的 `Temp` 文件夹拖到 `02-test.cmd`。第一次没有校准配置也能尝试保留原始结果。核对路径与版本，输入 Y 后切回目标窗口。打开新目录的 `检查结果.txt`，查看 `native_tested`、`raw_export`、`screenshot` 和 `calibrated`。只查安装可运行 `.\02-test.cmd --check-only`，成功也不表示求解通过。详细步骤及文件用途见[实机检查](../skills/psasp-powerflow/references/field.md)。
+
+双击 `03-collect.cmd`，选择所需图种和软件实际支持的格式，按给出的完整路径从原软件另存。查看 `index.csv` 和同图提示。逐张复核原图的图层、图例、标注、支路方向和边缘，勿以图像格式校验替代读数核验。截图不能证明图窗显示的是隔离计算结果。
+
+## 复测同一份作业
 
 在授权 Windows 桌面，用一份有完整原生结果、已知收敛的普通交流作业副本开始。在发行包目录使用 README 的 `$py`、`$pf`、`$work`。
 
@@ -21,6 +29,14 @@ Windows 和 Ubuntu 跑单元测试、CLI 和真实 stdio 会话。两项独立�
 
 ## 可复核的对照结果
 
-[Windows、Ubuntu 及两套外部程序的运行记录](https://github.com/1837620622/psasp-powerflow-skill/actions/runs/51396575847)中，MATPOWER 8.1 的 case9 经过 4 次迭代收敛，发电 319.641021 MW、负荷 315 MW，支路两端有功之和 4.641021 MW。该检查还核对母线顺序、机组、额定电压范围和结果清单。
+[1.0.0 的历史运行记录](https://github.com/1837620622/psasp-powerflow-skill/actions/runs/51396575847)中，MATPOWER 8.1 的 case9 经过 4 次迭代收敛，发电 319.641021 MW、负荷 315 MW，支路两端有功之和 4.641021 MW。该检查还核对母线顺序、机组、额定电压范围和结果清单。
 
 IEEE 14 取 VL4 的三条线路、两台变压器和一处负荷，按端点匹配有功和无功。check_powsybl.py 核对节点净注入、图面舍入、测量类型及方向。README 图和新生成的图都要通过同一份数值检查。详见每次 Actions 的 powsybl-evidence 中的 diagram-check.json。
+
+## 1.1.0 验证项
+
+[本版发布前的运行记录](https://github.com/1837620622/psasp-powerflow-skill/actions/runs/51405553428)覆盖 Windows、Ubuntu 的 Python 3.11 至 3.13 组合，真实 stdio、安装与重装、中文路径、无 PSASP 时的失败回执、缺图超时和可复现打包。Windows 和 Ubuntu 均使用 PyPowSyBl 1.16.1 运行原生接口。最终发布提交见 [Verify](https://github.com/1837620622/psasp-powerflow-skill/actions/workflows/verify.yml)。
+
+- OpenLoadFlow 计算 IEEE 14 的交流和直流工况。交流校验检查 14 条母线、20 条支路与 40 个端点，保存 VL4、VL5 的单线图、全网区域图与 S1、S2、S3 多站合图。核对 38 处功率标注、端别和箭头。平衡母线另按求解器回执中的有功失配核对，不把显示舍入当成实际误差。IEEE 14 缺少适用的电压和电流限值，对应状态保留为缺项。
+- 用 PowSyBl 自带 Eurostag 教程网络调整两处限值，导出 XIIDM 再读回，要求定位低压电压等级 `VLHV1` 和线路 `NHV1_NHV2_1` 的 ONE 端过流。这个工况用于回归测试。
+- 跨软件映射用静态字段测试覆盖反向端点、跨 ±180°、无功偏差、不同同步分区和清单变化。尚未在同一真实 PSASP 与 XIIDM 工程上做数值一致性验收。

@@ -8,11 +8,11 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 
-from .common import Problem, check, digest, save, table
+from .common import Problem, check, digest, load, save, table
 
 
 def _options(options, example):
-    allowed = {"container", "containers", "method", "nad", "checks", "validation_threshold"}
+    allowed = {"container", "containers", "matrix", "method", "nad", "checks", "validation_threshold"}
     check(isinstance(options, dict) and set(options) <= allowed, "未知的 PowSyBl 参数")
     method = options.get("method", "ac")
     check(method in ("ac", "dc"), "PowSyBl 只接受 ac 或 dc")
@@ -32,6 +32,17 @@ def _options(options, example):
     check(all(isinstance(i, str) and i.strip() and i.isprintable() and len(i) <= 128 for i in ids),
           "无效的变电站或电压等级编号")
     check(len(ids) == len(set(ids)), "原生单线图编号不能重复")
+    if "matrix" in options:
+        matrix = options["matrix"]
+        check(isinstance(matrix, list) and 1 <= len(matrix) <= 6
+              and all(isinstance(row, list) and 1 <= len(row) <= 6 for row in matrix)
+              and len({len(row) for row in matrix}) == 1,
+              "matrix 必须是等宽二维数组，行列各 1 至 6")
+        stations = [station for row in matrix for station in row]
+        check(2 <= len(stations) <= 20 and all(isinstance(v, str) and v.strip()
+              and v.isprintable() and len(v) <= 128 for v in stations),
+              "matrix 需要 2 至 20 个有效变电站编号")
+        check(len(set(stations)) == len(stations), "matrix 变电站编号不能重复")
     return method, ids, threshold
 
 
@@ -138,15 +149,39 @@ def _diagram(network, dest, container, index):
         network.write_network_area_diagram(str(path))
     else:
         network.write_single_line_diagram_svg(container, str(path))
-    check(path.is_file() and 0 < path.stat().st_size <= 64_000_000, "原生导图缺失或过大")
+    _read_svg(path)
+    return dict(kind="NAD" if container is None else "SLD", container=container,
+                file=name, sha256=digest(path))
+
+
+def _read_svg(path):
+    check(not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= 64_000_000,
+          "原生导图缺失或过大")
     raw = path.read_bytes()
     check(not re.search(br"<!DOCTYPE|<!ENTITY|<script|javascript:|onload=", raw, re.I),
           "拒绝含活动内容的 SVG")
     svg = ET.fromstring(raw)
     check(svg.tag.split("}")[-1] == "svg" and svg.find(".//{*}g") is not None,
           "PowSyBl 原生导出文件不完整")
-    return dict(kind="NAD" if container is None else "SLD", container=container,
-                file=name, sha256=digest(path))
+    return svg
+
+
+def _matrix_diagram(network, dest, matrix):
+    svg, meta = dest / "multi-station.svg", dest / "multi-station.json"
+    check(all(not p.is_symlink() and not p.exists() for p in (svg, meta)), "多站导图目标已存在")
+    network.write_matrix_multi_substation_single_line_diagram_svg(
+        matrix, str(svg), metadata_file=str(meta))
+    tree = _read_svg(svg)
+    data = load(meta)
+    check(isinstance(data, dict) and all(isinstance(data.get(k), list)
+          for k in ("nodes", "wires", "feederInfos")) and data["nodes"], "多站图原生元数据不完整")
+    svg_ids = {e.attrib["id"] for e in tree.iter() if "id" in e.attrib}
+    check(all(isinstance(item, dict) and item.get("id") in svg_ids for item in data["feederInfos"]),
+          "多站图与原生馈线元数据不一致")
+    return dict(kind="MATRIX", container=None, file=svg.name, sha256=digest(svg),
+                metadata_file=meta.name, metadata_sha256=digest(meta), matrix=matrix,
+                nodes=len(data["nodes"]), wires=len(data["wires"]),
+                feeder_infos=len(data["feederInfos"]))
 
 
 def run(src: Path | None, dest: Path, options: dict) -> dict:
@@ -175,6 +210,10 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
     levels, stations = network.get_voltage_levels(), network.get_substations()
     check(all(i in levels.index or i in stations.index for i in ids),
           "指定的电压等级或变电站不存在，请先用 container=null 查看可选编号")
+    matrix = options.get("matrix")
+    if matrix:
+        check(all(i in stations.index for row in matrix for i in row),
+              "matrix 只能使用 substations.csv 中的变电站编号，请核对站号")
     check(not options.get("nad") or len(levels) <= 500,
           "全网图限制 500 个电压等级，请关闭 nad 并选取局部单线图")
     provider = "OpenLoadFlow"
@@ -196,6 +235,8 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
     diagrams = [_diagram(network, dest, target, i) for i, target in enumerate(ids, 1)]
     if options.get("nad"):
         diagrams.append(_diagram(network, dest, None, 0))
+    if matrix:
+        diagrams.append(_matrix_diagram(network, dest, matrix))
     table(dest / "diagrams.csv", diagrams)
     counts = {name.replace("-", "_"): len(rows) for name, rows in frames.items()}
     item = dict(source="powsybl-native", engine=provider, method=method,

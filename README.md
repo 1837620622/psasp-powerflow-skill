@@ -1,46 +1,83 @@
+<div align="center">
+
 # PSASP Powerflow
 
+**原生潮流计算与工程核验**<br>
+Windows · Linux　/　CLI · MCP · Python API
+
 [![Verify](https://github.com/1837620622/psasp-powerflow-skill/actions/workflows/verify.yml/badge.svg)](https://github.com/1837620622/psasp-powerflow-skill/actions/workflows/verify.yml)
-[发行包](https://github.com/1837620622/psasp-powerflow-skill/releases/latest) · [版本记录](CHANGELOG.md) · [兼容范围](docs/compatibility.md) · [实机验收](docs/verification.md)
+[![Release](https://img.shields.io/github/v/release/1837620622/psasp-powerflow-skill?label=Release&color=116466)](https://github.com/1837620622/psasp-powerflow-skill/releases/latest)
+[![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
+[![MCP](https://img.shields.io/badge/MCP-32%20tools-34495E)](skills/psasp-powerflow/references/api.md)
 
-在 PSASP 里算完潮流，画面上还有数，导出的表格却全是零。这个时候先保留当前作业，再去查原始卡片和导出表，通常比马上再算一次更有用。
+[**下载 v1.1.0**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v1.1.0/psasp-powerflow-skill-v1.1.0.zip)　·　[安装接入](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
-本项目为 Codex 和 Claude Code 提供同一套操作步骤、命令行和本地 MCP 服务。可以读取工程副本、检查作业和单位、调用已安装的原生程序、抓取当前图窗，并把导出表与本次计算逐项比对。**不提供 Python 潮流求解器，不会在 PSASP 缺失时切到另一套软件计算。**
+</div>
+
+在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。31 条命令与 32 个 MCP 工具共用同一套检查。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
+
+<p align="center">
+  <a href="docs/media/ieee14-s1-s3.svg"><img width="900" src="docs/media/ieee14-s1-s3.svg" alt="PowSyBl 直接导出的 IEEE 14 节点网络 S1、S2、S3 变电站单线图，含潮流方向及读数"></a>
+  <br>
+  <strong>IEEE 14　·　S1 / S2 / S3　·　135 kV</strong><br>
+  <sub>OpenLoadFlow 交流潮流　/　PowSyBl 原生多站单线图　/　黑色为有功，蓝色为无功</sub>
+</p>
+
+<div align="center">
+
+[查看原始 SVG](docs/media/ieee14-s1-s3.svg)　·　[查看软件导出的图元数据](docs/media/ieee14-s1-s3.json)　·　[复核读数与箭头](tools/check_powsybl.py)
+
+</div>
+
+> 图例来自 PowSyBl 独立算例。PSASP 计算只调用已授权的本机程序。没有可用引擎或本轮有效结果时，程序停止并记录原因。7.4.1 的实际安装、授权和图窗仍需现场验收。
+
+## 安装与第一次实机测试
+
+[下载完整 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v1.1.0/psasp-powerflow-skill-v1.1.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v1.1.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
+
+Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
+
+| 顺序 | 入口 | 在电脑上要做什么 |
+| --- | --- | --- |
+| 安装 | `01-install.cmd` | 双击，等待创建用户虚拟环境、检查依赖、连接 MCP 并生成客户端配置。升级时使用新版目录里的同一个脚本 |
+| 实机测试 | `02-test.cmd` | 在 PSASP 打开已知作业，把对应的 Temp 副本拖到脚本上，也可以双击后选择。核对程序和工况，输入 Y 后在 5 秒内切回目标图窗 |
+| 正式出图 | `03-collect.cmd` | 选择电气接线图、地理接线图、潮流分布图或多选。等程序给出保存路径，在原软件选择实际支持的格式逐张另存 |
+
+测试后会打开本次文件夹。先看 **检查结果.txt**。默认工作区是 `%USERPROFILE%\PSASP-Work`。实机记录在 `runs`，原图按轮次保存到独立的收图目录。安装失败看 `%LOCALAPPDATA%\PSASP-Powerflow\logs`，实机失败优先检查本轮 `support.zip`，其他文件含现场数据，不随意上传。
+
+- 第一次没有校准配置，也可以验证原生引擎及本次输出。成功时查看 `raw/原始结果.xlsx`，先保留原值。按同一作业核对单位、角度和两端方向后再生成换算表。
+- 截图记录当前窗口，隔离重算不会刷新原工程。正式图纸保留另存文件的原始字节、摘要及收图清单。作业对应关系、箭头、图层和数字需要对照软件核实。
+- Linux 用 `sh 01-install.sh`，默认工作区为 `$HOME/PSASP-Work`。可处理文件、运行 MCP 及独立原生引擎。PSASP 桌面和本机潮流入口需要授权的 Windows 环境。详见[路径、参数与实机排错](skills/psasp-powerflow/references/field.md)。
+
+## 接到 Codex 和其他客户端
+
+安装器支持 Codex、Claude Code 和 Antigravity。Cursor、Devin CLI / Local、Pi、OpenCode、DeepSeek Harness（DSH）、VS Code 及其他兼容客户端可从工作区 `client-configs` 选取相应配置。云端会话无法直接看到本机桌面。安装和升级见[客户端配置](docs/clients.md)与[分客户端操作](docs/other-clients.md)。
+
+安装后重启客户端，可以直接说，“先查 PSASP 的版本和当前作业。保留窗口与 Temp，查清导出的有功和无功为什么全是零，先别改工程。”
+
+日常通过文件和脚本完成。批量工况先生成修改计划，再经确认调用原生程序。只有缺少接口、必须处理对话框或需要人工恢复时，才考虑 Computer Use。窗口写入默认关闭，另需明确原因和授权，详见[界面操作](skills/psasp-powerflow/references/desktop.md)。
+
+## 按任务查入口
 
 | 要做的事 | 入口 | 交付物 |
 | --- | --- | --- |
-| 定位版本、工程、当前作业 | `doctor`、`route`、`scan`、`detect` | 版本资源、文件特征、输入摘要、冲突提示 |
+| 定位版本、工程、当前作业 | `discover`、`doctor`、`encoding`、`route`、`scan`、`detect` | 版本资源、文件特征、输入摘要、冲突提示 |
 | 导出清零、疑似旧结果、计算不收敛 | `snapshot`、`temp`、`diagnose` | LF 文件副本、最后失配、文件时序、孤岛和零阻抗提示 |
 | 核对单位与表格 | `calibrate`、`import`、`audit`、`diff` | 本次输入对应的配置、CSV、Excel、逐项差异 |
-| 用本机 PSASP 重算 | `native`、`prepare`、`batch` | 独立工作目录、原生日志、负荷倍率和线路开断记录 |
+| 用本机 PSASP 重算 | `fieldtest`、`native`、`prepare`、`batch` | 独立工作目录、原生日志、负荷倍率和线路开断记录 |
 | 修正已确认的参数 | `patch`、`restore` | 新输入、改动记录、反向修改副本 |
-| 取图和选菜单 | `desktop`、`capture`、`menu`、`invoke`、`export` | 真实窗口 PNG、画布裁切或软件另存文件 |
+| 取图和选菜单 | `desktop`、`capture`、`menu`、`invoke`、`observe`、`act`、`export`、`collect` | 真实窗口 PNG、画布裁切或软件另存文件 |
 | 已有动态结果和离线表 | `dynamics`、`database` | 暂态通道、小干扰模式、可识别的基础表 |
 | 其他软件与交付校验 | `bridge`、`verify` | 独立引擎的原生结果、清单校验 |
 
-## 在 Windows 开始
-
-[1.0.0 发行说明](docs/release.md) · [Windows 与 Linux 验证记录](https://github.com/1837620622/psasp-powerflow-skill/actions/runs/51396575847)
-
-使用 Python 3.12。解压发行包后在它的根目录打开 PowerShell。工作区另建，建议每个项目单独放置。下面的 `Job\Temp` 指一份保留文件时间的作业副本。
-
-```powershell
-py -3.12 -m venv .venv
-$py = ".\.venv\Scripts\python.exe"
-& $py -m pip install -r requirements.txt
-$work = Join-Path $HOME "PSASP-Work"
-$pf = ".\skills\psasp-powerflow\scripts\pf.py"
-& $py selfcheck.py --root $work
-& $py install.py --client codex --workspace $work --register
-```
-
-用 Claude Code 就把 `codex` 换成 `claude`。首次安装、升级、手动注册和环境变量见[客户端配置](docs/clients.md)。离线自检会实际连接 MCP，输出 `native_tested=false` 表示这次没有启动 PSASP。
-
 ## 画面还在，导出却没了
 
-在任务管理器确认图形程序位置，把下方路径换成本机实际文件。运行后有 5 秒切回 PSASP。取图只针对已核实的窗口。
+如果画面还有数，先保存当前图窗和作业副本，暂缓切换、清空或重算。在解压目录打开 PowerShell，确认图形程序位置，把下方路径换成本机实际文件。运行后有 5 秒切回 PSASP。取图只针对已核实的窗口。
 
 ```powershell
+$work = if ($env:PSASP_WORKSPACE) { $env:PSASP_WORKSPACE } else { Join-Path $HOME 'PSASP-Work' }
+$py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
+$pf = '.\skills\psasp-powerflow\scripts\pf.py'
 $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 & .\skills\psasp-powerflow\scripts\capture.ps1 -Root $work -Python $py
 & $py $pf snapshot Job/Temp --root $work
@@ -52,15 +89,38 @@ $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 
 若卡片里有数，跟着[校准说明](skills/psasp-powerflow/references/protocol.md)确定电压、相角、功率和支路方向，再按[表格核对](skills/psasp-powerflow/references/audit.md)查零值落在哪一列。若卡片已经被覆盖，先找原作业备份或在本机重算，不能凭截图补齐其余结果。
 
-## 软件原生出图
+## PowSyBl 原生潮流和出图
 
-下图是 **PowSyBl 的 IEEE 14 节点网络中 VL4 电压等级的单线图**。OpenLoadFlow 完成交流潮流后，由 PowSyBl 直接导出 SVG。图中只展示该电压等级。可对照[原始结果摘要](docs/media/ieee14-vl4.json)和[产生这张图的运行记录](https://github.com/1837620622/psasp-powerflow-skill/actions/runs/51393846087)。
+需要这个接口时，在安装前设置环境变量 `PSASP_WITH_POWSYBL=1`。下面使用 PowSyBl 自带的 IEEE 14 节点网络跑一次交流潮流，核对母线功率平衡、支路潮流和端点，导出页首三站合图、VL4 和 VL5 单线图、全网区域图及原生图元数据。沿用上面 PowerShell 中的 `$work`、`$py` 和 `$pf`。
 
-![PowSyBl 原生导出，IEEE 14 节点网络的 VL4 单线图](docs/media/ieee14-vl4.svg)
+```powershell
+@'
+{"checks":true,"containers":["VL4","VL5"],"nad":true,"matrix":[["S1","S2","S3"]]}
+'@ | Set-Content (Join-Path $work 'ieee14.json') -Encoding utf8
+& $py $pf bridge --engine powsybl --root $work --options ieee14.json --confirm
+```
 
-图中 T4-9-1 的无功显示为 −0。原生结果是 −0.428 Mvar，图面取整后仍保留流入方向。自动检查会把 6 个连接点的 12 处有功、无功读数和箭头对回未取整的计算表。
+查看本轮目录中的 `validation.json` 和 `diagrams.csv`。未给限值时记录缺项。全网区域图是电网拓扑，不能用作地理位置图。已有两份对应的真实算例时，可按[Python 和 MCP 对照接口](skills/psasp-powerflow/references/api.md)显式映射母线和支路，比较电压、相对相角、两端有功和无功。
 
-PSASP 的电气接线图、地理接线图和潮流分布图由现场软件打开对应图窗后分别取图。项目没有附带厂商授权或客户工程。**PSASP 7.4.1 是优先适配目标，实机结果仍需在有授权的 Windows 环境核验。** 未把其他软件的图当作 PSASP 验收结果。
+
+### 图上显示为零，怎样核对原值
+
+<table>
+<tr>
+<td width="42%" align="center"><a href="docs/media/ieee14-vl4.svg"><img width="345" src="docs/media/ieee14-vl4.svg" alt="VL4 电压等级的原生单线图"></a></td>
+<td width="58%">
+
+**VL4　/　T4-9-1 变压器**
+
+在左侧原图上，无功显示为 <code>−0</code>。对应的原始结果是 <strong>−0.428 Mvar</strong>。图面取整后保留了流入方向。判断导出清零前，先核实显示精度和软件内的原始数值。
+
+发布检查按元件编号与端点，核对这张图中的 12 处功率读数和页首三站图中的 26 处读数，同时检查箭头方向、测量类型和图元编号。
+
+[原始摘要](docs/media/ieee14-vl4.json) · [验证流程](docs/verification.md)
+
+</td>
+</tr>
+</table>
 
 ## 进一步使用
 

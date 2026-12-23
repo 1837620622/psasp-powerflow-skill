@@ -7,11 +7,12 @@
 在技能根目录执行下面的命令。这里假定副本在 `work/Job` 下，潮流卡片在 `work/Job/Temp`。只有 Temp 副本时直接指定该目录。
 
 ```powershell
+python scripts/pf.py discover --root work
 python scripts/pf.py doctor --root work
 python scripts/pf.py detect Job --root work
 ```
 
-`doctor` 分开报告 `PSASP_UI_EXE` 和 `PSASP_LF_EXE` 指定的本机程序版本。可选的 `PSASP_INSTALL_DIR` 仅在安装根目录、bin、.program 下查找候选文件。只读 Windows 版本资源，不执行文件。程序名和目录名均不用于判定版本。文件版本 7.4.1 或 7.4.1 加一段构建号会标为 `target-file-version`，7.41 单独标为 `7.41-hint-only`。两个程序的大版本冲突时，`family_conflict` 为真。未核对本机关于页、模块授权和同版作业之前，不能据此声称通过兼容性验收。
+`doctor` 分开报告 `PSASP_UI_EXE` 和 `PSASP_LF_EXE` 指定的本机程序版本。可选的 `PSASP_INSTALL_DIR` 仅在安装根目录、bin、.program 下查找候选文件。只读 Windows 版本资源，不执行文件。程序名和目录名均不用于判定版本。文件版本 7.4.1 或 7.4.1 加一段构建号会标为 `target-file-version`，7.41 单独标为 `7.41-hint-only`。`discover` 另查注册表、运行程序及有限的常见安装路径。两端文件资源的前三段冲突时，`version_conflict` 为真。两个程序的大版本冲突时，`family_conflict` 为真。未核对本机关于页、模块授权和同版作业之前，不能据此声称通过兼容性验收。
 
 `detect` 只看指定目录、直接子目录 db 和 Temp，遇到当前目录和 Temp 各有一份潮流文件时停止。它不会连接数据库、修改卡片、操作窗口或启动任何程序。
 
