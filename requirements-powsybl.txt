@@ -1,0 +1,2 @@
+# Native OpenLoadFlow, diagrams and table API. Use a supported binary wheel.
+pypowsybl==1.16.1

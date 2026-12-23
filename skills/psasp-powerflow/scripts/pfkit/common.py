@@ -7,6 +7,8 @@ import json
 import math
 import os
 import re
+import stat
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -64,22 +66,99 @@ def digest(file):
     return h.hexdigest()
 
 
+_DEVICE = re.compile(r"(?:con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9])", re.I)
+_BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def _segment(name):
+    # Validate the portable spelling, but never change a real Unicode filename.
+    key = unicodedata.normalize("NFKC", name)
+    check(key and key not in (".", "..") and key == key.rstrip(" .")
+          and not _BAD.search(key) and not _DEVICE.fullmatch(key.split(".", 1)[0].rstrip(" ")),
+          "路径含非法字符、尾部点或空格，或使用了 Windows 保留名称")
+
+
+def _path_text(value):
+    check(isinstance(value, (str, os.PathLike)), "路径应为非空文本")
+    text = os.fspath(value)
+    check(isinstance(text, str) and text and "\x00" not in text, "路径应为非空文本")
+    return text.replace("\\", "/")
+
+
+def _physical(path):
+    # Path.is_junction() was introduced in 3.12. lstat also covers junctions on 3.11.
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    check(not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400,
+          "拒绝链接路径或 Windows 重解析点")
+    check(stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1),
+          "拒绝硬链接或特殊文件")
+    return info
+
+
+def workspace_root(root, *, create=True):
+    """Bind a local directory once, before resolving any untrusted relative inputs."""
+    raw = _path_text(root)
+    check(not raw.startswith("//"), "工作区不接受 UNC 或设备路径")
+    if os.name == "nt":
+        check(not raw.startswith("/") and (":" not in raw or re.match(r"^[A-Za-z]:/[^:]*$", raw)),
+              "请使用本机完整盘符路径或相对目录")
+    else:
+        check(not re.match(r"^[A-Za-z]:", raw), "请使用本机目录，不接受 Windows 盘符")
+    folder = Path(raw).expanduser()
+    if os.name == "nt":
+        check(not folder.drive or re.fullmatch(r"[A-Za-z]:", folder.drive), "请使用本机工作区")
+        for part in folder.parts[1 if folder.anchor else 0:]:
+            if part != "..":
+                _segment(part)
+        for entry in (*reversed(folder.absolute().parents), folder.absolute()):
+            info = _physical(entry)
+            if info is None:
+                break
+            check(stat.S_ISDIR(info.st_mode), "工作区路径必须是实体目录")
+    # POSIX may map /tmp, /var or the user's home via links. Trust the operator's
+    # chosen parent, then bind its physical location. Never accept a linked leaf.
+    info = _physical(folder)
+    if info is not None:
+        check(stat.S_ISDIR(info.st_mode), "工作区必须是实体目录")
+    folder = folder.resolve(strict=not create)
+    check(folder.parent != folder, "请勿把整个磁盘作为工作区")
+    if create:
+        folder.mkdir(exist_ok=True, parents=True)
+    info = _physical(folder)
+    check(info and stat.S_ISDIR(info.st_mode), "工作区必须是实体目录")
+    return folder
+
+
 def inside(root, rel, *, existing=True):
-    root = Path(root).resolve(strict=True)
-    value = str(rel)
-    check("\x00" not in value and ":" not in value and not value.startswith(("/", "\\")),
-          "请用工作目录内的相对路径")
-    check(".." not in re.split(r"[/\\]", value), "禁止父目录跳转")
-    candidate = root / rel
-    check(not candidate.is_symlink(), "拒绝链接路径")
+    """Interpret both separators under the same root on all supported hosts."""
+    value = _path_text(rel)
+    check(not value.startswith("/") and ":" not in value, "请用工作目录内的相对路径")
+    parts = [part for part in value.split("/") if part not in ("", ".")]
+    check(".." not in parts, "禁止父目录跳转")
+    for part in parts:
+        _segment(part)
+    root = workspace_root(root, create=False)
+    candidate = root
+    for index, part in enumerate(parts):
+        candidate /= part
+        info = _physical(candidate)
+        if info is None:
+            if existing:
+                raise FileNotFoundError(candidate)
+        elif index < len(parts) - 1:
+            check(stat.S_ISDIR(info.st_mode), "上级路径不是目录")
     item = candidate.resolve(strict=existing)
     check(item.is_relative_to(root), "路径超出工作目录")
     return item
 
 
 def new_run(root, label):
-    root = Path(root).resolve()
-    root.mkdir(exist_ok=True, parents=True)
+    check(isinstance(label, str) and label, "运行名称不能为空")
+    _segment(label)
+    root = workspace_root(root)
     parent = inside(root, "runs", existing=False)
     parent.mkdir(exist_ok=True)
     tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
@@ -88,10 +167,24 @@ def new_run(root, label):
     return dest
 
 
+def _members(folder):
+    # Inspect directory entries before descent. In particular, rglob() can
+    # descend into Windows junctions even when is_symlink() returns False.
+    pending = [folder]
+    while pending:
+        for path in sorted(pending.pop().iterdir()):
+            _segment(path.name)
+            info = _physical(path)
+            check(info is not None, "清单生成期间文件发生变化")
+            if stat.S_ISDIR(info.st_mode):
+                pending.append(path)
+            elif path != folder / "manifest.json":
+                yield path.relative_to(folder).as_posix(), path
+
+
 def seal(folder, action, source, **extra):
-    folder = Path(folder)
-    files = {p.relative_to(folder).as_posix(): digest(p) for p in sorted(folder.rglob("*"))
-             if p.is_file() and p != folder / "manifest.json" and not p.is_symlink()}
+    folder = workspace_root(folder, create=False)
+    files = {name: digest(path) for name, path in _members(folder)}
     data = dict(version=VERSION, action=action, source=source, files=files,
                 utc=datetime.now(timezone.utc).isoformat(), **extra)
     save(folder / "manifest.json", data)
@@ -99,17 +192,15 @@ def seal(folder, action, source, **extra):
 
 
 def verify(folder):
-    folder = Path(folder)
+    folder = workspace_root(folder, create=False)
     m = load(inside(folder, "manifest.json"))
-    check(bool(m["files"]), "清单为空")
+    check(isinstance(m.get("files"), dict) and m["files"], "清单为空")
     diff = []
     for f, h in m["files"].items():
         p = inside(folder, f, existing=False)
         if not p.is_file() or digest(p) != h:
             diff.append(f)
-    extra = [p.relative_to(folder).as_posix() for p in sorted(folder.rglob("*"))
-             if p.is_file() and p != folder / "manifest.json"
-             and p.relative_to(folder).as_posix() not in m["files"]]
+    extra = [name for name, _ in _members(folder) if name not in m["files"]]
     return dict(ok=not diff and not extra, changed=diff, extra=extra, files=len(m["files"]))
 
 

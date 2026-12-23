@@ -142,7 +142,8 @@ try {
     $logFile = Join-Path $logs ("install-{0}-{1}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), $PID)
     Write-InstallLog "PSASP Powerflow 安装日志 $logFile"
     foreach ($name in 'requirements.txt', 'selfcheck.py', 'install.py', 'tools\clients.py',
-                        'skills\psasp-powerflow\SKILL.md', 'skills\psasp-powerflow\scripts\windows_test.py') {
+                        'skills\psasp-powerflow\SKILL.md', 'skills\psasp-powerflow\scripts\windows_test.py',
+                        'skills\psasp-powerflow\scripts\collect_drawings.py', 'requirements-powsybl.txt') {
         if (-not (Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) {
             throw "缺少 $name，请先完整解压下载包。"
         }
@@ -150,6 +151,7 @@ try {
 
     $work = $env:PSASP_WORKSPACE
     if ([string]::IsNullOrWhiteSpace($work)) { $work = Join-Path $env:USERPROFILE 'PSASP-Work' }
+    if ($work -notmatch '^[a-zA-Z]:[\\/]') { throw 'PSASP_WORKSPACE 需要本机盘符和完整目录。' }
     $work = [IO.Path]::GetFullPath($work)
     if ($work -eq [IO.Path]::GetPathRoot($work) -or $work.TrimEnd('\') -eq $env:USERPROFILE.TrimEnd('\')) {
         throw '请将 PSASP_WORKSPACE 指向单独的工作文件夹。'
@@ -183,6 +185,10 @@ try {
     }
     $requirements = Join-Path $source 'requirements.txt'
     Invoke-InstallStep '检查并补齐依赖' $python @('-I', '-X', 'utf8', '-m', 'pip', 'install', '--no-input', '-r', $requirements)
+    if ($env:PSASP_WITH_POWSYBL -eq '1') {
+        $extra = Join-Path $source 'requirements-powsybl.txt'
+        Invoke-InstallStep '安装可选 PowSyBl 原生接口' $python @('-I', '-X', 'utf8', '-m', 'pip', 'install', '--only-binary=:all:', '-r', $extra)
+    }
     Invoke-InstallStep '验证依赖版本' $python @('-I', '-X', 'utf8', '-m', 'pip', 'check')
     Invoke-InstallStep '检查 CLI 和 MCP' $python @((Join-Path $source 'selfcheck.py'), '--root', $work)
     Invoke-InstallStep '安装客户端技能并检查注册状态' $python @(

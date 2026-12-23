@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from . import VERSION, audit, binding, bridges, computer, deliver, discovery, dynamics, field, native, operations, protocol, route, textcodec
-from .common import check, fingerprint, inside, load, new_run, save, seal, table, verify
+from .common import check, fingerprint, inside, load, new_run, save, seal, table, verify, workspace_root
 from .desktop import desktop
 from .probe import probe
 
@@ -104,9 +104,7 @@ def ensure_native(src, profile, root):
 
 class Service:
     def __init__(self, root):
-        self.root = Path(root).expanduser().resolve()
-        check(self.root.parent != self.root, "请勿把整个磁盘作为工作区")
-        self.root.mkdir(exist_ok=True, parents=True)
+        self.root = workspace_root(root)
         self.binding_status = binding.restore(self.root)
 
     def resolve(self, value):

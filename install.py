@@ -19,8 +19,15 @@ SOURCE = Path(__file__).resolve().parent / "skills" / NAME
 
 
 def _link(path):
-    return path.is_symlink() or (path.exists() and
-                                 bool(getattr(path.lstat(), "st_file_attributes", 0) & 1024))
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 1024)
+
+
+def _linked_destination(path):
+    return any(_link(p) for p in (*reversed(path.parents), path))
 
 
 def _contents(folder):
@@ -43,7 +50,7 @@ def _contents(folder):
 
 def write_copy(base, work, replace=False):
     target = base / NAME
-    if any(_link(p) for p in (base.parent, base, target)) or (target.exists() and not target.is_dir()):
+    if _linked_destination(target) or (target.exists() and not target.is_dir()):
         raise ValueError(f"Refusing to replace a link or regular file {target}")
     if target.resolve() == SOURCE or work.is_relative_to(target.resolve()):
         raise ValueError("Keep source, installation and working files separate.")
@@ -127,7 +134,7 @@ def _existing(client, home, launch):
     else:
         path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home) / ".claude.json"
         section = "mcpServers"
-    if not path.is_absolute() or _link(path):
+    if not path.is_absolute() or _linked_destination(path):
         raise ValueError("Unsupported client configuration path")
     try:
         text = path.read_text("utf-8-sig")
@@ -247,7 +254,10 @@ def _antigravity(home, launch):
 
 def install(args):
     home = Path.home().resolve()
-    work = args.workspace.expanduser().resolve()
+    workspace = args.workspace.expanduser()
+    if _link(workspace):
+        raise ValueError("Choose a workspace directory, not a link.")
+    work = workspace.resolve()
     if work.parent == work or work == home or home.is_relative_to(work):
         raise ValueError("Use an isolated project directory.")
     bases = {"codex": home / ".agents" / "skills", "claude": home / ".claude" / "skills",
@@ -267,7 +277,7 @@ def install(args):
         if client == "antigravity" and skip_agy:
             continue
         target = bases[client] / NAME
-        if _link(target) or work.is_relative_to(target.resolve()):
+        if _linked_destination(target) or work.is_relative_to(target.resolve()):
             raise ValueError(f"Check {target} and choose a separate workspace.")
         if target.exists() and not args.upgrade and _contents(target) != _contents(SOURCE):
             raise ValueError(f"Check {target}. To back up an existing directory pass --upgrade.")
@@ -305,7 +315,9 @@ def install(args):
                                   else "请检查客户端是否安装并核对配置，按 mcp_argv（如有）注册，"
                                        "或将模板中的服务条目合并到现有配置。")
         records.append(record)
-        print(json.dumps(record, ensure_ascii=False, indent=2))
+        # A redirected Windows console may default to a code page without these path characters.
+        encoding = (getattr(sys.stdout, "encoding", None) or "utf-8").lower()
+        print(json.dumps(record, ensure_ascii=encoding not in {"utf-8", "utf8", "utf-8-sig"}, indent=2))
     return records
 
 

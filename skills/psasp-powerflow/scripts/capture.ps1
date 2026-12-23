@@ -6,7 +6,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'A Windows desktop is required.' }
-if (-not $env:PSASP_UI_EXE -and -not $Options) { throw 'Set PSASP_UI_EXE to the verified application path.' }
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
 $cmd = @((Join-Path $PSScriptRoot 'pf.py'), 'capture', '--root', $Root)
 if ($Options) { $cmd += @('--options', $Options) }
 Write-Host "Switch to the verified application now. Capturing in $Delay seconds."
