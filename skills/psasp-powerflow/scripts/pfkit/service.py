@@ -66,14 +66,27 @@ def checked_result(path):
     return data
 
 
-def ensure_native(src, profile):
+def ensure_native(src, profile, root):
     info = protocol.detect(src)
     check("lf-ac-input-prefix" in info["candidates"], "未匹配本机 LF 输入前缀，暂停执行")
     check(not info["probe"]["family_conflict"] and not any("冲突" in w for w in info["warnings"]),
           "程序版本或项目家族冲突，请先核对本机软件")
+    # The parent project, unlike a copied Temp, may carry the only version evidence.
+    if src != root and src.name.casefold() == "temp":
+        parent = protocol.detect(src.parent)
+        check(parent.get("lf_directory", "").casefold() == "temp" and
+              parent.get("input_hash") == info["input_hash"] and
+              not any("冲突" in w for w in parent["warnings"]),
+              "上级工程标记冲突，存在多份作业或读取期间文件变化")
+        family = parent["project_family"]
+        check("unknown" in (family, info["project_family"]) or family == info["project_family"],
+              "Temp 文件头与上级工程版本冲突")
     check(profile.get("expected_input_hash") == info["input_hash"], "需要绑定本作业输入指纹的配置")
     check(profile.get("require_trace", True), "原生执行必须核对迭代轨迹")
     profile["require_trace"] = True
+    if os.getenv("PSASP_LF_EXE"):
+        engine = Path(os.environ["PSASP_LF_EXE"]).expanduser().resolve()
+        check(not engine.is_relative_to(root), "计算引擎必须位于工程工作区之外")
 
 
 class Service:
@@ -115,7 +128,7 @@ class Service:
             calibration = load(self.resolve(profile))
             native._check_profile(calibration)
             if command != "import":
-                ensure_native(src, calibration)
+                ensure_native(src, calibration, self.root)
         if command in ("audit", "diff", "batch"):
             check(other, "需要另一份文件或计划运行目录 --other")
             second = self.resolve(other)

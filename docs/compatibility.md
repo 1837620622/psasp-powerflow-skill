@@ -14,4 +14,4 @@ Windows 负责 PSASP 桌面和本机候选引擎。Ubuntu 负责文件处理、M
 
 标准菜单和原生按钮按简体、繁体、英文现场文本匹配。自绘菜单或匹配不唯一时查看控件树并手动核对。LF 文本尝试 UTF-8 与 GB18030，不能根据系统语言判断相角、功率或正方向。
 
-[厂商产品资料入口](https://www.psasp.cn/pinfo_726.html)可用于识别产品。公开信息不足以确认每个补丁的私有文件协议。实际字段和校准步骤见[版本与协议](../skills/psasp-powerflow/references/protocol.md)。
+[公开产品目录](https://www.psasp.cn/pinfo_726.html)可用于识别产品。公开信息不足以确认每个补丁的私有文件协议。实际字段和校准步骤见[版本与协议](../skills/psasp-powerflow/references/protocol.md)。

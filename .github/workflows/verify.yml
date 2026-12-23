@@ -113,3 +113,30 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 30
+  release:
+    name: Publish verified release
+    needs: package
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+      - name: Create tag at this tested commit and attach the matching distribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          tag="v$(python skills/psasp-powerflow/scripts/pf.py --version)"
+          test "${COMMIT_MESSAGE%%$'\n'*}" = "release: $tag"
+          test -f "dist/psasp-powerflow-skill-$tag.zip"
+          gh release create "$tag" "dist/psasp-powerflow-skill-$tag.zip" dist/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "PSASP Powerflow $tag" --notes-file docs/release.md

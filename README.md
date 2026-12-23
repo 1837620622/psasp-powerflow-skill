@@ -20,6 +20,8 @@
 
 ## 在 Windows 开始
 
+[1.0.0 发行说明](docs/release.md) · [Windows 与 Linux 验证记录](https://github.com/1837620622/psasp-powerflow-skill/actions/runs/51396575847)
+
 使用 Python 3.12。解压发行包后在它的根目录打开 PowerShell。工作区另建，建议每个项目单独放置。下面的 `Job\Temp` 指一份保留文件时间的作业副本。
 
 ```powershell
@@ -55,6 +57,8 @@ $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 下图是 **PowSyBl 的 IEEE 14 节点网络中 VL4 电压等级的单线图**。OpenLoadFlow 完成交流潮流后，由 PowSyBl 直接导出 SVG。图中只展示该电压等级。可对照[原始结果摘要](docs/media/ieee14-vl4.json)和[产生这张图的运行记录](https://github.com/1837620622/psasp-powerflow-skill/actions/runs/51393846087)。
 
 ![PowSyBl 原生导出，IEEE 14 节点网络的 VL4 单线图](docs/media/ieee14-vl4.svg)
+
+图中 T4-9-1 的无功显示为 −0。原生结果是 −0.428 Mvar，图面取整后仍保留流入方向。自动检查会把 6 个连接点的 12 处有功、无功读数和箭头对回未取整的计算表。
 
 PSASP 的电气接线图、地理接线图和潮流分布图由现场软件打开对应图窗后分别取图。项目没有附带厂商授权或客户工程。**PSASP 7.4.1 是优先适配目标，实机结果仍需在有授权的 Windows 环境核验。** 未把其他软件的图当作 PSASP 验收结果。
 

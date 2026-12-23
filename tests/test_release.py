@@ -1,0 +1,89 @@
+"""Checks for documentation, export evidence and client installation in isolated directories."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILL = ROOT / "skills/psasp-powerflow"
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(SKILL / "scripts"))
+from install import write_copy
+from pfkit import VERSION
+from pfkit.common import Problem, digest, load
+from pfkit.service import Service
+from pfkit.route import _signature
+
+
+class ReleaseChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.svc = Service(self.root / "work")
+        self.original = ROOT / "docs/media/ieee14-vl4.svg"
+
+    def test_real_svg_export_watcher_retains_bytes(self):
+        target = self.svc.root / "当前图.svg"
+        body = self.original.read_bytes()
+        self.assertEqual(hashlib.sha256(body).hexdigest(),
+                         load(self.original.with_suffix(".json"))["diagram_sha256"])
+        def copy_native_export():
+            stop = time.monotonic() + 5
+            while time.monotonic() < stop:
+                if any((self.svc.root / "runs").glob("*-export-*")):
+                    time.sleep(.1)
+                    target.write_bytes(body)
+                    return
+                time.sleep(.02)
+        thread = threading.Thread(target=copy_native_export, daemon=True)
+        thread.start()
+        try:
+            receipt = self.svc.call("export", target.name, options={"timeout": 7})
+        finally:
+            thread.join(6)
+        self.assertEqual(receipt["sha256"], digest(self.original))
+        self.assertFalse(receipt["producer_verified"])
+        self.assertFalse(receipt["verified_simulation"])
+        self.assertTrue(self.svc.call("verify", receipt["run"])["ok"])
+        self.assertEqual(self.svc.resolve(receipt["run"] + "/export.svg").read_bytes(), body)
+        with self.assertRaises(Problem):
+            self.svc.call("export", target.name)
+
+    def test_invalid_export_signatures(self):
+        for ext, data in [(".png", b"broken"), (".pdf", b"%PDF-1.7"),
+                          (".emf", b"not complete"), (".svg", b"<html/>")]:
+            with self.subTest(ext=ext), self.assertRaises(Problem):
+                _signature(ext, data)
+        with self.assertRaises(Problem):
+            self.svc.call("export", "../outside.png")
+
+    def test_install_and_upgrade_preserve_edits(self):
+        base = self.root / "用户文件" / "skills"
+        target, backup = write_copy(base, self.svc.root)
+        self.assertIsNone(backup)
+        self.assertEqual(digest(target / "SKILL.md"), digest(SKILL / "SKILL.md"))
+        (target / "personal.txt").write_text("local")
+        with self.assertRaises(FileExistsError):
+            write_copy(base, self.svc.root)
+        new, preserved = write_copy(base, self.svc.root, replace=True)
+        self.assertEqual((preserved / "personal.txt").read_text(), "local")
+        self.assertFalse((new / "personal.txt").exists())
+        self.assertTrue((new / "scripts/capture.ps1").is_file())
+
+    def test_skill_metadata_assets_and_local_links(self):
+        guide = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        self.assertTrue(guide.startswith("---\nname: psasp-powerflow\ndescription:"))
+        self.assertIn(f"## {VERSION}\n", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        for asset in (SKILL / "assets").rglob("*.json"):
+            json.loads(asset.read_text(encoding="utf-8"))
+        for doc in [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md"), *SKILL.rglob("*.md")]:
+            for path in re.findall(r'\]\(([^ )]+)\)', doc.read_text(encoding="utf-8")):
+                if "://" not in path and not path.startswith("#"):
+                    ref = (doc.parent / path.split("#")[0]).resolve()
+                    self.assertTrue(ref.is_relative_to(ROOT) and ref.exists(), f"{doc}: {path}")
