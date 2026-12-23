@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from xml.etree import ElementTree as ET
+
 from openpyxl import load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" /
@@ -110,9 +112,17 @@ class ExchangeTests(unittest.TestCase):
         with ZipFile(self.path) as z:
             parts = {name: z.read(name) for name in z.namelist()}
         sheet = "xl/worksheets/sheet3.xml"
-        old = b"<f>19+19</f><v></v>"
-        self.assertIn(old, parts[sheet])
-        parts[sheet] = parts[sheet].replace(old, b"<f>19+19</f><v>38</v>")
+        # openpyxl can emit an empty value as <v/>, <v /> or <v></v>.
+        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        worksheet = ET.fromstring(parts[sheet])
+        cell = worksheet.find(f".//{ns}c[@r='G6']")
+        self.assertIsNotNone(cell)
+        self.assertEqual(cell.findtext(ns + "f"), "19+19")
+        value = cell.find(ns + "v")
+        if value is None:
+            value = ET.SubElement(cell, ns + "v")
+        value.text = "38"
+        parts[sheet] = ET.tostring(worksheet, encoding="utf-8")
         with ZipFile(self.path, "w", ZIP_DEFLATED) as z:
             for name, data in parts.items():
                 z.writestr(name, data)
