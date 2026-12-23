@@ -26,7 +26,7 @@ def server(root):
     app = FastMCP("psasp-powerflow", log_level="WARNING", instructions=(
         "PSASP Powerflow " + VERSION + " · 仅使用启动时工作区内的相对路径。"
         "先确认来源、方案、作业和单位。只允许原生软件计算，禁止缺失时切换引擎。"
-        "界面状态与计算收敛须分别验证。输出均在 runs 下。"))
+        "优先使用脚本与批处理。仅在没有接口、界面独占或人工排障时，获授权后方可操作窗口。截图不能代替原生导出。"))
 
     @app.tool(annotations=READ)
     def psasp_doctor() -> dict[str, Any]:
@@ -140,9 +140,9 @@ def server(root):
                          selector=selector).items() if v is not None})
 
     @app.tool(annotations=LIVE)
-    def psasp_invoke(run: str, confirm: bool = False) -> dict[str, Any]:
+    def psasp_invoke(run: str, fallback_reason: str, confirm: bool = False) -> dict[str, Any]:
         """Revalidate and invoke the reviewed PSASP menu plan once. Verify effects separately."""
-        return svc.call("invoke", run, confirm=confirm)
+        return svc.call("invoke", run, options=dict(fallback_reason=fallback_reason), confirm=confirm)
 
     @app.tool(annotations=NEW)
     def psasp_collect_export(path: str, timeout: int = 90) -> dict[str, Any]:
@@ -156,8 +156,10 @@ def server(root):
         check(verify(location)["ok"], "清单校验失败")
         names = ("view.png", "screenshot.png", "export.png") if view else ("screenshot.png",)
         meta = load(svc.resolve(location.relative_to(svc.root) / "manifest.json"))
-        check(meta["action"] in ("capture", "desktop", "export") and meta["version"] == VERSION,
+        check(meta["action"] in ("capture", "desktop", "export", "observe", "act", "fieldtest") and meta["version"] == VERSION,
               "只能读取本版截图或 PNG 导出")
+        if meta["action"] == "fieldtest":
+            names = tuple("after/" + n for n in names)
         path = next((svc.resolve(location.relative_to(svc.root) / n) for n in names
                      if n in meta["files"]), None)
         check(path is not None and path.stat().st_size <= 12_000_000, "缺少 PNG 或图片过大")
@@ -179,10 +181,48 @@ def server(root):
 
     @app.tool(annotations=LIVE)
     def psasp_operate(action: Literal["launch", "click", "click_at", "invoke", "select",
-                                     "set_text", "menu", "macro"], options: dict,
+                                     "set_text", "menu", "macro"], options: dict, fallback_reason: str,
                       confirm: bool = False) -> dict[str, Any]:
         """Act only on an approved GUI. Pass fresh hwnd/token from controls, plus action fields."""
-        return svc.call("desktop", options={**options, "action": action}, confirm=confirm)
+        return svc.call("desktop", options={**options, "action": action, "fallback_reason": fallback_reason}, confirm=confirm)
+
+    @app.tool(annotations=READ)
+    def psasp_discover() -> dict[str, Any]:
+        """List local PSASP installations and version conflicts without launching executables."""
+        return svc.call("discover")
+
+    @app.tool(annotations=READ)
+    def psasp_encoding(path: str, encoding: str | None = None) -> dict[str, Any]:
+        """Inspect a text file's encoding, BOM and newlines without changing its bytes."""
+        return svc.call("encoding", path, options={"encoding": encoding})
+
+    @app.tool(annotations=LIVE)
+    def psasp_fieldtest(folder: str, profile: str | None = None, capture: bool = True,
+                        hwnd: int | None = None, timeout: int = 120,
+                        confirm: bool = False) -> dict[str, Any]:
+        """Run the bound PSASP solver on a copy. No GUI writes. Without a profile export raw units only."""
+        return svc.call("fieldtest", folder, profile=profile, confirm=confirm,
+                        options=dict(capture=capture, hwnd=hwnd, timeout=timeout))
+
+    @app.tool(annotations=NEW)
+    def psasp_collect_drawings(files: list[str], timeout: int = 120) -> dict[str, Any]:
+        """Wait for new native drawings and preserve their bytes. No screen capture or redrawing."""
+        return svc.call("collect", options=dict(files=files, timeout=timeout))
+
+    @app.tool(annotations=NEW)
+    def psasp_observe(hwnd: int | None = None, region: list[int] | None = None,
+                      control: int | None = None) -> dict[str, Any]:
+        """Fallback only. Inspect a PSASP window, then use psasp_figure to see the exact PNG."""
+        opt = dict(hwnd=hwnd, region=region, control=control)
+        return svc.call("observe", options={k:v for k,v in opt.items() if v is not None})
+
+    @app.tool(annotations=LIVE)
+    def psasp_act(run: str, action: Literal["click_at", "invoke", "click", "menu", "set_text", "select"],
+                  options: dict, fallback_reason: Literal["no_native_interface", "dialog_only", "manual_recovery"],
+                  confirm: bool = False) -> dict[str, Any]:
+        """Only if scripts cannot meet the request. Consume a PSASP observation once and capture the result."""
+        return svc.call("act", run, options=dict(options, action=action, fallback_reason=fallback_reason),
+                        confirm=confirm)
 
     @app.resource("psasp://guide/sop", mime_type="text/markdown")
     def native_guide() -> str:

@@ -8,7 +8,7 @@ import re
 import stat
 from pathlib import Path
 
-from . import native
+from . import native, textcodec
 from .common import Problem, check, fingerprint, number
 from .probe import probe
 
@@ -47,11 +47,21 @@ def _markers(files, dirs):
     headers = []
     for path in dat:
         with path.open("rb") as f:
-            head = f.read(65536).removeprefix(b"\xef\xbb\xbf")
-        match = re.match(rb"PSASP\s*([67](?:\.\d{1,3}){1,3})[ \t]+LF[ \t]*\r?\n",
-                         head, re.I)
-        if match and re.search(rb"(?m)^9L", head) and re.search(rb"(?m)^0B", head):
-            headers.append(match.group(1).decode("ascii"))
+            head = f.read(65537)
+        if len(head) > 65536:
+            # Stop at a complete LF-delimited record, not mid-character.
+            last = head.rfind(b"\n", 0, 65536)
+            if last < 0:
+                continue
+            head = head[:last + (2 if b"\x00" in head and last % 2 == 0 else 1)]
+        try:
+            prefix = textcodec.decode(head)[0].replace("\r\n", "\n").replace("\r", "\n")
+        except Problem:
+            continue  # Unrelated binary DAT files are not project markers.
+        match = re.match(r"PSASP\s*([67](?:\.\d{1,3}){1,3})[ \t]+LF[ \t]*\n",
+                         prefix, re.I | re.ASCII)
+        if match and re.search(r"(?m)^9L", prefix) and re.search(r"(?m)^0B", prefix):
+            headers.append(match.group(1))
     db = _entries(dirs["db"])[0] if "db" in dirs else files
     tables = [s for s in ("cdb_bus", "cdb_acline", "cdb_load")
               if all(s + suffix in db for suffix in (".frm", ".myd", ".myi"))]
@@ -67,14 +77,11 @@ def _markers(files, dirs):
 def _layout(data):
     result = {}
     for name, blob in sorted(data.items()):
-        if not blob.strip():
-            result[name] = dict(empty=True)
-            continue
         text, decoder = native._decode(blob)
-        check("\0" not in text, f"{name} 含非文本数据")
-        # Decoder is an observation. ASCII-only text has no unique encoding.
-        kind = "ascii" if blob.isascii() else decoder
-        entry = dict(decoder=kind)
+        entry = dict(decoder=decoder)
+        if not text.strip():
+            result[name] = dict(entry, empty=True)
+            continue
         if not name.endswith(".LIS"):
             rows = (native._row(x) for x in text.splitlines() if x.strip())
             widths = set()

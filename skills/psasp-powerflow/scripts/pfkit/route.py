@@ -28,7 +28,7 @@ def languages():
     except (ValueError, TypeError):
         loc = "und"
     return dict(system=loc, menu_matching=["zh-Hans", "zh-Hant", "en"],
-                card_encodings=["utf-8-sig", "utf-8", "gb18030"])
+                card_encodings=["ascii", "utf-8-sig", "utf-8", "gbk/cp936", "gb18030", "utf-16-le", "utf-16-be"])
 
 
 def plan(path, task="inspect"):
@@ -63,15 +63,17 @@ def plan(path, task="inspect"):
                 apps.add("psasp")
     app = next(iter(apps)) if len(apps) == 1 else None
     read = dict(application=app, candidates=sorted(apps), task=task, languages=languages(),
-                execution=False, interface=None, needs=[], next_action=None)
+                execution=False, computer_use=False, interface=None, needs=[], next_action=None)
     if not app:
         read["needs"].append("请指定单个软件及作业，不能自动合并或替换")
         return read
     if task in ("capture", "export"):
-        if app in GUI_APPLICATIONS:
+        if app in GUI_APPLICATIONS and task == "export":
+            read.update(interface="native file export", next_action="collect")
+            read["needs"].append("先启动收图，再用对应软件原生导出到新文件。仅界面受阻时经授权操作")
+        elif app in GUI_APPLICATIONS:
             key = GUI_APPLICATIONS[app][0]
-            read.update(interface="Win32", next_action="capture" if task == "capture" or
-                        app != "psasp" else "menu")
+            read.update(interface="Win32", next_action="capture")
             if sys.platform != "win32" or not os.environ.get(key):
                 read["needs"].append("交互式 Windows 与已核实的 " + key)
         elif app == "powsybl":

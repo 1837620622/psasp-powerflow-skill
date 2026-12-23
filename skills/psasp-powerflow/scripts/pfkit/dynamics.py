@@ -11,6 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import textcodec
 from .common import Problem, cell, check, fingerprint, number
 from .native import INPUTS, MAX_FILE, MAX_TOTAL, _NUMBER, _decode, _int, _row
 
@@ -173,6 +174,7 @@ def inspect(folder: Path, dest: Path, options: dict) -> dict:
     check(all(len(row) == width for row in rows), f"{pair[1]} 仅支持 {width} 列候选布局")
     out = dict(ok=True, kind=kind, source="psasp-existing-files", runtime_verified=False,
                status="structure-only", exported=False, files=files, snapshot=snap,
+               text_formats={name: textcodec.describe(blob) for name, blob in data.items()},
                cal_code_raw=flag, cal_local_time=local.isoformat(), records=len(rows),
                columns=width, predecessor_time_checked=checked,
                warnings=["仅检查已有文件，时间戳无法独立证明作业身份。"])

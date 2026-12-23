@@ -41,13 +41,13 @@ def unique(items):
 def load(path):
     path = Path(path)
     check(path.stat().st_size < 64_000_000, "单个 JSON 超过 64 MB")
-    return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique,
+    return json.loads(text_file(path), object_pairs_hook=unique,
                       parse_constant=lambda v: number(v))
 
 
 def save(path, data):
     Path(path).write_text(json.dumps(data, indent=2, allow_nan=False, ensure_ascii=False,
-                                    default=str) + "\n", encoding="utf-8")
+                                    default=str) + "\n", encoding="utf-8", newline="\n")
 
 
 def fingerprint(data):
@@ -130,14 +130,14 @@ def table(path, rows):
 
 
 def text_file(path):
-    check(not path.is_symlink() and path.stat().st_size < 64_000_000, "拒绝链接或过大文件")
-    raw = path.read_bytes()
-    for enc in ("utf-8-sig", "gb18030"):
-        try:
-            return raw.decode(enc)
-        except UnicodeDecodeError:
-            pass
-    raise Problem(f"编码无法识别 {path.name}")
+    from .textcodec import decode
+    path = Path(path)
+    check(path.is_file() and not path.is_symlink() and path.stat().st_size < 64_000_000,
+          "拒绝链接、特殊文件或过大文件")
+    try:
+        return decode(path.read_bytes())[0]
+    except Problem as exc:
+        raise Problem(f"{path.name} {exc}") from exc
 
 
 def env_path(key):

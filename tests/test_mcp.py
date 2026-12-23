@@ -29,7 +29,7 @@ class MCPTests(unittest.TestCase):
                 async with ClientSession(*streams) as client:
                     await client.initialize()
                     items = {tool.name: tool for tool in (await client.list_tools()).tools}
-                    self.assertEqual(len(items), 26)
+                    self.assertEqual(len(items), 32)
                     self.assertIsNotNone(items["psasp_doctor"].outputSchema)
                     self.assertTrue(items["psasp_native"].annotations.destructiveHint)
                     self.assertTrue(items["psasp_diagnose"].annotations.readOnlyHint)
@@ -42,6 +42,12 @@ class MCPTests(unittest.TestCase):
                         return r.structuredContent or json.loads(r.content[0].text)
                     features = await invoke("doctor")
                     self.assertFalse(features["python_solver"])
+                    self.assertTrue((await invoke("discover"))["read_only"])
+                    self.assertIn("psasp_collect_drawings", items)
+                    self.assertIn("fallback_reason", items["psasp_act"].inputSchema["required"])
+                    self.assertTrue((await client.call_tool("psasp_fieldtest", {"folder": "."})).isError)
+                    self.assertTrue((await client.call_tool("psasp_act", {"action": "click_at", "run": ".",
+                        "options": {}, "fallback_reason": "dialog_only"})).isError)
                     self.assertFalse(features["native_tested"])
                     self.assertFalse({"psasp_demo", "psasp_study"} & set(items))
                     self.assertIn("batch", features["actions"])

@@ -1,0 +1,74 @@
+"""Windows release gate. Installs twice under an ephemeral profile. No solver substitution."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check(value, note):
+    if not value:
+        raise RuntimeError(note)
+
+
+def main():
+    check(sys.platform == "win32" and os.getenv("GITHUB_ACTIONS") == "true",
+          "Run only on an isolated Windows Actions runner")
+    with tempfile.TemporaryDirectory() as name:
+        base = Path(name)
+        src = base / "安装 包 !"
+        home = base / "本地 用户"
+        local = home / "AppData/Local"
+        work = home / "潮流 工作区"
+        for path in (local, home / ".gemini/config", home / ".codex", home / ".claude"):
+            path.mkdir(parents=True, exist_ok=True)
+        target = home / ".gemini/config/mcp_config.json"
+        target.write_text('{"mcpServers":{"other":{"command":"untouched"}}}', encoding="utf-8")
+        shutil.copytree(ROOT, src, ignore=shutil.ignore_patterns(".git", ".venv*", "out", "dist", "runs"))
+        env = dict(os.environ, PSASP_NONINTERACTIVE="1", PSASP_WORKSPACE=str(work),
+                   HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(local),
+                   CODEX_HOME=str(home / ".codex"), CLAUDE_CONFIG_DIR=str(home / ".claude"),
+                   PYTHONUTF8="1")
+        app = local / "PSASP-Powerflow"
+
+        def launch(entry, expected=0):
+            result = subprocess.run([env["ComSpec"], "/d", "/c", entry], env=env, cwd=src,
+                                    stdin=subprocess.DEVNULL, timeout=280, check=False)
+            if result.returncode != expected:
+                logs = sorted((app / "logs").glob("install-*.log"))
+                if logs:
+                    print(logs[-1].read_text(encoding="utf-8-sig")[-3000:])
+                raise RuntimeError(f"{entry} returned {result.returncode}, expected {expected}")
+
+        launch("02-test.cmd", 3)
+        launch("01-install.cmd")
+        launch("01-install.cmd")
+        check(len(list((app / "logs").glob("install-*.log"))) == 2, "installation logs")
+        check((app / "venv/Scripts/python.exe").is_file(), "no virtual environment")
+        for dest in (".agents/skills", ".claude/skills", ".gemini/config/skills"):
+            check((home / dest / "psasp-powerflow/SKILL.md").is_file(), dest)
+        check(not list(home.rglob("psasp-backups")), "unexpected second backup")
+        servers = json.loads(target.read_text("utf-8"))["mcpServers"]
+        check(servers["other"]["command"] == "untouched", "lost unrelated config")
+        check(servers["psasp-powerflow"]["args"][-1] == str(work), "workspace differs")
+        check((work / "client-configs/mcpServers.json").is_file(), "missing MCP templates")
+        launch("02-test.cmd --check-only", 2)
+        launch("02-test.cmd", 2)
+        reports = list((work / "runs").glob("*-fieldtest-*/support.zip"))
+        check(len(reports) == 2, "expected both failure reports")
+        for path in reports:
+            with ZipFile(path) as z:
+                check(z.namelist() == ["support.json"], "unexpected sensitive data")
+                report = json.loads(z.read("support.json"))
+                check(not report["native_tested"] and not report["ok"], "false solver pass")
+                check(report["errors"][0]["stage"] == "discovery", "unexpected failure stage")
+        print("PASS: Unicode and spaces, clean install, repeated upgrade, no-PSASP diagnostics")
+
+
+if __name__ == "__main__":
+    main()

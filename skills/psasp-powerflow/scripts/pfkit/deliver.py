@@ -1,0 +1,214 @@
+"""Receive a fixed list of newly saved drawings. Never render or invoke a GUI."""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+import time
+import unicodedata
+from xml.etree import ElementTree as ET
+
+from .common import Problem, check, digest, save, table
+from .route import _signature
+
+_DRAWINGS = {".pdf", ".svg", ".emf", ".wmf", ".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff"}
+_LIMIT = 64_000_000
+_TOTAL = 512_000_000
+_SETTLE = .4
+
+
+def _key(name):
+    return unicodedata.normalize("NFKC", name).rstrip(" .").casefold()
+
+
+def _physical(path):
+    info = path.lstat()
+    check(not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 1024,
+          "拒绝链接或重解析点")
+    return info
+
+
+def _parent(root, parent):
+    current = root
+    for part in parent.relative_to(root).parts:
+        current = current / part
+        check(stat.S_ISDIR(_physical(current).st_mode), "另存目录必须是实体目录")
+    check(parent.resolve(strict=True) == parent, "另存目录不能经过链接")
+    info = _physical(parent)
+    return info.st_dev, info.st_ino
+
+
+def _prepare(root, files, dest):
+    check(isinstance(files, list) and 1 <= len(files) <= 100, "请列出 1 至 100 个新图纸路径")
+    paths, parents, occupied, seen = {}, {}, {}, set()
+    for name in files:
+        check(isinstance(name, str) and name.isprintable(), "路径须为可打印的相对路径")
+        parts = re.split(r"[/\\]", name)
+        keys = tuple(map(_key, parts))
+        check(keys[0] != "runs" and all(
+            key and key not in (".", "..") and not re.search(r'[<>:"/\\|?*]', key)
+            and part == part.rstrip(" .")
+            and not re.fullmatch(r"(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", key)
+            for key, part in zip(keys, parts)), "另存路径包含保留名称、非法字符或越界部分")
+        check(keys not in seen, f"文件路径重复或近似同名 {name}")
+        seen.add(keys)
+        path = root.joinpath(*parts)
+        check(not path.is_relative_to(dest) and path.suffix.lower() in _DRAWINGS,
+              "请指定运行目录之外的正式导图文件")
+        p = path.parent
+        if p not in parents:
+            check(p.is_dir(), "请先建立另存目录")
+            parents[p] = _parent(root, p)
+            occupied[p] = {_key(x.name) for x in p.iterdir()}
+        check(keys[-1] not in occupied[p] and not os.path.lexists(path),
+              f"已有同名或近似同名文件，不允许覆盖 {name}")
+        paths[name] = path
+    return paths, parents
+
+
+def _stamp(st):
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _check_content(ext, blob):
+    _signature(ext, blob)
+    if ext in (".jpg", ".jpeg"):
+        check(blob.endswith(b"\xff\xd9"), "JPEG 未写完")
+    if ext == ".bmp":
+        check(len(blob) >= 26 and int.from_bytes(blob[2:6], "little") == len(blob),
+              "BMP 文件长度不符")
+    if ext == ".emf":
+        check(len(blob) >= 88 and blob[:4] == b"\x01\x00\x00\x00"
+              and int.from_bytes(blob[48:52], "little") == len(blob), "EMF 文件长度或记录头不符")
+    if ext == ".wmf":
+        start = 22 if blob.startswith(b"\xd7\xcd\xc6\x9a") else 0
+        words = int.from_bytes(blob[start+6:start+10], "little")
+        check(words >= 12 and len(blob) == start + words * 2, "WMF 文件长度不符")
+    if ext in (".tif", ".tiff"):
+        order = "little" if blob[:2] == b"II" else "big"
+        check(8 <= int.from_bytes(blob[4:8], order) <= len(blob) - 2, "TIFF 目录不完整")
+    if ext == ".svg":
+        check(not re.search(br"<\?xml-stylesheet|@import|url\(\s*[^#\s]", blob, re.I),
+              "不接受外部样式或引用")
+        for element in ET.fromstring(blob.decode("utf-8-sig")).iter():
+            check(element.tag.split("}")[-1].lower() not in
+                  ("script", "foreignobject", "animate", "animatetransform", "set"),
+                  "不接受活动 SVG 内容")
+            for k, v in element.attrib.items():
+                key = k.split("}")[-1].lower()
+                check(not key.startswith("on") and (key not in ("href", "src") or v.startswith("#")),
+                      "不接受活动 SVG 属性或外部引用")
+
+
+def _read(path, stamp):
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as stream:
+        current = os.fstat(stream.fileno())
+        check(_stamp(current) == stamp and current.st_nlink == 1, "打开时文件发生变化")
+        blob = stream.read(current.st_size + 1)
+        check(len(blob) == current.st_size and _stamp(os.fstat(stream.fileno())) == stamp,
+              "仍在写入")
+    _check_content(path.suffix.lower(), blob)
+    check(_stamp(_physical(path)) == stamp, "读取后文件又已变化")
+    return blob
+
+
+def collect(root: Path, dest: Path, options: dict) -> dict:
+    """Collect independent files under one monotonic deadline, including partial receipts."""
+    check(isinstance(options, dict) and options.keys() <= {"files", "timeout"},
+          "批量收图只接受 files 和 timeout")
+    timeout = options.get("timeout", 120)
+    check(type(timeout) is int and 1 <= timeout <= 3600, "timeout 为 1 至 3600 的整数秒")
+    check(stat.S_ISDIR(_physical(root).st_mode) and stat.S_ISDIR(_physical(dest).st_mode)
+          and not any(dest.iterdir()), "收图需要独立的空目录")
+    root, dest = root.resolve(), dest.resolve()
+    start, started_ns = time.monotonic(), time.time_ns()
+    paths, parents = _prepare(root, options.get("files"), dest)
+    deadline = start + timeout
+    store = dest / "exports"
+    store.mkdir()
+    states, invalid, reasons = {}, {}, {}
+    done, duplicate, warnings = {}, {}, []
+    total = 0
+    while len(done) < len(paths) and time.monotonic() < deadline:
+        for name, path in paths.items():
+            if name in done or time.monotonic() >= deadline:
+                continue
+            try:
+                check(_parent(root, path.parent) == parents[path.parent], "另存目录发生变化")
+                st = _physical(path)
+                check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, "拒绝特殊文件或硬链接")
+                check(st.st_mtime_ns >= started_ns - 2_000_000_000, "文件时间早于本次收图")
+                check(0 < st.st_size <= _LIMIT and total + st.st_size <= _TOTAL,
+                      "文件为空或超出大小上限")
+                stamp, now = _stamp(st), time.monotonic()
+                if invalid.get(name) == stamp:
+                    continue
+                if states.get(name, (None,))[0] != stamp:
+                    states[name] = (stamp, now)
+                    reasons[name] = "仍在等待写盘稳定"
+                    continue
+                if now - states[name][1] < _SETTLE:
+                    continue
+                matches = [p.name for p in path.parent.iterdir() if _key(p.name) == _key(path.name)]
+                check(matches == [path.name], "出现近似同名或名称不完全匹配")
+                try:
+                    blob = _read(path, stamp)
+                except (Problem, UnicodeError, ET.ParseError):
+                    invalid[name] = stamp
+                    raise
+                check(_parent(root, path.parent) == parents[path.parent], "另存目录已更换")
+            except FileNotFoundError:
+                states.pop(name, None)
+                reasons[name] = "尚未收到"
+                continue
+            except (Problem, UnicodeError, ET.ParseError) as exc:
+                reasons[name] = str(exc) if isinstance(exc, Problem) else "文件编码或图形结构无效"
+                # A paused write may finish later. Only inspect this same version once.
+                states.pop(name, None)
+                continue
+            except OSError:
+                states.pop(name, None)
+                reasons[name] = "文件被占用或无法读取"
+                continue
+            if time.monotonic() >= deadline:
+                break
+            target = store / path.relative_to(root)
+            directory = store
+            _parent(dest, directory)
+            for segment in path.parent.relative_to(root).parts:
+                directory /= segment
+                directory.mkdir(exist_ok=True)
+                _parent(dest, directory)
+            with target.open("xb") as stream:
+                stream.write(blob)
+            sha = hashlib.sha256(blob).hexdigest()
+            check(digest(target) == sha, "导图副本回读摘要不符")
+            total += len(blob)
+            first = duplicate.get(sha)
+            if first:
+                warnings.append(f"{name} 与 {first} 的原始字节完全一致，请核实图层及工况")
+            duplicate.setdefault(sha, name)
+            done[name] = dict(requested=name, status="received",
+                              file=target.relative_to(dest).as_posix(), bytes=len(blob),
+                              mtime_ns=st.st_mtime_ns, sha256=sha, duplicate_of=first)
+        if len(done) < len(paths):
+            time.sleep(max(0, min(.1, deadline - time.monotonic())))
+    missing = [name for name in paths if name not in done]
+    records = [done.get(name, dict(requested=name, status="missing",
+                                   reason=reasons.get(name, "尚未收到"))) for name in paths]
+    table(dest / "index.csv", records)
+    receipt = dict(source="observed-exports", ok=not missing, timed_out=bool(missing),
+                   producer_verified=False, verified_simulation=False,
+                   count=len(done), requested=len(paths), bytes=total,
+                   received=[done[name] for name in paths if name in done], missing=missing,
+                   reasons={k: reasons.get(k, "尚未收到") for k in missing}, warnings=warnings,
+                   index="index.csv", index_sha256=digest(dest / "index.csv"),
+                   elapsed_seconds=round(time.monotonic() - start, 3))
+    check(all(_physical(dest / row["file"]).st_nlink == 1
+              and digest(dest / row["file"]) == row["sha256"] for row in done.values()),
+          "目录内的导图副本发生变化，不能确认收到的文件")
+    save(dest / "index.json", receipt)
+    return receipt

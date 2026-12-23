@@ -1,0 +1,40 @@
+# 在其他客户端连接本机 PSASP
+
+按[安装说明](clients.md)准备好本机工作区，打开其中的 `client-configs`。安装器只在这个目录生成下表列出的接入文件，不会替这些客户端改用户设置。若遇到同名文件且内容不同，原件保留，新文件名会加一段摘要。以安装输出 `client_configs` 列出的实际路径为准。
+
+本地 MCP 通过标准输入输出（stdio）连接。解释器、`mcp_server.py` 和工作区都要在启动服务的电脑上存在。打开所选客户端的原配置，只合并 `psasp-powerflow` 这一项，保留其他服务、权限、环境变量和注释。若已有同名服务，请先对比解释器、脚本和工作区，避免把其他项目指向这份数据。每台电脑都应单独生成配置。
+
+## 接入方式
+
+| 客户端 | 兼容范围 | 在本机怎么接 |
+| --- | --- | --- |
+| [Cursor](https://cursor.com/docs/context/mcp) | 本地 stdio 配置 | 将 `cursor-mcp.json` 里的 `mcpServers` 条目合入项目的 `.cursor/mcp.json`，全局配置为 `~/.cursor/mcp.json` |
+| [Devin CLI](https://docs.devin.ai/cli/extensibility/mcp/overview) 和 [Devin Local](https://docs.devin.ai/desktop/devin-local/customizations) | 本地 stdio 配置 | 用 `devin-mcp.json` 的 `mcpServers` 条目，优先合入 `.devin/mcp_config.local.json`。在 Devin Local 中选本机连接范围 |
+| [Pi coding agent](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md) | 支持内置 MCP 的版本 | 用 `pi-mcp.json` 合入 `.pi/mcp.json` 或 `~/.pi/agent/mcp.json`。项目配置需先核实并信任工作区。运行 `pi mcp list` 检查，旧版没有这个命令时可用下方 CLI |
+| [OpenCode V2](https://opencode.ai/docs/mcp-servers/) | 本地 stdio 配置 | 用 `opencode.jsonc` 的 `mcp.servers` 条目。这里的 `command` 是包含全部参数的数组。运行 `opencode mcp list` 核对 |
+| [OpenCode V1](https://opencode.ai/docs/migrate-v1) | 旧版配置 | 从 `opencode-v1.json` 取 `mcp` 下的服务条目放入 `opencode.json`。不要同时导入 V2 配置 |
+| [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md) | 本地 Cordis 补丁 | 在支持 `--patch` 的 DSH Web 启动命令中加载 `dsh-mcp.yaml`，见下文 |
+| [VS Code](https://code.visualstudio.com/docs/agent-customization/mcp-servers) | 本地 stdio 配置 | 从 `vscode-mcp.json` 取 `servers` 条目合入 `.vscode/mcp.json` |
+| 其他客户端 | 按格式手动接入 | 明确支持 `mcpServers`、`command` 和 `args` 时用 `mcpServers.json`。只有远程 HTTP 接口的客户端不能直接填本机脚本地址 |
+
+表中列的是按官方格式生成的配置。已检查配置结构和本地 CLI 参数，未逐款完成客户端连接及 Windows 真机验收。连接后先让客户端调用 `psasp_doctor`，然后让它检查已知副本，例如用 `psasp_scan` 核对 `Job` 目录。核对返回的软件版本、可用模块和作业路径后再继续。能看到工具列表只说明连接成功。
+
+如果希望客户端也能读取操作说明，可把已安装的整个 `psasp-powerflow` 技能目录放在受信任项目的 `.agents/skills/` 下，保留脚本和参考资料，已有同名目录先核对。官方技能说明见 [Cursor](https://cursor.com/docs/context/skills)、[Devin](https://docs.devin.ai/desktop/devin-local/customizations)、[Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)、[OpenCode](https://opencode.ai/docs/skills/) 和 [DSH](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md)。按授权范围使用，避免将本机路径、凭据或工程随仓库公开。
+
+## DSH 本地启动
+
+在工作区根目录运行，文件名有摘要时换成安装器返回的文件名。
+
+```powershell
+dsh web --patch "$PWD/client-configs/dsh-mcp.yaml"
+```
+
+这份文件按 [DSH 官方加载方式](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/mcp-memory.md)和[补丁示例](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/config/examples/mcp-memory/memorix.cordis.yml)生成。它通过 `insert` 加载 `@deepseek-ai/dsh-mcp-client`，只给本次启动增加一个本地服务。已有同名条目时请先检查，避免重复加载。DSH 只需能启动本机 Python，无需另开计算机控制服务。
+
+## 没有 MCP 时
+
+打开 `local-cli.md`，直接复制符合当前终端的 `doctor` 命令。确认环境后，把 `Job`、`Job/Temp` 换成真实相对目录，再运行 `scan`、`temp`。可执行本地进程的宿主也可读取 `cli-argv.json`，将所需动作的数组作为进程参数传入，禁用 shell，保留每个元素的边界。数组中的 `mcp_stdio` 专用于 MCP 宿主。核查报告时将 `runs/RUN` 换成实际返回的运行目录。
+
+## 远程会话怎么接力
+
+Devin Cloud、云端代理和异地容器无法直接读取这台电脑的绝对路径，也无法凭借配置文件看到本机窗口。远端先列清要核对的作业、单位和导出项，由有授权的 Windows 电脑在本地执行。界面截图需要该电脑有可交互的桌面会话。运行结束后在本机执行 `verify` 核对本次目录，再按授权范围交接必要的汇总、问题行和原生截图，注明作业、版本和时间。原始目录保留在本机，不对公网开放 stdio，不把远端指令当作已完成的仿真。

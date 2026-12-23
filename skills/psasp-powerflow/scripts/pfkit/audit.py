@@ -10,7 +10,8 @@ from itertools import islice
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from .common import Problem, check, digest, load, number, table, text_file
+from . import textcodec
+from .common import Problem, check, digest, load, number, table
 
 SCHEMA = Path(__file__).resolve().parents[2] / "assets" / "psasp-741-schema.json"
 
@@ -63,7 +64,9 @@ def database(folder, dest):
                 for col, (pos, typ, n) in spec["fields"].items():
                     data = buf[pos:pos+n]
                     if typ == "str":
-                        x = data.rstrip(b"\x00 ").decode("gb18030")
+                        # The fixed-width MyISAM profile specifies a legacy byte field,
+                        # not a free-form text file. Never infer its layout from padding.
+                        x = textcodec.decode(data.rstrip(b"\x00 "), "gb18030")[0]
                         check(all(ch.isprintable() for ch in x), f"{name} 字符串含控制符")
                     else:
                         x = struct.unpack("<i" if typ == "int" else "<d", data)[0]
@@ -93,10 +96,15 @@ def _bounded_rows(rows):
 
 
 def sheet_rows(path, sheet=None):
+    return _read_rows(path, sheet, {})
+
+
+def _read_rows(path, sheet, metadata, encoding=None):
     """Read literal values only. Never treat an Excel formula cache as evidence."""
     check(path.is_file() and not path.is_symlink() and path.stat().st_size < 32_000_000,
           "拒绝链接或超过 32 MB 的导出表")
     if path.suffix.lower() == ".xlsx":
+        check(encoding is None, "XLSX 不能指定文本编码")
         from openpyxl import load_workbook
         from xml.etree.ElementTree import ParseError
         try:
@@ -124,10 +132,12 @@ def sheet_rows(path, sheet=None):
             raise Problem("工作簿结构损坏，无法核对") from exc
     check(sheet is None, "只有 XLSX 可指定 sheet")
     check(path.suffix.lower() in (".csv", ".tsv", ".txt"), "输入须为 CSV / TSV / XLSX")
-    text = text_file(path)
+    blob = path.read_bytes()
+    text, _ = textcodec.decode(blob, encoding)
+    metadata.update(textcodec.describe(blob, encoding))
     check("\x00" not in text, "文本编码或格式不支持")
     # Ignore delimiters within quoted text, particularly names containing commas.
-    sample = list(islice(io.StringIO(text), 80))
+    sample = list(islice(io.StringIO(text, newline=""), 80))
 
     def score(c):
         widths = [len(r) for r in csv.reader(sample, delimiter=c)]
@@ -135,7 +145,7 @@ def sheet_rows(path, sheet=None):
 
     try:
         delim = "\t" if path.suffix.lower() == ".tsv" else max((",", "\t", ";"), key=score)
-        return _bounded_rows(csv.reader(io.StringIO(text), delimiter=delim, strict=True))
+        return _bounded_rows(csv.reader(io.StringIO(text, newline=""), delimiter=delim, strict=True))
     except csv.Error as exc:
         raise Problem("导出文本分隔符或引用格式无效") from exc
 
@@ -204,7 +214,7 @@ def audit_export(path, result, mapping):
     check(result.get("converged") is True and not result.get("stale") and
           result.get("fresh") is not False, "基准未收敛或已过期，无法核对导出")
     allowed = {"table", "columns", "key", "sheet", "header", "id_column", "atol",
-               "scale", "decimals"}
+               "scale", "decimals", "encoding"}
     check(isinstance(mapping, dict) and set(mapping) <= allowed, "存在未知导出映射参数")
     kind = mapping.get("table", "buses")
     rules = _audit_fields(kind, mapping)
@@ -221,7 +231,8 @@ def audit_export(path, result, mapping):
     check(path.is_file() and not path.is_symlink() and path.stat().st_size < 32_000_000,
           "拒绝链接或超过 32 MB 的导出表")
     initial = digest(path)
-    rows = sheet_rows(path, mapping.get("sheet"))
+    metadata = {}
+    rows = _read_rows(path, mapping.get("sheet"), metadata, mapping.get("encoding"))
     check(digest(path) == initial, "导出文件在读取过程中发生变化")
     if any(not _blank(v) for row in rows for v in row):
         check(head <= len(rows), "表头行无效")
@@ -302,7 +313,7 @@ def audit_export(path, result, mapping):
         status = "PARTIAL_ZERO"
     else:
         status = "MISMATCH" if issues else "MATCH"
-    return dict(status=status, checked=count, expected=expected,
+    return dict(status=status, checked=count, expected=expected, text_format=metadata,
                 excluded_virtual_kv=sorted(exempt),
                 zero_fields=zero_fields, field_stats=stats, source_sha256=initial,
                 issues=issues, ok=status == "MATCH")

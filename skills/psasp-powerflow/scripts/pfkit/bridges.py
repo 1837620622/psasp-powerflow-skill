@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import _dss_worker
+from . import _dss_worker, textcodec
 from .common import Problem, check, digest, load, number, save, table, unique
 
 _EXE = "PSASP_MATPOWER_EXE"
@@ -302,14 +302,12 @@ def run(engine, src: Path, dest: Path, options: dict) -> dict:
     after = src.stat()
     check(os.path.samestat(before, after) and before.st_size == len(blob)
           and before.st_mtime_ns == after.st_mtime_ns, "输入正在变化，暂停运行")
-    try:
-        text = blob.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = blob.decode("gb18030")
+    text, _ = textcodec.decode(blob)
     with tempfile.TemporaryDirectory(prefix="native-pf-") as temp:
         if engine == "matpower":
             result = _matpower(_parse_m(text), Path(temp), dest, timeout)
         else:
             model = json.loads(text, object_pairs_hook=unique, parse_constant=number)
             result = _opendss(model, Path(temp), dest, timeout)
-    return dict(result, engine=engine, input_hash=hashlib.sha256(blob).hexdigest())
+    return dict(result, engine=engine, input_hash=hashlib.sha256(blob).hexdigest(),
+                input_format=textcodec.describe(blob))
