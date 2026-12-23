@@ -36,8 +36,8 @@ def main():
                    PYTHONUTF8="1")
         app = local / "PSASP-Powerflow"
 
-        def launch(entry, expected=0):
-            result = subprocess.run([env["ComSpec"], "/d", "/c", entry], env=env, cwd=src,
+        def launch(entry, *args, expected=0):
+            result = subprocess.run([env["COMSPEC"], "/d", "/c", entry, *args], env=env, cwd=src,
                                     stdin=subprocess.DEVNULL, timeout=280, check=False)
             if result.returncode != expected:
                 logs = sorted((app / "logs").glob("install-*.log"))
@@ -45,7 +45,7 @@ def main():
                     print(logs[-1].read_text(encoding="utf-8-sig")[-3000:])
                 raise RuntimeError(f"{entry} returned {result.returncode}, expected {expected}")
 
-        launch("02-test.cmd", 3)
+        launch("02-test.cmd", expected=3)
         launch("01-install.cmd")
         launch("01-install.cmd")
         check(len(list((app / "logs").glob("install-*.log"))) == 2, "installation logs")
@@ -57,8 +57,8 @@ def main():
         check(servers["other"]["command"] == "untouched", "lost unrelated config")
         check(servers["psasp-powerflow"]["args"][-1] == str(work), "workspace differs")
         check((work / "client-configs/mcpServers.json").is_file(), "missing MCP templates")
-        launch("02-test.cmd --check-only", 2)
-        launch("02-test.cmd", 2)
+        launch("02-test.cmd", "--check-only", expected=2)
+        launch("02-test.cmd", expected=2)
         reports = list((work / "runs").glob("*-fieldtest-*/support.zip"))
         check(len(reports) == 2, "expected both failure reports")
         for path in reports:
