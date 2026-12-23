@@ -1,0 +1,18 @@
+{
+  "source": "powsybl-native",
+  "engine": "OpenLoadFlow",
+  "method": "ac",
+  "network": "PowSyBl IEEE14",
+  "binding_version": "1.16.1",
+  "converged": true,
+  "states": [
+    "CONVERGED"
+  ],
+  "buses": 14,
+  "lines": 17,
+  "generators": 5,
+  "loads": 11,
+  "transformers": 3,
+  "diagram_sha256": "7eed76d7bfabee57fc3b7d4591a2e617700edb72931f81070fbbeef9a111f358",
+  "container": "VL4"
+}

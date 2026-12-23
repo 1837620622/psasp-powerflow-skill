@@ -1,202 +1,211 @@
-"""Application layer shared by the CLI, MCP server and automated tests."""
+"""Single application boundary for real software, files and diagnostic evidence."""
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
 import os
 import platform
-import shutil
+import time
 from pathlib import Path
 
-from . import VERSION, ac, audit, native, studies
+from . import VERSION, audit, bridges, dynamics, native, operations, protocol, route
 from .common import check, fingerprint, inside, load, new_run, save, seal, table, verify
+from .desktop import desktop
+from .probe import probe
 
-ASSETS = Path(__file__).resolve().parents[2] / "assets"
-STUDIES = ("fault3", "smib", "per_unit", "regulate", "sensitivity", "small_signal", "harmonics", "dispatch")
-ACTIONS = ("doctor", "demo", "solve", "template", "excel", "matpower", "scan", "temp", "import", "native", "cards",
-           "patch", "database", "scenarios", "audit", "diff", "verify", "desktop", "topology", "margin",
-           *STUDIES)
+ACTIONS = ("doctor", "route", "detect", "scan", "temp", "diagnose", "snapshot", "calibrate",
+           "import", "native", "batch", "prepare", "patch", "restore", "audit", "diff", "verify",
+           "desktop", "capture", "menu", "invoke", "export", "database", "dynamics", "bridge")
+WRITES = {"native", "batch", "invoke", "bridge"}
 
 
 def doctor():
-    from .probe import probe
     versions = {}
-    for name in ("numpy", "openpyxl", "mcp"):
+    for name in ("openpyxl", "mcp", "pypowsybl", "pywin32"):
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
+    vendors = bridges.catalog()
+    vendors["powsybl"] = dict(configured=importlib.util.find_spec("pypowsybl") is not None,
+                               tested=False, requires="pypowsybl")
+    windows = {app: dict(environment=key, configured=bool(os.getenv(key)))
+               for app, (key, _) in route.GUI_APPLICATIONS.items()}
     return dict(version=VERSION, python=platform.python_version(), packages=versions,
-                platform=platform.platform(), capabilities=probe(),
-                render_path_candidates=[s for s in ["inkscape", "chromium", "google-chrome",
-                                                     "msedge", "chrome"] if shutil.which(s)],
-                allow_ui=os.environ.get("PSASP_ALLOW_UI") == "1", actions=list(ACTIONS))
+                platform=platform.platform(), capabilities=probe(), applications=windows,
+                bridges=vendors, languages=route.languages(), allow_ui=os.getenv("PSASP_ALLOW_UI") == "1",
+                actions=list(ACTIONS), python_solver=False, native_tested=False)
 
 
 def summarize(data):
-    """Never ship every LF card, matrix, or a long time series in MCP text."""
-    visible = {}
-    for k, value in data.items():
-        if isinstance(value, list) and len(value) > 20:
-            visible[k] = value[:20]
-            visible[k + "_total"] = len(value)
-        elif k in ("files", "reverse") and isinstance(value, dict):
-            visible[k + "_total"] = len(value)
+    out = {}
+    for k, v in data.items():
+        if isinstance(v, list) and len(v) > 20:
+            out[k], out[k + "_total"] = v[:20], len(v)
+        elif k == "files" and isinstance(v, dict):
+            out["file_count"] = len(v)
         else:
-            visible[k] = value
-    return visible
+            out[k] = v
+    return out
+
+
+def sealed(path, *allowed):
+    check(path.is_dir() and verify(path)["ok"], "工作目录校验失败，请检查文件变化")
+    meta = load(inside(path, "manifest.json"))
+    check(meta["version"] == VERSION and meta["action"] in allowed, "运行类型或版本不匹配")
+    return meta
 
 
 def checked_result(path):
-    if path.is_dir():
-        path = inside(path, "result.json")
-    check(path.name == "result.json", "请选择已封存的运行目录或 result.json")
-    check(verify(path.parent)["ok"], "运行清单校验失败，先重新生成结果")
-    return load(path)
+    if path.name == "result.json":
+        path = path.parent
+    m = sealed(path, "native", "import")
+    data = load(inside(path, "result.json"))
+    check(data.get("source") == m["source"] and m["source"] in ("psasp-import", "psasp-native"),
+          "只有经核对的原生 PSASP 结果可作为基准")
+    return data
+
+
+def ensure_native(src, profile):
+    info = protocol.detect(src)
+    check("lf-ac-input-prefix" in info["candidates"], "未匹配本机 LF 输入前缀，暂停执行")
+    check(not info["probe"]["family_conflict"] and not any("冲突" in w for w in info["warnings"]),
+          "程序版本或项目家族冲突，请先核对本机软件")
+    check(profile.get("expected_input_hash") == info["input_hash"], "需要绑定本作业输入指纹的配置")
+    check(profile.get("require_trace", True), "原生执行必须核对迭代轨迹")
+    profile["require_trace"] = True
 
 
 class Service:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
-        self.root.mkdir(exist_ok=True, parents=True)
         check(self.root.parent != self.root, "请勿把整个磁盘作为工作区")
+        self.root.mkdir(exist_ok=True, parents=True)
 
     def resolve(self, value):
         return inside(self.root, value)
 
     def call(self, command, path=None, *, options=None, profile=None, other=None,
-             render=False, confirm=False):
-        check(command in ACTIONS, "未识别的命令")
+             engine=None, confirm=False):
+        check(command in ACTIONS, "无此原生操作。未运行任何替代计算")
         opt = options if options is not None else {}
         check(isinstance(opt, dict), "options 必须为 JSON 对象")
+        check(engine is None or command == "bridge", "--engine 只适用于 bridge")
+        if command in WRITES:
+            check(confirm is True, "当前操作需要明确授权和 --confirm")
         if command == "doctor":
             return doctor()
         src = None
-        if command not in ("demo", "desktop", "per_unit", "smib", "small_signal", "template"):
-            check(path, f"{command} 需要相对路径")
-            src = self.resolve(path)
+        if command not in ("desktop", "capture", "menu", "export"):
+            if command != "bridge" or path is not None or engine != "powsybl":
+                check(path, f"{command} 需要工作区相对路径")
+                src = self.resolve(path)
         if command == "verify":
             return verify(src)
+        if command == "route":
+            return route.plan(src, opt.get("task", "inspect"))
+        if command == "detect":
+            return summarize(protocol.detect(src, opt))
         if command == "temp":
             return summarize(native.inspect_temp(src))
         if command == "scan":
             return summarize(audit.inventory(src))
-        if command in ("import", "native", "cards"):
-            check(profile, "需指定与本机核对的单位及字段 profile 文件")
+        if command in ("native", "import", "batch"):
+            check(profile, "请指定按本机、作业和单位确认过的 profile")
             calibration = load(self.resolve(profile))
-        if command in ("diff", "audit"):
-            check(other, "需要第二个路径 other")
+            native._check_profile(calibration)
+            if command != "import":
+                ensure_native(src, calibration)
+        if command in ("audit", "diff", "batch"):
+            check(other, "需要另一份文件或计划运行目录 --other")
             second = self.resolve(other)
-        if command == "native":
-            check(confirm is True, "需确认获准在独立目录运行本机 PSASP")
+        if command == "export":
+            check(path, "指定还不存在的工作区导出路径")
+            target = inside(self.root, path, existing=False)
+            check(target.parent.is_dir() and not target.exists(), "导出目录必须存在，文件必须新建")
         dest = new_run(self.root, command)
         rel = dest.relative_to(self.root).as_posix()
         request = dict(command=command, path=str(path) if path is not None else None,
-                       options=opt, profile=profile, other=other, render=render)
+                       options=opt, profile=profile, other=other, engine=engine)
         try:
-            case = None
-            if command == "demo":
-                case = load(ASSETS / "ring.json")
-            elif command in ("solve", "scenarios", "fault3", "sensitivity", "regulate", "harmonics", "dispatch", "margin"):
-                case = load(src)
-            if command == "excel":
-                from .exchange import import_workbook
-                case = import_workbook(src)
-            if command == "matpower":
-                from .matpower import import_m
-                case = import_m(src)
-            if command == "cards":
-                from .cards import import_case
-                case = import_case(src, calibration)
-            if case is not None:
-                save(dest / "case.json", case)
-            if command in ("demo", "solve", "cards", "import", "native", "matpower", "excel"):
-                from .report import publish
+            if command == "snapshot":
+                payload = operations.snapshot(src, dest)
+            elif command == "diagnose":
+                payload = operations.diagnose(src)
+            elif command == "calibrate":
+                payload = protocol.calibrate(src, opt)
+                save(dest / "profile.json", payload["profile"])
+            elif command in ("native", "import"):
                 if command == "import":
                     result = native.read_result(src, calibration)
-                elif command == "native":
+                else:
                     result = native.run_native(src, dest, calibration, opt.get("timeout", 120))
-                else:
-                    result = ac.solve(case)
-                layout = opt.get("layout", (case or {}).get("layout"))
-                payload = self._reports(dest, result, layout, render, publish)
-            elif command in ("topology", "margin"):
-                import subprocess
-                from .report import _render, _renderer
-                if command == "topology":
-                    from .topology import publish as topology
-                    result = checked_result(src)
-                    payload = topology(result, dest, opt)
-                    payload.update(source=result["source"], input_hash=result["input_hash"])
-                else:
-                    from .margin import publish as margin
-                    payload = margin(case, dest, opt)
-                    payload.update(source="independent-ac", input_hash=fingerprint(case))
-                payload["renderer"] = None
-                if render:
-                    engine, exe = _renderer()
-                    if exe:
-                        try:
-                            _render(dest / f"{command}.svg", exe, engine)
-                            payload["renderer"] = engine
-                        except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                            payload["render_note"] = f"已保留 SVG，渲染失败 {type(exc).__name__}"
-                    else:
-                        payload["render_note"] = "未找到 Inkscape 或 Chromium，已保留 SVG"
-            elif command == "template":
-                from .exchange import write_template
-                payload = write_template(dest)
+                payload = operations.write_result(dest, result)
+            elif command == "prepare":
+                payload = operations.batch(src, dest, opt)
+            elif command == "batch":
+                sealed(second, "prepare")
+                plan = load(inside(second, "plan.json"))
+                options = dict(plan=plan, plan_hash=opt.get("plan_hash"), timeout=opt.get("timeout", 120))
+                payload = operations.batch(src, dest, options, calibration)
             elif command == "desktop":
-                from .desktop import desktop
-                params = {**opt, "confirm": confirm}
-                action = params.pop("action")
-                payload = desktop(action, params, dest)
-            elif command == "scenarios":
-                rows = ac.scenarios(case, opt.get("factors", []), opt.get("outages", []),
-                                    opt.get("n1", True))
-                payload = {"model": "ac-scenarios", "rows": rows}
-            elif command == "small_signal":
-                from .spectrum import small_signal
-                payload = small_signal(opt)
-            elif command == "harmonics":
-                from .spectrum import harmonics
-                payload = harmonics(case, opt)
-            elif command == "dispatch":
-                from .dispatch import dispatch
-                payload = dispatch(case, opt)
-            elif command in STUDIES:
-                payload = studies.study(command, case, opt)
+                params = dict(opt, confirm=confirm)
+                payload = desktop(params.pop("action"), params, dest)
+            elif command == "capture":
+                params = dict(opt)
+                view = params.pop("view", True)
+                check(type(view) is bool, "view 必须为布尔值")
+                payload = desktop("capture_view" if view else "screenshot", params, dest)
+            elif command == "menu":
+                from . import navigation
+                payload = navigation.plan(opt, dest)
+            elif command == "invoke":
+                from . import navigation
+                sealed(src, "menu")
+                frozen = load(inside(src, "summary.json"))["plan"]
+                check(frozen, "菜单计划未定位到唯一动作")
+                payload = navigation.invoke(dict(plan=frozen, confirm=confirm), dest)
+            elif command == "export":
+                check(set(opt) <= {"timeout"}, "导出监听只接受 timeout")
+                payload = route.capture_export(target, dest, time.time_ns(), opt.get("timeout", 90))
+            elif command == "dynamics":
+                payload = dynamics.inspect(src, dest, opt)
+            elif command == "bridge":
+                if engine == "powsybl":
+                    from . import powsybl
+                    payload = powsybl.run(src, dest, opt)
+                else:
+                    payload = bridges.run(engine, src, dest, opt)
+                payload["ok"] = payload.get("converged") is True
             elif command == "database":
                 payload = audit.database(src, dest)
             elif command == "patch":
                 payload = native.stage_patch(src, dest, opt["patches"])
+            elif command == "restore":
+                sealed(src, "patch", "restore")
+                patch = load(inside(src, "patch.json"))
+                payload = native.stage_patch(inside(src, "inputs"), dest, patch["reverse"])
+                check(payload["before_hash"] == patch["after_hash"], "待恢复输入发生变化")
+                payload["byte_identical"] = payload["after_hash"] == patch["before_hash"]
             elif command == "diff":
                 payload = audit.diff(checked_result(src), checked_result(second))
             elif command == "audit":
                 payload = audit.audit_export(second, checked_result(src), opt)
             else:
-                raise ValueError("未知动作")
-            for k in ["rows", "issues", "differences"]:
-                if payload.get(k):
-                    table(dest / f"{k}.csv", payload[k])
+                raise ValueError("命令未绑定")
+            for key in ("rows", "issues", "differences"):
+                items = payload.get(key)
+                if items and all(isinstance(r, dict) for r in items):
+                    table(dest / f"{key}.csv", items)
+            if "inputs" in payload:
+                payload["profile_hint"] = {"expected_input_hash": payload["after_hash"]}
             save(dest / "summary.json", payload)
-            if command != "desktop":
+            if command not in ("desktop", "capture", "menu", "invoke"):
                 save(dest / "request.json", request)
-            if profile and command in ("import", "native", "cards"):
+            if command in ("native", "import", "batch"):
                 save(dest / "profile.json", calibration)
-            seal(dest, command, payload.get("source", payload.get("model", command)),
-                 request_hash=fingerprint(request))
+            seal(dest, command, payload.get("source", command), request_hash=fingerprint(request))
             return {"run": rel, **summarize(payload)}
         except Exception as exc:
             save(dest / "error.json", dict(command=command, error=str(exc), completed=False))
             raise
-
-    @staticmethod
-    def _reports(dest, result, layout, render, publish):
-        view = publish(result, dest, layout=layout, render=render)
-        audit.workbook(dest, result)
-        if result.get("shunts"):
-            table(dest / "shunts.csv", result["shunts"])
-        return dict(source=result["source"], converged=True, summary=result["summary"],
-                    warnings=result["warnings"], q_limits=result["q_limits"],
-                    input_hash=result["input_hash"], view=view,
-                    buses=len(result["buses"]), branches=len(result["branches"]))

@@ -1,3 +1,3 @@
 """PSASP Powerflow · 传康Kk. See references/authorization.md and third-party.md."""
-VERSION = "0.9.0"
+VERSION = "1.0.0"
 AUTHOR = "传康Kk"

@@ -17,7 +17,7 @@ def main(argv=None):
     cli.add_argument("--root", default=os.environ.get("PSASP_WORKSPACE", "."))
     cli.add_argument("--profile", help="explicit native calibration JSON file")
     cli.add_argument("--other", help="second path for audit/diff")
-    cli.add_argument("--render", action="store_true", help="also render high-resolution figures")
+    cli.add_argument("--engine", choices=("matpower", "opendss", "powsybl"))
     cli.add_argument("--confirm", action="store_true", help="authorize the selected native action")
     cli.add_argument("--version", action="version", version=VERSION)
     group = cli.add_mutually_exclusive_group()
@@ -29,10 +29,10 @@ def main(argv=None):
         opt = (load(service.resolve(args.options)) if args.options else
                json.loads(args.json or "{}", object_pairs_hook=unique))
         answer = service.call(args.action, args.path, options=opt, profile=args.profile,
-                              other=args.other, render=args.render, confirm=args.confirm)
+                              other=args.other, engine=args.engine, confirm=args.confirm)
         print(json.dumps(answer, ensure_ascii=False, allow_nan=False, indent=2))
         return 2 if answer.get("ok") is False else 0
-    except (ValueError, KeyError, IndexError, OSError, TypeError, RuntimeError, ImportError) as exc:
+    except Exception as exc:
         print(json.dumps({"error": str(exc), "type": type(exc).__name__},
                          ensure_ascii=False), file=sys.stderr)
         return 1

@@ -1,7 +1,0 @@
-{
-  "base_mva": 100,
-  "base_kv": 220,
-  "r_ohm": 3.2,
-  "x_ohm": 28.5,
-  "b_siemens": 0.00021
-}

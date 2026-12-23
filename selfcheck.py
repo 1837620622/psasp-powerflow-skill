@@ -1,72 +1,89 @@
-"""Run the bundled example through the public interfaces. No PSASP activation."""
-from __future__ import annotations
-
+"""Check CLI and stdio MCP. Opt in separately for PSASP desktop or licensed native tests."""
 import argparse
+import asyncio
 import json
 import os
-import sys
 from pathlib import Path
+import subprocess
+import sys
+import time
 
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-SKILL = Path(__file__).resolve().parent / "skills" / "psasp-powerflow"
-sys.path.insert(0, str(SKILL / "scripts"))
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
-from pfkit.common import check, load, new_run, save, seal, verify
-from pfkit.service import ASSETS, Service
+SCRIPTS = Path(__file__).resolve().parent / "skills" / "psasp-powerflow" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from pfkit import VERSION
+from pfkit.common import check
+from pfkit.service import ACTIONS, Service
 
 
-def run(root, render=False):
-    app = Service(root)
-    report = new_run(app.root, "selfcheck")
-    def opt(key):
-        return load(ASSETS / "options" / (key + ".json"))
+async def smoke(root):
+    settings = StdioServerParameters(
+        command=sys.executable,
+        args=[str(SCRIPTS / "mcp_server.py"), "--root", str(root)],
+        env={k: v for k, v in os.environ.items() if k.startswith("PSASP_")} | {"PYTHONUTF8": "1"})
+    async with stdio_client(settings) as streams:
+        async with ClientSession(*streams) as client:
+            await client.initialize()
+            names = {t.name for t in (await client.list_tools()).tools}
+            check(len(names) == 26 and "psasp_native" in names and "psasp_demo" not in names,
+                  "MCP tool inventory differs")
+            guide = await client.read_resource("psasp://guide/sop")
+            check("PSASP" in guide.contents[0].text, "MCP guide not found")
+            result = await client.call_tool("psasp_doctor", {})
+            check(not result.isError and result.structuredContent["version"] == VERSION,
+                  "MCP did not return the same version")
+            check((await client.call_tool("psasp_scan", {"folder": "../"})).isError,
+                  "MCP allowed an out-of-root request")
+            return len(names)
 
-    archive = {}
-    def step(label, name, *args, **kwargs):
-        result = app.call(name, *args, **kwargs)
-        folder = app.resolve(result["run"])
-        check(verify(folder)["ok"], f"{name} 校验失败")
-        archive[label] = result["run"]
-        if render and name in ("demo", "topology", "margin"):
-            stem = {"demo": "flow", "topology": "topology", "margin": "margin"}[name]
-            for ext in ("svg", "png", "pdf"):
-                check((folder / f"{stem}.{ext}").is_file(),
-                      f"{stem}.{ext} 缺失，请检查 Inkscape、Chromium 或本轮 summary.json")
-        return result
 
-    base = step("flow", "demo", render=render)
-    check(abs(base["summary"]["loss_mw"] - .86106858674) < 1e-7, "环网损耗回归失败")
-    check(base["view"]["arrows"] == 8, "方向校验失败")
-    completed = base["run"]
-    case = completed + "/case.json"
-    for kind in ("geo", "singleline"):
-        step(kind, "topology", completed, options=opt(kind), render=render)
-    step("margin", "margin", case, options=opt("margin"), render=render)
-    template = step("template", "template")
-    sheet = step("excel", "excel", template["run"] + "/case.xlsx")
-    check(sheet["input_hash"] == base["input_hash"], "Excel 往返不一致")
-    diff = step("compare", "diff", completed, other=sheet["run"])
-    check(diff["changed"] == 0, "结果发生变化")
-    audit = step("audit", "audit", completed, other=completed+"/results.xlsx", options=opt("audit"))
-    check(audit["status"] == "MATCH", "工作簿导出验证失败")
-    for key in ("scenarios", "dispatch", "regulate", "fault3", "sensitivity", "harmonics",
-                "per_unit", "smib", "small_signal"):
-        item = step(key, key, None if key in ("smib", "small_signal", "per_unit") else case,
-                    options=opt(key))
-        check(item["rows"], f"{key} 无结果")
-        if key in ("dispatch", "regulate"):
-            check(item["best"] is not None, f"{key} 缺少可行组合")
-    summary = dict(ok=True, source="independent-ac", native_tested=False,
-                   render_required=render, runs=archive, summary=base["summary"])
-    save(report / "index.json", summary)
-    seal(report, "selfcheck", "independent-ac")
-    print(json.dumps({"index": (report/"index.json").relative_to(app.root).as_posix(), **summary},
-                     ensure_ascii=False, indent=2))
+def run(args, report):
+    svc = Service(args.root)
+    process = subprocess.run([sys.executable, "-X", "utf8", str(SCRIPTS / "pf.py"), "doctor",
+                              "--root", str(svc.root)], check=True, stdout=subprocess.PIPE, timeout=45)
+    cli = json.loads(process.stdout)
+    check(cli["version"] == VERSION and tuple(cli["actions"]) == ACTIONS and not cli["python_solver"],
+          "CLI version or command inventory differs")
+    report.update(cli=len(ACTIONS), mcp=asyncio.run(asyncio.wait_for(smoke(svc.root), 90)),
+                  capabilities=cli["capabilities"])
+    def record(label, *params, **kwargs):
+        data = svc.call(*params, **kwargs)
+        report[label] = data["run"]
+        check(svc.call("verify", data["run"])["ok"], f"Invalid manifest in {label}")
+        return data
+    if args.capture:
+        print("请在 5 秒内切回已核对的 PSASP 窗口。", file=sys.stderr, flush=True)
+        time.sleep(5)
+        record("capture", "capture")
+    if args.live:
+        check(args.confirm and args.profile, "--live 需要 --profile 及 --confirm")
+        snap = record("snapshot", "snapshot", args.live)
+        source = snap["run"] + "/Temp"
+        reference = record("baseline", "import", source, profile=args.profile)
+        current = record("native", "native", source, profile=args.profile, confirm=True)
+        check(current["verified_simulation"] and current["converged"] and
+              current["input_hash"] == reference["input_hash"] == snap["input_hash"],
+              "原生计算与基准输入不一致")
+        report["native_tested"] = True
+        comparison = record("comparison", "diff", reference["run"], other=current["run"])
+        report["changed"] = comparison["changed"]
+        check(not comparison["changed"], "结果有差异，请核对 comparison 目录中的记录")
+    report["ok"] = True
 
 
 if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--root", default="work")
-    cli.add_argument("--render", action="store_true", help="require PNG and PDF for all four views")
-    opts = cli.parse_args()
-    run(opts.root, opts.render)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default="work")
+    parser.add_argument("--capture", action="store_true")
+    parser.add_argument("--live", metavar="TEMP")
+    parser.add_argument("--profile")
+    parser.add_argument("--confirm", action="store_true")
+    state = dict(version=VERSION, native_tested=False, ok=False)
+    try:
+        run(parser.parse_args(), state)
+    except Exception as error:
+        state["error"] = str(error) or type(error).__name__
+    print(json.dumps(state, ensure_ascii=False, indent=2))
+    sys.exit(0 if state["ok"] else 1)

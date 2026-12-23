@@ -31,3 +31,6 @@ LF.*
 LF*.LIS
 screenshot*
 *.xlsx
+
+out/
+dist/

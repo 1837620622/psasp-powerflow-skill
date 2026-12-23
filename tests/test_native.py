@@ -1,14 +1,12 @@
-"""Contract cases use synthetic Temp data and a mocked solver, never vendor binaries."""
+"""Static parsing fixtures only. Never launch a substitute engine."""
 import json
 import math
 import os
-import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" /
                        "psasp-powerflow" / "scripts"))
@@ -44,8 +42,6 @@ class TestNative(unittest.TestCase):
         self.src = self.base / "Temp"
         self.src.mkdir()
         self.dest = self.base / "run"
-        self.exe = self.base / "WMLFRTMsg.exe"
-        self.exe.write_bytes(b"synthetic placeholder, not executable")
         for k, v in _cards().items():
             _write(self.src, k, v)
         self.p = dict(voltage="pu", angle="deg", power="pu", j_end="injection",
@@ -160,40 +156,6 @@ class TestNative(unittest.TestCase):
         with self.assertRaises(Problem):
             native.stage_patch(self.src, self.dest, [p, p])
         self.assertFalse(self.dest.exists())
-
-    def test_isolated_process_contract(self):
-        (self.src / "rogue.dll").write_bytes(b"x")
-        (self.src / "LF.LP1").write_bytes(b"garbage")
-        (self.src / "LF.CAL").write_bytes(b"0,0,\n")
-
-        def fake(args, cwd, **kw):
-            self.assertEqual(args, [str(self.exe)])
-            self.assertFalse(kw["shell"])
-            self.assertNotEqual(self.src, cwd)
-            self.assertTrue({p.name for p in cwd.iterdir()} <=
-                            native.INPUTS | {"stderr.log", "stdout.log"})
-            for name, s in _cards().items():
-                if name in native.RESULTS:
-                    _write(cwd, name, s)
-            return subprocess.CompletedProcess(args, 0)
-
-        with patch.object(native, "_executable", return_value=self.exe), \
-                patch.object(native.subprocess, "run", side_effect=fake):
-            r = native.run_native(self.src, self.dest, self.p)
-        self.assertEqual(r["source"], "psasp-native")
-        self.assertTrue(json.loads((self.dest / "native-run.json").read_text())["ok"])
-        self.assertEqual((self.src / "LF.LP1").read_bytes(), b"garbage")
-
-    def test_process_failed_closed(self):
-        for i, effect in enumerate((subprocess.TimeoutExpired("dummy", timeout=1),
-                                    lambda *a, **kw: subprocess.CompletedProcess([], 0),
-                                    lambda *a, **kw: subprocess.CompletedProcess([], 1))):
-            dst = self.base / str(i)
-            with patch.object(native, "_executable", return_value=self.exe), \
-                    patch.object(native.subprocess, "run", side_effect=effect), \
-                    self.assertRaises(Problem):
-                native.run_native(self.src, dst, self.p, timeout=1)
-            self.assertFalse(json.loads((dst / "native-run.json").read_text())["ok"])
 
     def test_reject_symlink(self):
         path = self.src / "LF.LP1"

@@ -4,14 +4,19 @@ from __future__ import annotations
 import os
 import re
 import sys
-from pathlib import Path
 
-from .common import Problem, check, env_path
-from .desktop import _target, _version
+from .common import Problem, check, digest, env_path
+from .desktop import GUIS, _target, _version
 
 TARGET = "7.4.1"
 ENGINES = ("WMLFRTMsg.exe", "Wmlfmsg.exe")
-GUIS = ("PSASP.exe", "PSASP7.exe", "PSASP7.4.exe", "PSASP7.4.1.exe")
+
+
+def file_family(version):
+    """Only the version resource, never an assumption about project compatibility."""
+    if re.fullmatch(r"[67](?:\.\d+){1,3}", version):
+        return version[0] + ".x"
+    return "unknown"
 
 
 def _family(version):
@@ -28,7 +33,8 @@ def _metadata(path):
         version = _version(path)
     except (OSError, ValueError, AttributeError):
         version = "unknown"
-    return dict(name=path.name, file_version=version, match=_family(version))
+    return dict(name=path.name, file_version=version, family=file_family(version),
+                match=_family(version))
 
 
 def _local(key):
@@ -49,6 +55,9 @@ def _configured(key):
             path = _local(key)
             check(path.is_file() and path.name.lower() in {v.lower() for v in ENGINES},
                   "不支持的潮流引擎文件")
+            pinned = os.environ.get("PSASP_LF_SHA256")
+            if pinned:
+                check(digest(path) == pinned.lower(), "引擎摘要与本机配置不符")
         return dict(status="found", **_metadata(path))
     except FileNotFoundError:
         return {"status": "not-found"}
@@ -60,12 +69,20 @@ def probe() -> dict:
     """Report version hints only, without invoking or licensing any application."""
     result = dict(target=TARGET, platform=sys.platform, windows=sys.platform == "win32",
                   gui={"status": "windows-only"}, engine={"status": "windows-only"},
-                  hints=[], mutations_enabled=False, runtime_verified=False)
+                  hints=[], mutations_enabled=False, runtime_verified=False,
+                  version_hints=["6.x", "7.x", "7.4.1"], installed_family="unknown",
+                  family_conflict=False, exact_version_verified=False)
     if not result["windows"]:
-        result["next"] = "本机可独立复算、导入结果、生成图表。原生仿真和界面操作请在 Windows 主机执行。"
+        result["next"] = "可只读检查工程和已有原生结果。运行引擎和操作界面需要已授权的 Windows 主机。"
         return result
     result["gui"] = _configured("PSASP_UI_EXE")
     result["engine"] = _configured("PSASP_LF_EXE")
+    families = {result[k].get("family", "unknown") for k in ("gui", "engine")}
+    families.discard("unknown")
+    if len(families) == 1:
+        result["installed_family"] = families.pop()
+    elif len(families) > 1:
+        result["family_conflict"] = True
     result["mutations_enabled"] = (os.environ.get("PSASP_ALLOW_UI") == "1"
                                    and result["gui"]["status"] == "found")
     if os.environ.get("PSASP_INSTALL_DIR"):
@@ -83,6 +100,6 @@ def probe() -> dict:
                                                     **_metadata(test)))
         except (OSError, RuntimeError, ValueError):
             result["hint_error"] = "PSASP_INSTALL_DIR 不存在、不可访问或不是本机目录"
-    result["next"] = ("分别对照文件版本、软件关于页和作业格式。7.41 仅为线索。"
+    result["next"] = ("分别对照文件版本、软件关于页和作业格式。7.41 不等于 7.4.1。"
                       "程序存在不代表版本、模块授权、桌面会话或结果有效性已验证。")
     return result

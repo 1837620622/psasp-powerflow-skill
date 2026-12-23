@@ -1,37 +1,20 @@
-# 0.9.0 验证记录
+# 实机验收记录
 
-## 可以重复的检查
+在授权 Windows 桌面，用一份有完整原生结果、已知收敛的普通交流作业副本开始。在发行包目录使用 README 的 `$py`、`$pf`、`$work`。
 
-在仓库根目录的 Python 环境中运行以下命令。使用独立工作区，完整执行不需要 PSASP 或客户文件。
+1. 对照关于页、程序文件版本、授权模块与 `doctor`。确认 PSASP_UI_EXE 和 PSASP_LF_EXE 来自可信安装。测试前关闭自动切换作业的操作。
+2. 运行 `& $py selfcheck.py --root $work --capture`，5 秒内切回当前窗口。核对画布边缘、标题、母线名和数值。分别打开需要的三种图，按 README 另存并逐张检查。
+3. 将同一作业的 Temp 复制到 `$work/Job/Temp`。运行 `detect Job` 和 `temp Job/Temp`。保存原始报表。按[校准](../skills/psasp-powerflow/references/protocol.md)替换参考值并确认，执行 `& $py $pf calibrate Job/Temp --options reference.json --root $work`。把复核通过的 profile.json 复制到工作区根目录。
+4. 确认同意从隔离目录启动本机潮流程序，再执行下面的实机测试。
 
-```bash
-python -m unittest discover -s tests -v
-python selfcheck.py --root work --render
+```powershell
+& $py selfcheck.py --root $work --live Job/Temp --profile profile.json --confirm
 ```
 
-第一条覆盖数值、边界条件、数据交换、报告、交互和协议。第二条会实际求解，检查 17 个运行目录、Excel 往返、导出核对、接线与专题分析，并强制验证四组 SVG、PNG 和 PDF 存在。输出包括 JSON 索引路径。没有本机渲染器时可省略 `--render`，此时只验证矢量图与数据。原生接口仍需按 [上机步骤](compatibility.md) 验收。
+测试会保留原始快照，导入基准，用同一输入执行原生计算，再比对母线、机组和支路字段。核对 native-run.json 的版本、进程、开始时间与退出码，核对新 LF.CAL、LFCAL.LIS、末次失配、结果文件和 comparison 目录。任一差异需查明原因，不能直接调整容差绕过。若原作业缺少有效基准，先从软件界面重新建立一份。
 
-## 本次实测
+5. 另从软件导出报表，按[实际表头](../skills/psasp-powerflow/references/audit.md)建立 mapping.json，用 `audit runs/RUN --other report.xlsx --options mapping.json` 检查。至少核对一条非零相角母线、一台机组和一条有损支路两端的 P、Q。只改副本中的个别数值再查一次，确认差异能定位到具体行列。
 
-本地 Linux，Python 3.12.16，NumPy 2.3.5，openpyxl 3.1.5，MCP Python SDK 1.29.0，Inkscape。120 项 unittest 通过，无跳过。图表测试会在没有 Inkscape 的环境自动跳过一项实渲染检查。以下数据来自独立计算。
+## 自动检查
 
-| 检查 | 结果 |
-| --- | --- |
-| 纯电抗两母线解析解 | 100 MVA，X = 0.1 pu，受端 100 MW、0 Mvar。复电压高压解为 (1 + √0.96)/2 − j0.1，核对幅值、相角和有功 |
-| 三站环网 | 6 个实体节点、1 个三绕组星点、8 条支路，3 次迭代。最小电压 0.994218532 pu，支路有功损耗 0.861068587 MW，最大失配 1.854 × 10⁻¹⁰ pu |
-| 有功方向 | L2 的 I 端 B 约 −27.37 MW，J 端 C 约 +27.49 MW，箭头从 C 指向 B。两端同号或有功趋零时不强行标方向 |
-| 无功限制 | 邻近两台 PV 机组相互影响时检查最终限幅状态。无功上限与下限的切换会反映在灵敏度结果中 |
-| 负荷增长 | 基准负荷 135 MW，18 个采样点均收敛，首个告警 T1 过载，正常和告警的相邻试算点分别为 177.50390625、177.609375 MW |
-| 结果清零定位 | 保持拓扑和负荷不变，仅把导出表东郊 B 的 vm 从 1.00782226 pu 改为 0。原表 MATCH，异常表 PARTIAL_ZERO，定位第 3 行 B。星点没有基准电压时排除双方都空白的 kV，不替换为 0 |
-| 影像与报告 | 潮流图、电气简图、地理图、P–V 图均经 Inkscape 输出 3840 × 2160 PNG 和单页 PDF。检查图面与标注，另有 SVG 的数值和方向校验 |
-| MCP | 用独立 Codex 配置完成 add/get，按登记的命令启动 stdio 服务。Python 客户端初始化，列出 21 个工具，读取资源、调用计算并取回与磁盘字节相同的 4K PNG。未进行 Claude Code 客户端实机测试 |
-
-## 九节点交叉复算
-
-取 [MATPOWER 的 case9.m](https://github.com/MATPOWER/matpower/blob/master/data/case9.m) 的 v2 数值矩阵，经 `matpower` 转换。母线 1、2、3 的电压目标分别为 1.04、1.025、1.025 pu。4 次迭代，支路有功损耗 4.641021474 MW，最大失配 1.821 × 10⁻¹⁴ pu。没有运行 MATLAB 或 MATPOWER 软件，也没有调用 PSASP。
-
-另外运行 [另一套交流潮流实现](https://github.com/szmfan/power-system-simulation-skills/tree/main/skills/power-flow-analysis) 的九节点算例，将其已舍入的输出按母线和支路端点对齐。本机独立解与对照表的最大电压差为 4.17 × 10⁻⁷ pu 以内，最大相角差为 4.87 × 10⁻⁵ 度以内，支路两端的有功、无功最大差分别小于 0.00005 MW、0.00005 Mvar。这是同一组工况的量级核对，不能外推为任意模型的误差保证。
-
-## 未覆盖的环境
-
-Windows 控件和计算进程测试使用模拟对象、合成卡片与临时目录。测试范围包括版本识别、过期结果拒绝、失败退出码、回读清单、窗口绑定、失焦、截图编码和空值。没有厂商 7.4.1 实机运行记录，也未测试商业数据库的全部变体。跨平台自动测试结果以仓库当前提交的运行记录为准。通过通用 Windows 测试不代表已运行 PSASP。
+Windows 和 Ubuntu 跑单元测试、CLI 和真实 stdio 会话。两项独立外部程序测试分别使用 GNU Octave 运行 MATPOWER case9 以及 OpenLoadFlow 运行 IEEE 14。所有任务通过后，Actions 从同一提交打包两次，比较 SHA-256，再在含空格的解压目录里重跑自检。CI 没有安装 PSASP，不执行其图形桌面或授权验证。现场目录包含工程数据，不上传到公开 CI。
