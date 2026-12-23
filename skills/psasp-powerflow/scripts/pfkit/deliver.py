@@ -89,6 +89,8 @@ def _check_content(ext, blob):
     if ext in (".tif", ".tiff"):
         order = "little" if blob[:2] == b"II" else "big"
         check(8 <= int.from_bytes(blob[4:8], order) <= len(blob) - 2, "TIFF 目录不完整")
+    if ext in (".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff"):
+        _verify_raster(blob, ext)
     if ext == ".svg":
         check(not re.search(br"<\?xml-stylesheet|@import|url\(\s*[^#\s]", blob, re.I),
               "不接受外部样式或引用")
@@ -100,6 +102,31 @@ def _check_content(ext, blob):
                 key = k.split("}")[-1].lower()
                 check(not key.startswith("on") and (key not in ("href", "src") or v.startswith("#")),
                       "不接受活动 SVG 属性或外部引用")
+
+
+def _verify_raster(blob, ext):
+    # Verify and decode the exported data, never save, resample or re-encode it.
+    from io import BytesIO
+    import warnings
+
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise Problem("缺少 Pillow，无法验证原图，请重新运行安装器") from exc
+    fmt = {".png": "PNG", ".bmp": "BMP", ".jpg": "JPEG", ".jpeg": "JPEG",
+           ".tif": "TIFF", ".tiff": "TIFF"}[ext]
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(blob), formats=[fmt]) as image:
+                check(image.width * image.height <= 64_000_000,
+                      "位图超过 6400 万像素，需单独核实")
+                image.verify()
+            with Image.open(BytesIO(blob), formats=[fmt]) as image:
+                image.load()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError,
+            Image.DecompressionBombWarning) as exc:
+        raise Problem(f"{fmt} 尺寸或像素数据无法验证") from exc
 
 
 def _read(path, stamp):

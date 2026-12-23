@@ -1,7 +1,9 @@
-"""Pass only supported files to PowSyBl OpenLoadFlow and its diagram exporter."""
+"""Invoke OpenLoadFlow, validate the native results and export PowSyBl SVGs."""
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
+import math
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
@@ -9,22 +11,157 @@ import xml.etree.ElementTree as ET
 from .common import Problem, check, digest, save, table
 
 
-def run(src: Path | None, dest: Path, options: dict) -> dict:
-    check(set(options) <= {"container", "method"}, "仅支持 container 和 method")
+def _options(options, example):
+    allowed = {"container", "containers", "method", "nad", "checks", "validation_threshold"}
+    check(isinstance(options, dict) and set(options) <= allowed, "未知的 PowSyBl 参数")
     method = options.get("method", "ac")
     check(method in ("ac", "dc"), "PowSyBl 只接受 ac 或 dc")
-    container = options.get("container", "VL4" if src is None else None)
-    if container is not None:
-        check(isinstance(container, str) and 0 < len(container) <= 128 and container.isprintable(),
-              "无效的变电站或电压等级编号")
+    for key in ("nad", "checks"):
+        check(type(options.get(key, False)) is bool, f"{key} 须为布尔值")
+    check(not options.get("checks") or method == "ac", "交流结果校验不能用于直流潮流")
+    threshold = options.get("validation_threshold", .01)
+    check("validation_threshold" not in options or options.get("checks"), "启用 checks 后再指定校验容差")
+    check(type(threshold) in (float, int) and 0 < threshold <= 1, "校验容差须在 (0, 1] 内")
+    if "containers" in options:
+        ids = options["containers"]
+        check("container" not in options and isinstance(ids, list) and 1 <= len(ids) <= 20,
+              "containers 需列出 1 至 20 个编号，不能与 container 混用")
+    else:
+        target = options.get("container", "VL4" if example else None)
+        ids = [] if target is None else [target]
+    check(all(isinstance(i, str) and i.strip() and i.isprintable() and len(i) <= 128 for i in ids),
+          "无效的变电站或电压等级编号")
+    check(len(ids) == len(set(ids)), "原生单线图编号不能重复")
+    return method, ids, threshold
+
+
+def _component(result):
+    return dict(connected_component=result.connected_component_num,
+                synchronous_component=result.synchronous_component_num,
+                status=str(result.status).split(".")[-1], iterations=result.iteration_count,
+                reference_bus=result.reference_bus_id,
+                slack=[dict(bus=s.id, mismatch_mw=_finite(s.active_power_mismatch))
+                       for s in result.slack_bus_results])
+
+
+def _finite(v):
+    return float(v) if v is not None and math.isfinite(float(v)) else None
+
+
+def _validation(pp, network, frames, threshold, dest):
+    # The native validator accounts for all injection types, including shunts.
+    lf = pp.loadflow
+    result = lf.run_validation(
+        network, validation_types=[lf.ValidationType.BUSES, lf.ValidationType.FLOWS],
+        validation_parameters=lf.ValidationParameters(threshold=threshold, ok_missing_values=False,
+                                                     check_main_component_only=False))
+    summary = dict(threshold=threshold, native_valid=bool(result.valid))
+    for name, frame in (("bus-balance", result.buses), ("branch-flows", result.branch_flows)):
+        table(dest / (name + ".csv"), frame.reset_index().to_dict("records"))
+        summary[name] = dict(rows=len(frame), failed=int((~frame["validated"]).sum()))
+    buses = {row["id"]: row for row in frames["buses"]}
+    levels = {row["id"]: row for row in frames["voltage-levels"]}
+    terminal_rows = network.get_terminals().reset_index().to_dict("records")
+    table(dest / "terminals.csv", terminal_rows)
+    terminals = {(r["element_id"], r["element_side"]): r for r in terminal_rows}
+    limits = network.get_loading_limits(all_attributes=True).reset_index().to_dict("records")
+    table(dest / "operational-limits.csv", limits)
+    current = {(r["element_id"], r["side"]): _finite(r["value"]) for r in limits
+               if r["type"] == "CURRENT" and r["selected"] and not r["fictitious"]
+               and r["acceptable_duration"] == -1}
+    voltage_rows, ends = [], []
+    for bus, row in buses.items():
+        vl = levels.get(row["voltage_level_id"], {})
+        v = _finite(row["v_mag"])
+        lo = _finite(vl.get("low_voltage_limit"))
+        hi = _finite(vl.get("high_voltage_limit"))
+        if v is None:
+            state = "unavailable"
+        elif lo is not None and hi is not None and lo > hi:
+            state = "invalid_limits"
+        elif lo is not None and v < lo:
+            state = "low"
+        elif hi is not None and v > hi:
+            state = "high"
+        elif lo is None or hi is None:
+            state = "missing_limit"
+        else:
+            state = "within_limits"
+        voltage_rows.append(dict(bus=bus, voltage_level=row["voltage_level_id"], voltage_kv=v,
+                                 low_kv=lo, high_kv=hi, status=state))
+    for name in ("lines", "transformers"):
+        for row in frames[name]:
+            for end, side in (("1", "ONE"), ("2", "TWO")):
+                key = row["id"], side
+                terminal = terminals.get(key)
+                bus, vl = row[f"bus{end}_id"], row[f"voltage_level{end}_id"]
+                connected = bool(row["connected" + end])
+                mapped = (terminal is not None and terminal["connected"] == connected
+                          and terminal["voltage_level_id"] == vl and vl in levels
+                          and (not connected or (terminal["bus_id"] == bus and bus in buses
+                                                and buses[bus]["voltage_level_id"] == vl)))
+                amps, bound = _finite(row["i" + end]), current.get(key)
+                if not mapped:
+                    state = "mapping_error"
+                elif not connected:
+                    state = "disconnected"
+                elif amps is None:
+                    state = "unavailable"
+                elif bound is None:
+                    state = "missing_limit"
+                else:
+                    state = "over" if amps > bound else "within_limit"
+                ends.append(dict(id=row["id"], side=side, bus=bus, voltage_level=vl,
+                                 connected=connected, mapped=mapped, current_a=amps,
+                                 permanent_limit_a=bound, status=state))
+    table(dest / "voltage-checks.csv", voltage_rows)
+    table(dest / "terminal-checks.csv", ends)
+    summary.update(
+        terminal_count=len(ends), mapping_errors=sum(not r["mapped"] for r in ends),
+        disconnected=sum(r["status"] == "disconnected" for r in ends),
+        voltage_violations=sum(r["status"] in ("high", "low") for r in voltage_rows),
+        current_violations=sum(r["status"] == "over" for r in ends),
+        incomplete_voltage_checks=sum(r["status"] in ("missing_limit", "unavailable", "invalid_limits")
+                                      for r in voltage_rows),
+        incomplete_current_checks=sum(r["status"] in ("missing_limit", "unavailable", "mapping_error")
+                                      for r in ends))
+    save(dest / "validation.json", summary)
+    return summary
+
+
+def _diagram(network, dest, container, index):
+    name = "network-area.svg" if container is None else (
+        "single-line.svg" if index == 1 else f"single-line-{index:02d}.svg")
+    path = dest / name
+    check(not path.exists() and not path.is_symlink(), "导图目标已存在")
+    if container is None:
+        network.write_network_area_diagram(str(path))
+    else:
+        network.write_single_line_diagram_svg(container, str(path))
+    check(path.is_file() and 0 < path.stat().st_size <= 64_000_000, "原生导图缺失或过大")
+    raw = path.read_bytes()
+    check(not re.search(br"<!DOCTYPE|<!ENTITY|<script|javascript:|onload=", raw, re.I),
+          "拒绝含活动内容的 SVG")
+    svg = ET.fromstring(raw)
+    check(svg.tag.split("}")[-1] == "svg" and svg.find(".//{*}g") is not None,
+          "PowSyBl 原生导出文件不完整")
+    return dict(kind="NAD" if container is None else "SLD", container=container,
+                file=name, sha256=digest(path))
+
+
+def run(src: Path | None, dest: Path, options: dict) -> dict:
+    method, ids, threshold = _options(options, src is None)
     if src is not None:
-        check(src.suffix.lower() == ".xiidm" and src.is_file() and src.stat().st_size < 32_000_000,
-              "请提供单一 UTF-8 XIIDM 文件")
+        check(src.suffix.lower() == ".xiidm" and not src.is_symlink() and src.is_file()
+              and src.stat().st_size < 32_000_000, "请提供单一 UTF-8 XIIDM 文件")
         raw = src.read_bytes()
         xml = raw.decode("utf-8-sig")
         check(not re.search(r"<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|<xi:include", xml, re.I),
               "拒绝含外部内容的 XML")
-        check(ET.fromstring(xml).tag.split("}")[-1] == "network", "不是 IIDM 网络")
+        document = ET.fromstring(xml)
+        check(document.tag.split("}")[-1] == "network", "不是 IIDM 网络")
+        check(not any(e.tag == "{http://www.w3.org/2001/XInclude}include" for e in document.iter()),
+              "不允许引用外部 XML")
     try:
         import pypowsybl as pp
     except ImportError as exc:
@@ -35,32 +172,39 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
     else:
         network = pp.network.load_from_string("network.xiidm", xml)
         network_id = "XIIDM"
-    execute = pp.loadflow.run_ac if method == "ac" else pp.loadflow.run_dc
+    levels, stations = network.get_voltage_levels(), network.get_substations()
+    check(all(i in levels.index or i in stations.index for i in ids),
+          "指定的电压等级或变电站不存在，请先用 container=null 查看可选编号")
+    check(not options.get("nad") or len(levels) <= 500,
+          "全网图限制 500 个电压等级，请关闭 nad 并选取局部单线图")
     provider = "OpenLoadFlow"
     check(provider in pp.loadflow.get_provider_names(), "未安装 OpenLoadFlow")
+    execute = pp.loadflow.run_ac if method == "ac" else pp.loadflow.run_dc
     results = execute(network, provider=provider)
-    states = [str(item.status).split(".")[-1] for item in results]
-    check(states and all(item == "CONVERGED" for item in states), f"原生潮流未收敛 {states}")
-    counts = {}
-    for name, fn in (("buses", network.get_buses), ("lines", network.get_lines),
-                     ("generators", network.get_generators), ("loads", network.get_loads),
-                     ("transformers", network.get_2_windings_transformers)):
-        frame = fn()
-        counts[name] = len(frame)
-        table(dest / (name + ".csv"), frame.reset_index().to_dict("records"))
-    if container is not None:
-        check(container in network.get_voltage_levels().index or
-              container in network.get_substations().index, "找不到给定的电压等级或变电站")
-        diagram = dest / "single-line.svg"
-        network.write_single_line_diagram_svg(container, str(diagram))
-        check(diagram.is_file() and ET.parse(diagram).getroot().tag.endswith("svg"),
-              "PowSyBl 原生导出文件不完整")
+    components = [_component(r) for r in results]
+    states = [c["status"] for c in components]
+    save(dest / "components.json", components)
+    check(states and all(s == "CONVERGED" for s in states), f"原生潮流未收敛 {states}")
+    frames = {}
+    for name, frame in (("buses", network.get_buses()), ("lines", network.get_lines()),
+                        ("generators", network.get_generators()), ("loads", network.get_loads()),
+                        ("transformers", network.get_2_windings_transformers()),
+                        ("voltage-levels", levels), ("substations", stations)):
+        frames[name] = frame.reset_index().to_dict("records")
+        table(dest / (name + ".csv"), frames[name])
+    validation = _validation(pp, network, frames, threshold, dest) if options.get("checks") else None
+    diagrams = [_diagram(network, dest, target, i) for i, target in enumerate(ids, 1)]
+    if options.get("nad"):
+        diagrams.append(_diagram(network, dest, None, 0))
+    table(dest / "diagrams.csv", diagrams)
+    counts = {name.replace("-", "_"): len(rows) for name, rows in frames.items()}
     item = dict(source="powsybl-native", engine=provider, method=method,
                 network=network_id, binding_version=importlib.metadata.version("pypowsybl"),
-                converged=True, states=states, **counts,
-                diagram_sha256=digest(diagram) if container else None, container=container)
+                converged=True, states=states, **counts, validation=validation,
+                voltage_level_ids=list(levels.index), substation_ids=list(stations.index),
+                diagram_sha256=diagrams[0]["sha256"] if ids else None,
+                container=ids[0] if ids else None, diagrams=diagrams)
     if src:
-        import hashlib
         item["input_hash"] = hashlib.sha256(raw).hexdigest()
     save(dest / "powsybl.json", item)
     return item

@@ -52,3 +52,23 @@ python scripts/pf.py bridge grid.xiidm --root work --engine powsybl --options di
 ```
 
 核对 powsybl.json 中所有分区的收敛状态、设备数和网络来源。原生单线图由 PowSyBl 的单线图接口输出到 single-line.svg。它只画指定局部，不能代表全网地理布置。
+
+### 先查编号，再批量导图
+
+第一次处理 XIIDM 时，可以用 `{"method":"ac","container":null}`。在 `voltage-levels.csv` 和 `substations.csv` 查原始编号，电压等级表也给出标称电压与工程中已设置的电压上下限。选择所需编号后，把下列内容保存到工作区的 `diagram.json`，按上面的命令再运行。VL4、VL5 只是 IEEE 14 的示例编号。
+
+```json
+{"method":"ac","checks":true,"validation_threshold":0.01,"containers":["VL4","VL5"],"nad":true}
+```
+
+`containers` 每次接收 1 至 20 个不同的电压等级或变电站编号，不能和 `container` 同时使用。单线图按输入顺序保存为 `single-line.svg`、`single-line-02.svg` 等。`nad=true` 另由 PowSyBl [网络区域图接口](https://powsybl.readthedocs.io/projects/pypowsybl/en/stable/reference/api/pypowsybl.network.Network.write_network_area_diagram.html) 导出全网 `network-area.svg`，最多支持 500 个电压等级。只要全网图时可用 `{"container":null,"nad":true}`。区域图用拓扑布局，不能当作地理坐标图。每张图对应的编号、文件名和 SHA-256 都列在 `diagrams.csv` 中。
+
+### 读取校验结果
+
+`components.json` 记录实际返回的分区、参考母线、迭代次数及平衡母线有功失配。OpenLoadFlow 默认处理主连通分量，返回的分区收敛不能证明所有孤岛均已求解。
+
+启用 `checks` 后，交流计算完成时会调用 PowSyBl [原生校验](https://powsybl.readthedocs.io/projects/pypowsybl/en/stable/reference/api/pypowsybl.loadflow.run_validation.html)。`validation_threshold` 是校验用的绝对容差，默认 0.01，接受大于 0 且不超过 1 的数值，按对应功率量的 MW 或 Mvar 使用。它不修改潮流计算的收敛条件。直流潮流请关闭 `checks`。
+
+- `validation.json` 中的 `native_valid` 对应母线功率平衡和支路潮流一致性，原生明细见 `bus-balance.csv` 和 `branch-flows.csv`。它与 `converged`、运行限值是否满足须分开看。
+- `voltage-checks.csv` 对照工程电压上下限，单位 kV。`terminal-checks.csv` 以线路和双绕组变压器的 ONE、TWO 端为单位，核对连接状态、母线和电压等级，再比较实测潮流电流与已选限值组的非虚拟永久电流上限，单位 A。原始端子见 `terminals.csv`，存在运行限值时另有 `operational-limits.csv`。不按短时过载限值、视在功率或设备铭牌自行估算。
+- `mapping_errors` 为端点映射不符数，`incomplete_voltage_checks`、`incomplete_current_checks` 表示缺限值、无可用结果等未完成的检查。未连接端单列 `disconnected`。即使 `voltage_violations` 和 `current_violations` 都为零，也要先检查覆盖范围。IEEE 14 自带算例缺少这里使用的限值，不能据此断言无越限。

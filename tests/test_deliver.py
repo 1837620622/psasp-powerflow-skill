@@ -135,6 +135,11 @@ class DeliveryChecks(unittest.TestCase):
         self.assertEqual(result["count"], 0)
         self.assertEqual(digest(original), digest(self.svg))
 
+    def test_raster_header_alone_cannot_pass(self):
+        damaged = b"\x89PNG\r\n\x1a\n" + bytes(4) + b"IHDR" + bytes(40) + b"IEND" + bytes(4)
+        with self.assertRaisesRegex(Problem, "PNG"):
+            deliver._check_content(".png", damaged)
+
     def test_options_are_closed(self):
         for options in ({"files": "a.svg"}, {"files": ["a.svg"], "timeout": True},
                         {"files": ["a.svg"], "timeout": 0},

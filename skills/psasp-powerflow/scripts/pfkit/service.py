@@ -34,7 +34,7 @@ def guard_ui(command, opt, confirm):
 
 def doctor():
     versions = {}
-    for name in ("openpyxl", "mcp", "pypowsybl", "pywin32"):
+    for name in ("openpyxl", "mcp", "Pillow", "pypowsybl", "pywin32"):
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -72,7 +72,17 @@ def sealed(path, *allowed):
 def checked_result(path):
     if path.name == "result.json":
         path = path.parent
-    m = sealed(path, "native", "import")
+    m = sealed(path, "native", "import", "fieldtest")
+    if m["action"] == "fieldtest":
+        receipt = load(inside(path, "support.json"))
+        check(m["source"] == "psasp-field" and all(receipt.get(k) is True for k in
+              ("ok", "native_tested", "calibrated", "raw_export")), "只接受通过校准的完整实机记录")
+        run = load(inside(path, "native-run.json"))
+        data = load(inside(path, "result.json"))
+        check(run.get("ok") is True and run.get("exit_code") == 0 and data.get("converged") is True
+              and run.get("input_hash") and run["input_hash"] == data.get("input_hash")
+              and data.get("source") == "psasp-native", "实机回执与结果不一致")
+        return data
     data = load(inside(path, "result.json"))
     check(data.get("source") == m["source"] and m["source"] in ("psasp-import", "psasp-native"),
           "只有经核对的原生 PSASP 结果可作为基准")
@@ -234,7 +244,14 @@ class Service:
                 check(payload["before_hash"] == patch["after_hash"], "待恢复输入发生变化")
                 payload["byte_identical"] = payload["after_hash"] == patch["before_hash"]
             elif command == "diff":
-                payload = audit.diff(checked_result(src), checked_result(second))
+                left = checked_result(src)
+                if opt:
+                    from .crosscheck import compare
+                    right = sealed(second, "bridge")
+                    check(right["source"] == "powsybl-native", "有映射时右侧应为 PowSyBl 交流运行目录")
+                    payload = compare(left, second, opt, dest)
+                else:
+                    payload = audit.diff(left, checked_result(second))
             elif command == "audit":
                 payload = audit.audit_export(second, checked_result(src), opt)
             else:
