@@ -30,7 +30,7 @@ NON_AC = {"LF.L4", "LF.NL4", "LF.ML4", "LF.LP4", "LF.NP4", "LF.MP4"}
 MAX_FILE = 48 * 1024**2
 MAX_TOTAL = 160 * 1024**2
 FIELD_INDEX = {
-    "LF.L2": {"r": 4, "x": 5, "b_half": 6},
+    "LF.L2": {"in_service": 0, "r": 4, "x": 5, "b_half": 6},
     "LF.L3": {"r": 4, "x": 5, "tap": 6},
     "LF.L5": {"pg4": 3, "qg4": 4, "v04": 5, "pg5": 4, "qg5": 5, "v05": 6},
     "LF.L6": {"pl": 4, "ql": 5},
@@ -189,7 +189,7 @@ def _iterations(log):
 def _diagnose(data, files, max_age_h=168):
     problems, notes = [], []
     output = dict(files=files, issues=problems, warnings=notes, input_hash=_input_hash(files),
-                  profile="7.4.1-candidate", trace=[], case={}, ready_to_run=False)
+                  profile="lf-ac-csv-candidate", trace=[], case={}, ready_to_run=False)
     for k in ("LF.L0", "LF.L1"):
         if not data.get(k):
             problems.append("缺少输入 " + k)
@@ -426,7 +426,7 @@ def read_result(folder: Path, profile: dict) -> dict:
     check(any(any(e[f] for f in ("pi", "qi", "pj", "qj")) for e in edges),
           "跨母线功率全部为零，请核对作业与空载状态")
     if shunts:
-        notes.append(f"{len(shunts)} 条同母线并联支路另列在 shunts，未绘制跨节点箭头")
+        notes.append(f"{len(shunts)} 条同母线并联支路另列在 shunts，不参与跨节点统计")
     real = [b["vm"] for b in buses if not b["virtual"]]
     summary = dict(loss_mw=math.fsum(e["loss"] for e in edges),
                    shunt_mw=math.fsum(e["loss"] for e in shunts) if shunts else None,
@@ -464,7 +464,7 @@ def _write_cards(folder, dest, name, data):
 
 
 def _executable():
-    check(os.name == "nt", "PSASP 原生计算仅支持 Windows，请改用离线导入或独立复算")
+    check(os.name == "nt", "PSASP 原生计算仅支持 Windows，请使用 Windows 或导入已生成的原生结果")
     raw = os.getenv("PSASP_LF_EXE", "")
     check(not raw.startswith(("\\", "//")), "拒绝网络路径")
     exe = env_path("PSASP_LF_EXE")
@@ -536,9 +536,15 @@ def _change(blob, name, target, field, before, after):
     parts = raw.split(b",")
     check(len(parts) > idx and not any(q in b",".join(parts[:idx + 1]) for q in (b"'", b'"')),
           "不是可修改的数值前缀，不得按位置修改")
-    check(parts[0].lstrip(b"\xef\xbb\xbf").strip() == b"1", "仅调整已投入元件的值")
+    if field == "in_service":
+        check(name == "LF.L2" and str(before) in {"0", "1"} and str(after) in {"0", "1"}
+              and str(after) != str(before), "仅支持线路状态 1↔0")
+        check(len(parts) > 3 and _int(parts[1].decode("ascii").strip()) !=
+              _int(parts[2].decode("ascii").strip()), "不允许把并联补偿作为线路开断")
+    else:
+        check(parts[0].lstrip(b"\xef\xbb\xbf").strip() == b"1", "仅调整已投入元件的值")
     chunk = parts[idx]
-    prior = chunk.strip().decode("ascii")
+    prior = chunk.removeprefix(b"\xef\xbb\xbf").strip().decode("ascii")
     check(_NUMBER.fullmatch(prior) is not None, "待调整列不是数值")
     for token in (before, after):
         check(type(token) in (float, int, str) and len(str(token)) <= 48
@@ -555,7 +561,7 @@ def _change(blob, name, target, field, before, after):
     if field == "r":
         check(new_value >= 0, "有功电阻不能为负")
     replacement = str(after).upper().replace("D", "E").encode("ascii")
-    parts[idx] = chunk.replace(chunk.strip(), replacement)
+    parts[idx] = chunk.replace(prior.encode("ascii"), replacement, 1)
     if field in {"r", "x"}:
         check(any(number(token.decode("ascii")) != 0 for token in parts[4:6]),
               "不接受零阻抗支路")

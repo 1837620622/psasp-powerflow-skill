@@ -1,78 +1,90 @@
-# PSASP 7.4.1 窗口操作与原生截图
+# PSASP 6.x、7.x 的窗口操作与原图导出
 
-## 本机识别
+我会先确认当前工程、作业和图窗，再保存整窗原图。要交付窗口里正在看的接线图或潮流分布图，可以用 `capture_view` 同时导出客户区。两张 PNG 来自同一次 Win32 取图，视图区只裁掉指定范围外的像素，保留画面上的实际数字、文字、颜色和比例。图外还有线路时，请先在软件里缩放到合适范围。滚动区外的内容不会被拼进来，截图也不能证明作业已收敛。
 
-使用已有授权的 Windows 安装，在登录用户的交互式会话里操作工程副本。窗口程序和潮流计算程序是两条独立路径。桌面模块只用 Python 标准库和 Win32，推荐 Windows 10 或 11，不需要另外安装 Windows-MCP。把下面的路径改为实际位置，再使用同一个 PowerShell 会话启动客户端或 MCP。
+## 绑定本机程序
+
+在已登录的 Windows 10 或 11 桌面上打开有授权的工程副本。从同一个 PowerShell 会话运行命令或启动 MCP。下面的路径要换成本机实际图形程序的绝对路径。只取图时不用设置潮流引擎，也不用开写入权限。
 
 ```powershell
-$env:PSASP_INSTALL_DIR = 'D:\Apps\PSASP7'
 $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
-$env:PSASP_LF_EXE = 'D:\Apps\PSASP7\WMLFRTMsg.exe'
-```
-
-先运行环境检查，查看 `pfkit.probe.probe()` 提供的 `gui`、`engine` 和 `hints`。程序不扫描全盘，不读取注册表、授权文件或数据库密码。若设置 `PSASP_INSTALL_DIR`，只检查该目录及其 `bin` 和 `.program` 两个子目录中已知的程序名。找到的候选文件不会自动执行。
-
-- `target-file-version` 表示 Windows 文件版本号的前三项为 7.4.1。请同时核对软件关于页和工程的实际数据格式。
-- `7.41-hint-only` 表示文件标成 7.41，需单独核对。主界面和计算引擎可能有不同的编号规则。
-- `found` 只表示该路径存在且符合文件命名规则。即使版本匹配，也要用已知结果的算例对照测试。环境检查不启动程序，`runtime_verified` 为假。
-- 可选的 `PSASP_UI_SHA256` 用来锁定已确认的图形程序文件。只有在本机核对程序来源后再保存它的 SHA-256 值。升级后需要重新核对。
-
-## 操作顺序
-
-通过桌面工具传入 `action` 与 `options`。表中的 `confirm` 由命令行的 `--confirm` 或工具的顶层确认字段单独传入，不要写进 JSON 配置里。每次执行使用新的输出目录。窗口编号和控件编号是本次运行时的整数句柄，换机器、重开窗口或切换作业后都要重新读取。不能沿用别人的坐标或按钮编号。
-
-| action | 必需参数 | 用途 |
-| --- | --- | --- |
-| list_windows | 空对象 | 按实际进程映像路径列出可见的 PSASP 顶层窗口 |
-| controls | hwnd | 读取窗口标题、文件版本、按钮、菜单路径、相对位置、状态与 token |
-| screenshot | hwnd | 用 PrintWindow 生成窗口原始像素的 screenshot.png，返回尺寸和摘要 |
-| launch | confirm | 启动已配置的 PSASP 图形程序，不接收参数或命令行 |
-| invoke 或 click | hwnd, token, confirm, control | 触发当前可用的标准按钮 |
-| menu | hwnd, token, confirm, command | 调用本次枚举结果里唯一且启用的菜单编号 |
-| select | hwnd, token, confirm, control, value | 按完整名称选中标准下拉框中的唯一一项并回读 |
-| set_text | hwnd, token, confirm, control, value | 设置可编辑文本框并核对回读，跳过密码和只读字段 |
-| click_at | hwnd, token, confirm, x, y | 以最近一次原始截图左上角为原点，用未缩放的像素在窗口客户区单击 |
-| macro | hwnd, token, confirm, steps | 顺序执行至多 16 个有明确预期的窗口动作 |
-
-前三种读取无需开启写操作。启动程序、修改字段或触发控件时，在运行服务的环境设置 `PSASP_ALLOW_UI=1`，并在本次请求中明确确认操作。把目标窗口置前。重新读取 `controls` 取得最新 `token`。token 绑定进程启动时间、窗口、可见控件布局和可读标签、菜单及版本，不能代替核对工程名和作业名。工具不读取编辑框里的现有文本。修改前先核对截图中的旧值，修改后检查界面并确认是否还需要应用或另存。
-
-宏步骤是对象列表，每项含 `action` 和本步骤的控件参数。允许 `invoke`、`click`、`select`、`set_text`、`menu` 和 `click_at`。除最后一步外，逐项填写 `await_text`，指定该步之前不可见、之后应出现的标题或控件文字。`timeout` 的默认值为 10 秒，每步可设 1 至 60 秒。出现新对话框、焦点切换、目标不唯一或等待超时，立即停下并检查界面，已经执行的动作不会自动撤销。复杂弹窗请分步处理。
-
-### 命令行用法
-
-在本 Skill 根目录中运行。下例把窗口发现请求写入本机 UTF-8 配置文件，避免不同版本的 PowerShell 改写行内 JSON 引号。
-
-```powershell
 $work = Join-Path $env:USERPROFILE 'PSASP-Workspace'
 New-Item -ItemType Directory -Force $work | Out-Null
-python scripts/pf.py doctor
-@{ action = 'list_windows' } | ConvertTo-Json | Set-Content (Join-Path $work 'windows.json') -Encoding utf8
-python scripts/pf.py desktop --root $work --options windows.json
+python scripts/pf.py doctor --root $work
 ```
 
-将返回的目标窗口整数赋给 `$window` 后查看截图和控件。例如在 PowerShell 里写入以下配置。
+`application` 省略时使用 `psasp`。文件名不分大小写。表里的名字用来限制允许绑定的本机程序，不能凭文件名给软件定版本。程序每次核对实际窗口的进程映像路径，遇到同名但路径不一致的程序会停止。可以额外用 `PSASP_UI_SHA256` 固定已确认的文件摘要。外部软件用对应的 `*_UI_SHA256`，升级后重新核对。不要把文件重命名成允许的程序名，也不要从工程里加载来源不明的程序。
+
+| application | 本机环境变量 | 允许的图形程序名 |
+| --- | --- | --- |
+| psasp | PSASP_UI_EXE | PSASP.exe、PSASP6.exe、PSASP6.1.exe、PSASP6.2.exe、PSASP6.3.exe、PSASP7.exe、PSASP7.1.exe、PSASP7.2.exe、PSASP7.3.exe、PSASP7.4.exe、PSASP7.41.exe、PSASP7.4.1.exe |
+| powerworld | POWERWORLD_UI_EXE | pwrworld.exe、Simulator.exe |
+| powerfactory | POWERFACTORY_UI_EXE | PowerFactory.exe |
+| psse | PSSE_UI_EXE | psse.exe、psse34.exe、psse35.exe、psse36.exe |
+| opendss | OPENDSS_UI_EXE | OpenDSS.exe |
+
+外部程序仅开放 `list_windows`、`controls`、`screenshot` 和 `capture_view`，记录为 `EXTERNAL_WINDOW` 并附上具体的 `application`。PSASP 本机窗口标为 `PSASP_WINDOW`。这些标识只说明画面的来源。界面与引擎的版本请分别核对文件资源、软件关于页和工程格式，7.41 与 7.4.1 分开记录。以上组合都需要在相应安装上实测。
+
+## 从当前窗口取图
+
+在技能根目录运行。使用终端时先列出窗口，查看标题、进程和活动状态，再指定整数句柄。若由 MCP 调用，且目标程序已经在最前面，`controls`、`screenshot` 和 `capture_view` 都可省略 `hwnd`。此时只尝试当前前台窗口，终端或其他程序占据前台时不会自动猜测目标。
 
 ```powershell
-$window = [long](Read-Host '目标 PSASP hwnd')
-@{ action = 'screenshot'; hwnd = $window } | ConvertTo-Json | Set-Content (Join-Path $work 'capture.json') -Encoding utf8
-python scripts/pf.py desktop --root $work --options capture.json
-@{ action = 'controls'; hwnd = $window; match = '计算' } | ConvertTo-Json | Set-Content (Join-Path $work 'controls.json') -Encoding utf8
-python scripts/pf.py desktop --root $work --options controls.json
+function Get-PsaspWindowEvidence([hashtable]$Request) {
+    $Request | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $work 'window.json') -Encoding utf8
+    python scripts/pf.py desktop --root $work --options window.json
+}
+Get-PsaspWindowEvidence @{ action = 'list_windows' }
+$window = [long](Read-Host '从刚才的列表选取目标 hwnd')
+Get-PsaspWindowEvidence @{ action = 'screenshot'; hwnd = $window }
+Get-PsaspWindowEvidence @{ action = 'capture_view'; hwnd = $window }
 ```
 
-控件列表较长时，完整记录保存在本次运行的 `summary.json`。可以省略 `match` 获取未筛选的完整记录，也可以使用 `match` 筛选控件和菜单，再以 `offset` 为起点按 20 项翻页。菜单、控件分别计数，筛选不改变 token。运行终端置前时可以做读取，执行窗口动作时必须让目标窗口保持活动状态。
+`screenshot` 保留整个目标窗口，包括标题栏。对显式指定的后台窗口也使用目标窗口自己的 PrintWindow 输出。要按当前可见范围取图，请移开重叠窗口，保持图窗未最小化、已绘制且没有阻塞弹窗。窗口太大时可用 MCP 调用，也可在执行命令前给自己留出几秒把软件切到前台。
 
-## 一次复核
+```powershell
+Start-Sleep -Seconds 4
+Get-PsaspWindowEvidence @{ action = 'capture_view' }
+```
 
-1. 先在 Windows 打开已复制的工程。用 `list_windows` 找到目标标题，再通过 `controls` 和 `screenshot` 交叉检查窗口与当前作业。需要建模、导入或切换模块时，先读取本机实际菜单，避免猜测键位。
-2. 对有独立快照的作业，弄清是否要用当前基础数据刷新。弹出刷新提示时暂停，先核对目标和备份。确认作业，再调用“计算”按钮或菜单。
-3. 只有 `queued` 回执时继续检查计算日志和结果，不能据此认定潮流已收敛。`read_back` 也只确认控件当时的显示值。待结果写入完成，使用本次的计算记录和结果文件核验。
-4. 从同一作业打开结果图或报表，重新读取窗口列表选择对应窗口并截图。对照母线编号、支路两端功率和方向，在标明来源的情况下把截图与独立绘图分开交付。另存为对话框和确认按钮应逐步核对文件名，留存原件。
-5. 关闭写入权限。窗口截图保留原始分辨率，无插值和拼接。若出现空白、窗口遮挡、未绘制的图层或缺字，请停用该截图并用软件自带导出复核。
+默认 `capture_view` 取整个客户区，其中可能包含软件自己的工具栏、侧边栏和状态栏。只需要中间的图时，先看 `screenshot.png` 和 `controls`。软件有独立画布控件就按 `control` 选中它的客户区，没有独立控件就给 `region`。两种参数互斥。窗口放大、移动、换屏或切换作业后重新读取。
 
-## 运行边界
+```powershell
+Get-PsaspWindowEvidence @{ action = 'controls'; hwnd = $window }
+$token = Read-Host '粘贴刚取得的 token'
+$canvas = [long](Read-Host '从控件列表选取画布 control')
+Get-PsaspWindowEvidence @{ action = 'capture_view'; hwnd = $window; control = $canvas; token = $token }
+```
 
-- macOS 和 Linux 本地可执行独立潮流和结果处理。需要控制 PSASP 时，在 Windows 主机或虚拟机的已登录用户桌面上启动该工具。可以用远程桌面在该会话中操作客户端；不要让服务进程或普通 SSH 会话代替交互桌面。后台会话可能无法看见前台窗口。
-- 操作限于与本机配置匹配的进程。若程序把报表交给其他进程或外部表格软件打开，不能跨进程控制。普通子控件和 Windows 菜单可枚举，自绘画布、第三方工具栏可能忽略窗口消息。请依据操作前后的真实截图判断。
-- 不向整个桌面发键鼠事件，不以全屏截图兜底。窗口截图仍可能包含工程名或业务数据，仅保存在受控工作目录，公开发布前检查内容。
-- Linux 上的测试覆盖协议边界、截图编码和模拟控件行为。实际 Windows 窗口、DPI、菜单和图层保留情况仍需在目标安装上验收。
+手选区域用 `region = @(x, y, width, height)`，四个整数以整张 `screenshot.png` 左上角为原点，按原始物理像素填写，必须全部在 `client_rect` 内。不要用聊天预览缩略图量坐标，也不用额外乘显示缩放比例。`window_rect` 的左上角是桌面坐标，副屏可以出现负值。`client_rect`、控件的 `rect` 和最终 `view.rect` 都以整窗原图为参照。控件的边框可能在它的客户区外。
+
+```powershell
+# 示例数字仅说明格式，请按本次原图测量
+Get-PsaspWindowEvidence @{ action = 'capture_view'; hwnd = $window; region = @(32, 116, 940, 620); token = $token }
+# 已配置外部程序后先单独列出它的窗口
+Get-PsaspWindowEvidence @{ action = 'list_windows'; application = 'powerfactory' }
+```
+
+每次成功取图都在新目录写入 `screenshot.png` 和 `capture.json`，`capture_view` 同时写入 `view.png`。顶层 `file`、`width`、`height`、`sha256` 指向本次主图。查看 `screenshot` 和 `view` 能分别核对原图与裁图的尺寸、摘要及裁剪位置。记录还包括 UTC 时间、软件名、窗口标题、进程号及启动时间、文件版本、窗口 DPI、取图方式和是否做过遮挡检查。截图里的工程名、数值和控件文字属于现场资料，请控制留存和分享范围。
+
+## 获取控件并操作 PSASP
+
+`controls` 返回标准控件、菜单路径和可用状态。可用 `match` 筛选文字，`offset` 从 0 开始，每次增加 20，菜单和控件分别计数。筛选不会改变用于校验的完整布局。控件没有可读标签时，先用原图核实位置。工具不会主动读取编辑框旧值，截图里仍可能出现可见字段。切换方案或重算前请保留现场。
+
+写入时仅对已授权的 PSASP 操作设置 `PSASP_ALLOW_UI=1`，并在本次 CLI 调用传 `--confirm` 或在工具顶层传 `confirm=true`。完成后关闭写入权限。除 `launch` 外，写入都要指定活动窗口的 `hwnd` 和最新 `token`。令牌有效期 300 秒，绑定窗口、进程、布局、可读标签和菜单。截图可以带令牌校验。图层内容或未读字段变化时令牌可能仍然有效，请同时核对实际作业。
+
+| action | 额外参数和行为 |
+| --- | --- |
+| launch | 只启动绑定的 PSASP 图形程序，不传命令行参数 |
+| invoke、click | 用 `control` 触发已启用的原生按钮 |
+| menu | 传本窗口唯一且已启用的 `command` |
+| select | 传 `control` 和完整 `value`，选择唯一匹配的标准下拉项并回读 |
+| set_text | 传 `control` 和 `value`，只写普通可编辑文本框并回读 |
+| click_at | 按整窗原图的 `x`、`y` 在未被遮挡的客户区单击 |
+| macro | 传 `steps`，最多 16 步，仅支持表中前述按钮、菜单、选择、编辑和单击 |
+
+宏中每步填写 `action` 和对应参数。除最后一步外还要提供 `await_text`，指定操作前不可见、操作后应出现的标题或控件文字。每步 `timeout` 默认为 10 秒，允许 1 到 60 秒。出现弹窗、失焦或超时后先查看界面，已触发的动作不会自动撤销。`queued` 只说明消息发出，`read_back` 只说明字段回读一致。是否完成计算请查厂商日志与本轮结果文件。
+
+## 现场验收
+
+在目标安装上用已知工程核对原图中的作业名、母线编号、线路方向和数值。换屏、改缩放、打开遮挡窗口、切换同名进程后再检查一次。`capture_view` 会检查视图区是否被更高层的窗口矩形遮挡，透明浮窗可能引发保守拒绝。脚本不会退回全屏抓取，也不会重画图。纯色、近黑、窗口变化或越界时会停下。驱动加速图层、自绘控件、远程桌面断开或截图过程中短暂变化仍可能导致缺字、缺线或局部空白。遇到这些情况，请以软件内核对和厂商提供的原生导出为准。离线测试只验证参数边界、像素处理与文件记录。

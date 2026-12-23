@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes as c
+import json
 import os
 import struct
 import subprocess
@@ -10,11 +11,25 @@ import threading
 import time
 import zlib
 from ctypes import wintypes as w
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .common import Problem, check, digest, env_path, fingerprint
 
-READ = {"list_windows", "controls", "screenshot"}
+# Local name candidates only. Neither a name nor a resource version proves compatibility.
+GUIS = ("PSASP.exe", "PSASP6.exe", "PSASP6.1.exe", "PSASP6.2.exe", "PSASP6.3.exe",
+        "PSASP7.exe", "PSASP7.1.exe", "PSASP7.2.exe", "PSASP7.3.exe", "PSASP7.4.exe",
+        "PSASP7.41.exe", "PSASP7.4.1.exe")
+GUI_APPLICATIONS = {
+    "psasp": ("PSASP_UI_EXE", GUIS),
+    "powerworld": ("POWERWORLD_UI_EXE", ("pwrworld.exe", "Simulator.exe")),
+    "powerfactory": ("POWERFACTORY_UI_EXE", ("PowerFactory.exe",)),
+    "psse": ("PSSE_UI_EXE", ("psse.exe", "psse34.exe", "psse35.exe", "psse36.exe")),
+    "opendss": ("OPENDSS_UI_EXE", ("OpenDSS.exe",)),
+}
+CAPTURE = {"screenshot", "capture_view"}
+READ = {"list_windows", "controls"} | CAPTURE
+TOKEN_TTL = 300
 EDIT = {"invoke", "click", "click_at", "menu", "select", "set_text"}
 ACTIONS = READ | EDIT | {"launch", "macro"}
 _LOCK = threading.Lock()
@@ -35,16 +50,23 @@ def _safe_text(value, *, empty=False):
     return value
 
 
-def _target():
-    raw = os.getenv("PSASP_UI_EXE", "")
-    check(raw and not raw.startswith(("\\", "//")), "请设置 PSASP_UI_EXE，指向本机 PSASP.exe")
-    path = env_path("PSASP_UI_EXE")
-    check(path and path.is_file() and path.name.lower().startswith("psasp")
-          and path.suffix.lower() == ".exe" and not str(path).startswith(("\\", "//")),
-          "只允许已配置的本机 PSASP 图形程序")
-    pinned = os.getenv("PSASP_UI_SHA256")
+def _target(application="psasp"):
+    check(isinstance(application, str) and application in GUI_APPLICATIONS, "不支持的目标程序")
+    key, allowed = GUI_APPLICATIONS[application]
+    raw = os.getenv(key, "")
+    check(raw and not raw.startswith(("\\", "//")), f"请设置 {key}，指向本机对应图形程序")
+    path = env_path(key)
+    names = {name.lower() for name in allowed}
+    check(path and path.is_file() and path.name.lower() in names
+          and Path(raw).name.lower() in names and not str(path).startswith(("\\", "//")),
+          f"只允许已配置的本机 {application} 图形程序")
+    if os.name == "nt":
+        drive = c.WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+        drive.argtypes, drive.restype = [w.LPCWSTR], w.UINT
+        check(drive(path.anchor) in (2, 3, 6), "拒绝映射网络盘或未知设备上的图形程序")
+    pinned = os.getenv(key.removesuffix("_EXE") + "_SHA256")
     if pinned:
-        check(digest(path) == pinned.lower(), "PSASP 程序摘要与本机配置不符")
+        check(digest(path) == pinned.lower(), "图形程序摘要与本机配置不符")
     return path
 
 
@@ -53,19 +75,74 @@ def _chunk(kind, raw):
             + struct.pack(">I", zlib.crc32(kind + raw)))
 
 
-def _png(bgra, width, height):
-    """Encode an unscaled 32-bit top-down Win32 DIB, discarding padding bytes."""
+def _checked_rgb(bgra, width, height):
     check(len(bgra) == width * height * 4 and width > 0 and height > 0, "窗口像素长度异常")
     rgb = bytearray(width * height * 3)
     for i in range(3):
         rgb[i::3] = bgra[2 - i::4]
-    check(rgb != rgb[:3] * (width * height), "窗口返回纯色画面，未保存截图")
+    check(rgb.count(rgb[:3]) != width * height, "窗口返回纯色画面，未保存截图")
+    # Disregard a few lit pixels on an otherwise black surface.
+    bright = rgb.translate(bytes([0] * 9 + [1] * 247)).count(1)
+    check(bright > width * height // 2000, "窗口接近全黑，请恢复图层显示后重试")
+    return rgb
+
+
+def _png(bgra, width, height):
+    """Encode an unscaled 32-bit top-down Win32 DIB, discarding padding bytes."""
+    rgb = _checked_rgb(bgra, width, height)
     stride = 3 * width
     comp = zlib.compressobj(level=5)
     rows = [comp.compress(b"\0" + rgb[j:j+stride]) for j in range(0, len(rgb), stride)]
     head = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", head)
             + _chunk(b"IDAT", b"".join(rows) + comp.flush()) + _chunk(b"IEND", b""))
+
+
+def _within(rect, outer):
+    x, y, width, height = rect
+    left, top, ow, oh = outer
+    return (width > 0 and height > 0 and left <= x and top <= y
+            and x + width <= left + ow and y + height <= top + oh)
+
+
+def _overlap(a, b):
+    x, y, width, height = a
+    left, top, ow, oh = b
+    return (min(x + width, left + ow) > max(x, left)
+            and min(y + height, top + oh) > max(y, top))
+
+
+def _region(value, client):
+    check(isinstance(value, list) and len(value) == 4
+          and all(type(n) is int for n in value) and _within(value, client),
+          "region 应为原图像素 [x,y,width,height]，必须完整落在客户区内")
+    return value
+
+
+def _crop(raw, width, height, rect):
+    check(len(raw) == width * height * 4, "窗口像素长度异常")
+    x, y, cw, ch = _region(rect, [0, 0, width, height])
+    if (cw, ch) == (width, height):
+        return raw
+    stride = width * 4
+    pos = (width * y + x) * 4
+    data = memoryview(raw)
+    return b"".join(data[j:j + 4*cw] for j in range(pos, pos + ch*stride, stride))
+
+
+def _token(state, issued=None):
+    # The public token expires across CLI processes. The internal layout hash stays stable.
+    stamp = int(time.time()) if issued is None else issued
+    return f"{stamp:08x}" + fingerprint([stamp, state["token"]])[:24]
+
+
+def _verify_token(state, value):
+    try:
+        stamp = int(value[:8], 16) if isinstance(value, str) and len(value) == 32 else -1
+    except ValueError:
+        stamp = -1
+    check(0 <= int(time.time()) - stamp <= TOKEN_TTL and value == _token(state, stamp),
+          "控件快照已过期或已变更，请重新获取 controls")
 
 
 def _role(cls, style):
@@ -78,7 +155,8 @@ def _role(cls, style):
         return "edit" if not style & (ES_PASSWORD | ES_READONLY) else "protected"
     if cls == "combobox" and (not style & 0x30 or style & 0x200):
         return "combo"
-    if cls == "static":
+    if cls == "static" and style & 0x1F in {0, 1, 2, 11, 12}:
+        # Bitmap, icon and owner-drawn statics do not return a reliable text label.
         return "label"
     return "custom"
 
@@ -139,6 +217,9 @@ class _Win:
             (u, "GetAncestor", hwnd, hwnd, ui),
             (u, "WindowFromPoint", hwnd, w.POINT),
             (u, "ScreenToClient", i, hwnd, ptr),
+            (u, "ClientToScreen", i, hwnd, ptr),
+            (u, "GetWindow", hwnd, hwnd, ui),
+            (u, "MonitorFromPoint", h, w.POINT, w.DWORD),
             (u, "GetMenu", h, hwnd),
             (u, "GetSubMenu", h, h, i),
             (u, "GetMenuItemCount", i, h),
@@ -157,8 +238,12 @@ class _Win:
             (g, "DeleteObject", i, h),
             (g, "DeleteDC", i, dc),
         ]
+        dwm = c.WinDLL("dwmapi", use_last_error=True)
+        signatures.append((dwm, "DwmGetWindowAttribute", i, hwnd, w.DWORD, ptr, w.DWORD))
         if hasattr(u, "SetThreadDpiAwarenessContext"):
             signatures.append((u, "SetThreadDpiAwarenessContext", ptr, ptr))
+        if hasattr(u, "GetDpiForWindow"):
+            signatures.append((u, "GetDpiForWindow", ui, hwnd))
         for lib, name, ret, *args in signatures:
             fn = getattr(lib, name)
             fn.argtypes, fn.restype = args, ret
@@ -179,7 +264,13 @@ class _Win:
             s, n = c.create_unicode_buffer(32768), w.DWORD(32768)
             if not self.QueryFullProcessImageNameW(hp, 0, s, c.byref(n)):
                 return None
-            if Path(s.value) != self.path:
+            image = Path(s.value)
+            if image != self.path:
+                return None
+            try:
+                if not image.samefile(self.path):
+                    return None
+            except OSError:
                 return None
             dates = [w.FILETIME() for _ in range(4)]
             if not self.GetProcessTimes(hp, *(c.byref(d) for d in dates)):
@@ -214,10 +305,64 @@ class _Win:
         check(self.GetWindowRect(h, c.byref(r)), "窗口已关闭")
         return [r.left, r.top, r.right-r.left, r.bottom-r.top]
 
+    def _client(self, h, origin):
+        client = w.RECT()
+        check(self.GetClientRect(h, c.byref(client)), "无法读取客户区")
+        a, b = w.POINT(client.left, client.top), w.POINT(client.right, client.bottom)
+        check(self.ClientToScreen(h, c.byref(a)) and self.ClientToScreen(h, c.byref(b)),
+              "无法换算客户区坐标")
+        return [min(a.x, b.x) - origin[0], min(a.y, b.y) - origin[1],
+                abs(b.x-a.x), abs(b.y-a.y)]
+
+    def _cloaked(self, h):
+        flag = w.DWORD()
+        return (self.DwmGetWindowAttribute(h, 14, c.byref(flag), c.sizeof(flag)) == 0
+                and bool(flag.value))
+
+    def _clear(self, h, screen, top):
+        # Test higher Z-order peers. Read geometry only, never another window's pixels.
+        seen = {h}
+        while h := self.GetWindow(h, 3):  # GW_HWNDPREV
+            check(h not in seen and len(seen) < 8192, "窗口层次变化，请重新读取")
+            seen.add(h)
+            if self.IsWindowVisible(h) and not (top and (self.IsIconic(h) or self._cloaked(h))):
+                check(not _overlap(self._rect(h), screen), "视图区被遮挡，请移开弹窗或重叠窗口")
+
+    def view_rect(self, state, opts):
+        h = state["hwnd"]
+        client, origin = state["client_rect"], state["window_rect"]
+        control = opts.get("control")
+        check("region" not in opts or "control" not in opts, "region 和 control 不能同时使用")
+        if "control" in opts:
+            ctrl = _integer(control, "control")
+            check(any(item["control"] == ctrl for item in state["controls"])
+                  and self.GetAncestor(ctrl, 2) == h and self._pid(ctrl) == state["pid"]
+                  and self.IsWindowVisible(ctrl), "所选控件不属于当前可见的目标窗口")
+            rect = _region(self._client(ctrl, origin), client)
+        else:
+            rect = _region(opts.get("region", client), client)
+        x, y, width, height = rect
+        screen = [origin[0] + x, origin[1] + y, width, height]
+        check(all(self.MonitorFromPoint(w.POINT(i, j), 0)
+                  for i in (screen[0], screen[0]+width-1)
+                  for j in (screen[1], screen[1]+height-1)), "视图区超出显示器范围")
+        self._clear(h, screen, True)
+        if control is not None:
+            for _ in range(64):
+                self._clear(ctrl, screen, False)
+                ctrl = self.GetParent(ctrl)
+                if ctrl == h:
+                    break
+                check(ctrl and self._pid(ctrl) == state["pid"] and self.IsWindowVisible(ctrl)
+                      and _within(rect, self._client(ctrl, origin)), "控件被父窗口裁切或已失效")
+            else:
+                raise Problem("控件层次异常")
+        return rect
+
     def windows(self):
         result = []
         for h in self._enumerate():
-            if self.IsWindowVisible(h) and (identity := self._identity(h)):
+            if self.IsWindowVisible(h) and (identity := self._identity(h)) and not self._cloaked(h):
                 result.append(dict(hwnd=h, pid=identity[0], title=self._label(h),
                                    minimized=bool(self.IsIconic(h)),
                                    active=h == self.GetForegroundWindow()))
@@ -257,18 +402,22 @@ class _Win:
 
     def _assert_window(self, h):
         check(self.GetAncestor(h, 2) == h and self.IsWindowVisible(h)
-              and not self.IsIconic(h) and not self.IsHungAppWindow(h),
+              and not self.IsIconic(h) and not self.IsHungAppWindow(h) and not self._cloaked(h),
               "需选择可见、未最小化且有响应的顶层窗口")
         identity = self._identity(h)
-        check(identity, "窗口不属于获准的 PSASP 程序")
+        check(identity, "窗口进程映像与所配置的程序不符")
         return identity
 
     def inspect(self, h):
         identity = self._assert_window(h)
         x, y, width, height = self._rect(h)
         controls = []
+        foreign = False
         for child in self._enumerate(h):
-            if not self.IsWindowVisible(child) or self._pid(child) != identity[0]:
+            if not self.IsWindowVisible(child):
+                continue
+            if self._pid(child) != identity[0] or self.GetAncestor(child, 2) != h:
+                foreign = True
                 continue
             cls = self._label(child, cls=True)
             role = _role(cls, self.GetWindowLongW(child, GWL_STYLE))
@@ -280,21 +429,24 @@ class _Win:
             check(len(controls) <= 1500, "可见控件过多，请单独打开作业窗口")
         payload = dict(hwnd=h, pid=identity[0], title=self._label(h), file_version=self.version,
                        width=width, height=height, controls=controls,
+                       window_rect=[x, y, width, height], client_rect=self._client(h, (x, y)),
+                       window_dpi=self.GetDpiForWindow(h) if hasattr(self, "GetDpiForWindow") else None,
+                       foreign_children=foreign, process_start_filetime=str(identity[1]),
                        enabled=bool(self.IsWindowEnabled(h)),
                        menus=list(self._menu(self.GetMenu(h))))
         check(self._identity(h) == identity, "窗口已切换")
-        payload["token"] = fingerprint([payload, identity[1]])[:24]
+        payload["token"] = fingerprint([payload, str(self.path)])[:24]
         payload["active"] = h == self.GetForegroundWindow()
         return payload
 
-
-    def capture(self, h):
-        identity = self._assert_window(h)
-        size = self._rect(h)[2:]
-        width, height = size
+    def capture(self, state):
+        h = state["hwnd"]
+        identity = (state["pid"], int(state["process_start_filetime"]))
+        width, height = state["width"], state["height"]
         check(width >= 8 and height >= 8 and width * height <= 33_554_432, "窗口尺寸异常")
+        check(not state["foreign_children"] and self._assert_window(h) == identity, "目标已切换、隐藏或含有外部程序窗口")
         src = self.GetWindowDC(h)
-        check(src, "无法读取 PSASP 窗口")
+        check(src, "无法读取目标窗口")
         dc = bitmap = prev = None
         try:
             dc = self.CreateCompatibleDC(src)
@@ -304,18 +456,23 @@ class _Win:
             check(prev, "无法初始化截图")
             # PrintWindow targets this HWND, never another application's pixels.
             self._send(h, 0, 0, 0)
-            check(self.PrintWindow(h, dc, 2) or self.PrintWindow(h, dc, 0),
-                  "PSASP 未返回窗口图像")
-            self.SelectObject(dc, prev)
+            for flag in (2, 0):
+                check(self._assert_window(h) == identity and self._rect(h) == state["window_rect"],
+                      "截图前窗口已发生变化")
+                if self.PrintWindow(h, dc, flag):
+                    break
+            else:
+                raise Problem("目标程序未返回窗口图像")
+            check(self.SelectObject(dc, prev), "无法读取截图缓冲区")
             prev = None
             header = c.create_string_buffer(struct.pack(
                 "<IiiHHIIiiII", 40, width, -height, 1, 32, 0, 0, 0, 0, 0, 0))
             buf = c.create_string_buffer(width * height * 4)
             lines = self.GetDIBits(dc, bitmap, 0, height, buf, header, 0)
             check(lines == height, "截图数据不完整")
-            check(self._assert_window(h) == identity and self._rect(h)[2:] == size,
+            check(self._assert_window(h) == identity and self._rect(h) == state["window_rect"],
                   "截图时窗口发生变化，已放弃保存")
-            return _png(buf.raw, width, height), size
+            return buf.raw, flag
         finally:
             if prev:
                 self.SelectObject(dc, prev)
@@ -328,18 +485,20 @@ class _Win:
     def apply(self, state, action, op):
         h, pid = state["hwnd"], state["pid"]
         check(self.GetForegroundWindow() == h and self.IsWindowEnabled(h)
-              and self._assert_window(h)[0] == pid, "焦点已变更或存在弹窗，请重新读取控件")
+              and self._assert_window(h) == (pid, int(state["process_start_filetime"])),
+              "焦点、进程已变更或存在弹窗，请重新读取控件")
         if action == "menu":
             cmd = _integer(op.get("command"), "command", 1, 0xEFFF)
             choices = [m for m in state["menus"] if m["command"] == cmd and m["enabled"]]
-            check(len(choices) == 1, "该命令未出现在本窗口中，或菜单项不可用、不唯一")
+            check(len(choices) == 1 and sum(m["command"] == cmd for m in state["menus"]) == 1, "该命令未出现在本窗口中，或菜单项不可用、不唯一")
             self._post(h, WM_COMMAND, cmd, 0)
             return dict(status="queued", item=choices[0]["path"])
         if action == "click_at":
             x = _integer(op.get("x"), "x", 0, state["width"] - 1)
             y = _integer(op.get("y"), "y", 0, state["height"] - 1)
             left, top, width, height = self._rect(h)
-            check([width, height] == [state["width"], state["height"]], "窗口尺寸已变更")
+            check([left, top, width, height] == state["window_rect"]
+                  and _within([x, y, 1, 1], state["client_rect"]), "窗口已移动或坐标超出客户区")
             pt = w.POINT(x + left, y + top)
             ctrl = self.WindowFromPoint(pt)
             check(ctrl and self.GetAncestor(ctrl, 2) == h and self._pid(ctrl) == pid,
@@ -417,7 +576,8 @@ def _macro(api, state, steps):
                 while time.monotonic() < deadline:
                     time.sleep(0.25)
                     now = api.inspect(h)
-                    check(now["pid"] == state["pid"] and now["enabled"] and now["active"],
+                    check(now["pid"] == state["pid"] and now["enabled"] and now["active"]
+                          and now["process_start_filetime"] == state["process_start_filetime"],
                           "窗口变化、弹窗或焦点丢失")
                     if _contains(now, waiting):
                         state = now
@@ -431,30 +591,103 @@ def _macro(api, state, steps):
     return dict(steps=trace, status="dispatched", verified_simulation=False)
 
 
-def _dispatch(api, action, opts, dest):
-    if action == "list_windows":
-        return api.windows()
-    h = _integer(opts.get("hwnd"), "hwnd")
-    if action == "screenshot":
-        path = Path(dest) / "screenshot.png"
-        raw, size = api.capture(h)
+def _save_capture(dest, record, raw, rect):
+    """Encode both files from the same top-down DIB. Never modify or replace originals."""
+    width, height = record["window_rect"][2:]
+    png = _png(raw, width, height)
+    view = None
+    client = record.get("client_rect")
+    if rect is None and client and client != [0, 0, width, height]:
+        # A rendered title bar can hide a failed, entirely black client surface.
+        _checked_rgb(_crop(raw, width, height, client), *client[2:])
+    if rect is not None:
+        crop = _crop(raw, width, height, rect)
+        view = png if crop is raw else _png(crop, *rect[2:])
+    created = []
+
+    def write(name, data):
+        path = Path(dest) / name
         with path.open("xb") as stream:
-            stream.write(raw)
-        return dict(hwnd=h, file=path.name, width=size[0], height=size[1], sha256=digest(path),
-                    source="PSASP_WINDOW", verified_simulation=False)
+            created.append(path)
+            stream.write(data)
+        return path
+
+    def photo(name, data, w, h):
+        return dict(file=name, width=w, height=h, sha256=digest(write(name, data)))
+
+    try:
+        record["screenshot"] = main = photo("screenshot.png", png, width, height)
+        if view is not None:
+            main = photo("view.png", view, *rect[2:])
+            record["view"] = dict(main, rect=rect)
+        record.update(main)
+        write("capture.json", (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode())
+        return record
+    except Exception:
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        raise
+
+
+def _capture(api, state, action, opts, dest, origin):
+    allowed = {"application", "hwnd", "token", "confirm"}
+    if action == "capture_view":
+        allowed.update(("region", "control"))
+    check(not set(opts) - allowed, "未知截图参数，只有 capture_view 支持 region 或 control")
+    if "token" in opts:
+        _verify_token(state, opts["token"])
+    check(_within(state["client_rect"], [0, 0, state["width"], state["height"]]),
+          "客户区坐标异常，请检查 DPI 及窗口状态")
+    check(opts.get("hwnd") is not None or state["active"], "前台窗口已切换")
+    rect = None
+    if action == "capture_view":
+        check(state["enabled"], "请先处理阻塞目标窗口的对话框")
+        rect = api.view_rect(state, opts)
+    raw, flag = api.capture(state)
+    utc = datetime.now(timezone.utc).isoformat()
+    after = api.inspect(state["hwnd"])
+    check(after["token"] == state["token"] and after["active"] == state["active"]
+          and (rect is None or api.view_rect(after, opts) == rect),
+          "截图时焦点、窗口或控件发生变化，请重新读取")
+    if "token" in opts:
+        _verify_token(after, opts["token"])
+    record = {key: state[key] for key in ("hwnd", "pid", "title", "file_version", "window_rect",
+              "client_rect", "window_dpi", "process_start_filetime", "active")}
+    record.update(origin, action=action, token=_token(state), utc=utc,
+                  executable=api.path.name, method="Win32.PrintWindow", print_flags=flag,
+                  coordinates="window_physical_pixels", control=opts.get("control"),
+                  occlusion_checked=rect is not None, verified_simulation=False)
+    return _save_capture(dest, record, raw, rect)
+
+
+def _dispatch(api, action, opts, dest):
+    application = opts.get("application", "psasp")
+    origin = dict(application=application,
+                  source="PSASP_WINDOW" if application == "psasp" else "EXTERNAL_WINDOW")
+    if action == "list_windows":
+        return dict(api.windows(), **origin)
+    target = opts.get("hwnd")
+    if target is None and action in READ:
+        target = api.GetForegroundWindow()
+        check(target, "无法定位前台窗口，请先选择目标程序")
+    h = _integer(target, "hwnd")
     state = api.inspect(h)
+    if action in CAPTURE:
+        return _capture(api, state, action, opts, dest, origin)
     if action == "controls":
+        check(opts.get("hwnd") is not None or state["active"], "前台窗口已切换")
+        output = dict(state, token=_token(state), **origin)
         if "match" not in opts and "offset" not in opts:
-            return state
+            return output
         needle = _safe_text(opts.get("match", ""), empty=True).casefold()
         offset = _integer(opts.get("offset", 0), "offset", 0, 65535)
-        output = dict(state, offset=offset)
+        output["offset"] = offset
         for group in ("controls", "menus"):
             rows = [row for row in state[group] if needle in str(row).casefold()]
             output[group + "_matched"] = len(rows)
             output[group] = rows[offset:offset + 20]
         return output
-    check(opts.get("token") == state["token"], "控件快照已变更，请重新获取 controls")
+    _verify_token(state, opts.get("token"))
     if action == "macro":
         return _macro(api, state, opts.get("steps"))
     return dict(_action(api, state, action, opts), verified_simulation=False)
@@ -465,20 +698,24 @@ def desktop(action: str, options: dict, dest: Path) -> dict:
     check(sys.platform == "win32", "原生窗口操作需要交互式 Windows 桌面")
     check(isinstance(action, str) and action in ACTIONS and isinstance(options, dict),
           "未知桌面操作或参数格式错误")
+    application = options.get("application", "psasp")
+    check(isinstance(application, str) and application in GUI_APPLICATIONS, "不支持的目标程序")
     if action not in READ:
+        check(application == "psasp", "外部程序只允许读取窗口、控件与截图")
         check(os.getenv("PSASP_ALLOW_UI") == "1" and options.get("confirm") is True,
               "操作需本机开启 PSASP_ALLOW_UI=1 并提供 confirm=true")
     with _LOCK:
-        path = _target()
+        path = _target(application)
         if action == "launch":
-            check(not set(options) - {"confirm"}, "启动时不接受其他参数")
+            check(not set(options) - {"application", "confirm"}, "启动时不接受其他参数")
             proc = subprocess.Popen([str(path)], cwd=path.parent, shell=False,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, close_fds=True)
             return dict(status="launched", pid=proc.pid, file_version=_version(path))
         api = _Win(path)
-        previous = api.dpi(-4)
+        previous = api.dpi(-4) or api.dpi(-3)
         try:
+            check(previous or action == "list_windows", "无法切换到按显示器识别 DPI 的模式，请使用 Windows 10/11")
             return _dispatch(api, action, options, dest)
         finally:
             if previous:

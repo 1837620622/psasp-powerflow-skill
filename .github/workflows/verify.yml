@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  PYTHONUTF8: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
 jobs:
   powsybl:
     name: OpenLoadFlow / IEEE 14 / native SVG
@@ -25,8 +28,42 @@ jobs:
           path: out/powsybl/
           if-no-files-found: error
           retention-days: 14
+  matpower:
+    name: MATPOWER 8.1 / Octave / case9
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: MATPOWER/matpower
+          ref: "8.1"
+          path: vendor/matpower
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install GNU Octave
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y octave
+      - name: Run official case9 and check both branch ends
+        run: |
+          export PSASP_MATPOWER_ROOT="$GITHUB_WORKSPACE/vendor/matpower"
+          export PSASP_MATPOWER_EXE="$(command -v octave-cli)"
+          python tools/check_matpower.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matpower-evidence
+          path: out/lf/runs/
+          if-no-files-found: error
+          retention-days: 14
   check:
+    name: CLI + MCP / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -39,5 +76,40 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -p "test_exchange.py" -k cached_formula -v
-      - run: python -m unittest discover -s tests -p "test_audit.py" -v
+      - run: python -m unittest discover -s tests -v
+      - run: python selfcheck.py --root "work/验收 smoke"
+      - name: Check PowerShell syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $errors = $null
+          $path = (Resolve-Path skills/psasp-powerflow/scripts/capture.ps1).Path
+          [void][System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$null,[ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+  package:
+    name: Build twice, compare and test extracted ZIP
+    needs: [check, powsybl, matpower]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: |
+          python tools/package.py
+          python tools/package.py --output "$RUNNER_TEMP/rebuilt"
+          diff dist/SHA256SUMS.txt "$RUNNER_TEMP/rebuilt/SHA256SUMS.txt"
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          unzip -q dist/*.zip -d "$RUNNER_TEMP/package test"
+          cd "$RUNNER_TEMP/package test"/psasp-powerflow-skill-v*
+          python selfcheck.py --root work
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

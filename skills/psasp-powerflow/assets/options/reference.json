@@ -1,0 +1,9 @@
+{
+  "confirmed": false,
+  "base_mva": 100,
+  "bus": {"id": 2, "vm_pu": 0.99, "angle_deg": -2.3},
+  "branch": {
+    "kind": "line", "i": 1, "j": 2, "circuit": 1,
+    "pi_mw": 20, "qi_mvar": 5, "pj_mw": -19.9, "qj_mvar": -4.8
+  }
+}

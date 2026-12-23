@@ -4,7 +4,7 @@
 
 ## PSASP Course Toolkit
 
-[CodexNewty/psasp-course-toolkit](https://github.com/CodexNewty/psasp-course-toolkit) 的离线固定记录字段资料用于整理 `skills/psasp-powerflow/assets/psasp-741-schema.json`。该字段表保留其上游 MIT 许可。
+[CodexNewty/psasp-course-toolkit](https://github.com/CodexNewty/psasp-course-toolkit) 的离线固定记录字段资料用于整理 `assets/psasp-741-schema.json`。该字段表保留其上游 MIT 许可。
 
 ```text
 MIT License
@@ -56,6 +56,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 运行环境与对照
+## 运行环境与原生图
 
-[NumPy](https://github.com/numpy/numpy/blob/main/LICENSE.txt)、[openpyxl](https://pypi.org/project/openpyxl/)、[MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 均由用户独立安装。Inkscape、Chromium 及系统字体由各自权利人提供。MATPOWER case9 和其他对照求解器只用于外部校核，没有随分发包提供源码或原始算例。图中的三站环网、坐标及参数是构造的练习数据，与实际地理站址和客户工程无关。
+[openpyxl](https://pypi.org/project/openpyxl/) 与 [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 由使用者安装。MATPOWER、GNU Octave、MATLAB、EPRI OpenDSS、pywin32 与 PowSyBl 按需要单独配置。发布包不含这些程序及其安装包。
+
+仓库 docs/media/ieee14-vl4.svg 由 [PyPowSyBl](https://github.com/powsybl/pypowsybl) 1.16.1 调用 [PowSyBl Diagram](https://github.com/powsybl/powsybl-diagram) 在 IEEE 14 节点网络上导出。原始图及内嵌样式保留上游署名和许可，相关部分遵循 [EPL-2.0](https://www.eclipse.org/legal/epl-2.0/)。配套 JSON 标明计算引擎、算例与图文件摘要。

@@ -70,7 +70,9 @@ def inside(root, rel, *, existing=True):
     check("\x00" not in value and ":" not in value and not value.startswith(("/", "\\")),
           "请用工作目录内的相对路径")
     check(".." not in re.split(r"[/\\]", value), "禁止父目录跳转")
-    item = (root / rel).resolve(strict=existing)
+    candidate = root / rel
+    check(not candidate.is_symlink(), "拒绝链接路径")
+    item = candidate.resolve(strict=existing)
     check(item.is_relative_to(root), "路径超出工作目录")
     return item
 
@@ -123,7 +125,7 @@ def table(path, rows):
     keys = list(dict.fromkeys(k for row in rows for k in row))
     with Path(path).open("w", newline="", encoding="utf-8-sig") as fp:
         w = csv.writer(fp)
-        w.writerow(keys)
+        w.writerow(map(cell, keys))
         w.writerows([cell(row.get(k)) for k in keys] for row in rows)
 
 
