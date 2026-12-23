@@ -8,15 +8,28 @@ import platform
 import time
 from pathlib import Path
 
-from . import VERSION, audit, bridges, dynamics, native, operations, protocol, route
+from . import VERSION, audit, binding, bridges, computer, deliver, discovery, dynamics, field, native, operations, protocol, route, textcodec
 from .common import check, fingerprint, inside, load, new_run, save, seal, table, verify
 from .desktop import desktop
 from .probe import probe
 
 ACTIONS = ("doctor", "route", "detect", "scan", "temp", "diagnose", "snapshot", "calibrate",
            "import", "native", "batch", "prepare", "patch", "restore", "audit", "diff", "verify",
-           "desktop", "capture", "menu", "invoke", "export", "database", "dynamics", "bridge")
-WRITES = {"native", "batch", "invoke", "bridge"}
+           "desktop", "capture", "menu", "invoke", "export", "database", "dynamics", "bridge",
+           "discover", "encoding", "fieldtest", "observe", "act", "collect")
+WRITES = {"native", "batch", "invoke", "bridge", "act", "fieldtest"}
+FALLBACK = ("no_native_interface", "dialog_only", "manual_recovery")
+
+
+def guard_ui(command, opt, confirm):
+    from .desktop import READ
+    write = command in ("act", "invoke") or (command == "desktop" and opt.get("action") not in READ)
+    if write:
+        check(confirm is True and os.getenv("PSASP_ALLOW_UI") == "1",
+              "默认只用脚本。特殊情况需设置 PSASP_ALLOW_UI=1 并确认")
+        check(opt.get("fallback_reason") in FALLBACK,
+              "仅脚本无法完成时允许操作窗口，需明确 fallback_reason")
+    return write
 
 
 def doctor():
@@ -94,6 +107,7 @@ class Service:
         self.root = Path(root).expanduser().resolve()
         check(self.root.parent != self.root, "请勿把整个磁盘作为工作区")
         self.root.mkdir(exist_ok=True, parents=True)
+        self.binding_status = binding.restore(self.root)
 
     def resolve(self, value):
         return inside(self.root, value)
@@ -107,9 +121,20 @@ class Service:
         if command in WRITES:
             check(confirm is True, "当前操作需要明确授权和 --confirm")
         if command == "doctor":
-            return doctor()
+            return dict(doctor(), binding=self.binding_status,
+                        interface_priority=["native", "batch", "file_export", "manual_fallback"])
+        if command == "discover":
+            return discovery.discover()
+        if command == "encoding":
+            check(path and set(opt) <= {"encoding"}, "encoding 需要文件名，可选编码名称")
+            target = self.resolve(path)
+            check(target.is_file() and target.stat().st_size <= native.MAX_FILE, "请选择本地纯文本文件")
+            return textcodec.describe(target.read_bytes(), opt.get("encoding"))
+        if command == "fieldtest":
+            return field.run(self, path, profile, opt)
+        interactive = guard_ui(command, opt, confirm)
         src = None
-        if command not in ("desktop", "capture", "menu", "export"):
+        if command not in ("desktop", "capture", "menu", "export", "observe", "collect"):
             if command != "bridge" or path is not None or engine != "powsybl":
                 check(path, f"{command} 需要工作区相对路径")
                 src = self.resolve(path)
@@ -140,8 +165,18 @@ class Service:
         rel = dest.relative_to(self.root).as_posix()
         request = dict(command=command, path=str(path) if path is not None else None,
                        options=opt, profile=profile, other=other, engine=engine)
+        if interactive:
+            opt = dict(opt)
+            reason = opt.pop("fallback_reason")
         try:
-            if command == "snapshot":
+            if command == "collect":
+                payload = deliver.collect(self.root, dest, opt)
+            elif command == "observe":
+                payload = computer.observe(dest, opt)
+            elif command == "act":
+                sealed(src, "observe")
+                payload = computer.act(src, dest, opt)
+            elif command == "snapshot":
                 payload = operations.snapshot(src, dest)
             elif command == "diagnose":
                 payload = operations.diagnose(src)
@@ -212,8 +247,10 @@ class Service:
                     table(dest / f"{key}.csv", items)
             if "inputs" in payload:
                 payload["profile_hint"] = {"expected_input_hash": payload["after_hash"]}
+            if interactive:
+                payload["fallback_reason"] = reason
             save(dest / "summary.json", payload)
-            if command not in ("desktop", "capture", "menu", "invoke"):
+            if command not in ("desktop", "capture", "menu", "invoke", "observe", "act"):
                 save(dest / "request.json", request)
             if command in ("native", "import", "batch"):
                 save(dest / "profile.json", calibration)

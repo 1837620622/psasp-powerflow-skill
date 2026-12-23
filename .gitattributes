@@ -1,3 +1,5 @@
 * text=auto eol=lf
 # Keep the exact signed-off bytes exported by the diagram provider.
 docs/media/*.svg -text
+
+*.cmd -text

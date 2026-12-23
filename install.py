@@ -1,37 +1,71 @@
-"""Install a local copy for Codex or Claude Code. Optional stdio registration."""
+"""Install local skills, export stdio settings and optionally register user-level clients."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+import tomllib
 from uuid import uuid4
 
 NAME = "psasp-powerflow"
 SOURCE = Path(__file__).resolve().parent / "skills" / NAME
 
 
+def _link(path):
+    return path.is_symlink() or (path.exists() and
+                                 bool(getattr(path.lstat(), "st_file_attributes", 0) & 1024))
+
+
+def _contents(folder):
+    result = {}
+    for item in folder.rglob("*"):
+        if _link(item):
+            raise ValueError(f"Link in skill directory: {item}")
+        if "__pycache__" in item.parts or item.suffix == ".pyc":
+            continue
+        key = item.relative_to(folder).as_posix()
+        if item.is_dir():
+            result[key] = None
+        elif stat.S_ISREG(item.stat().st_mode):
+            with item.open("rb") as stream:
+                result[key] = hashlib.file_digest(stream, "sha256").digest()
+        else:
+            raise ValueError(f"Unexpected file type in skill: {item}")
+    return result
+
+
 def write_copy(base, work, replace=False):
-    base.mkdir(exist_ok=True, parents=True)
     target = base / NAME
-    if target.is_symlink() or (target.exists() and not target.is_dir()):
-        raise ValueError("Refusing to replace a link or regular file " + str(target))
+    if any(_link(p) for p in (base.parent, base, target)) or (target.exists() and not target.is_dir()):
+        raise ValueError(f"Refusing to replace a link or regular file {target}")
     if target.resolve() == SOURCE or work.is_relative_to(target.resolve()):
         raise ValueError("Keep source, installation and working files separate.")
-    if target.exists() and not replace:
-        raise FileExistsError(f"{target} exists. To back it up and update, pass --upgrade.")
-    if any(p.is_symlink() for p in SOURCE.rglob("*")):
+    if _link(SOURCE):
         raise ValueError("Skill source contains links")
+    incoming = _contents(SOURCE)
+    if target.exists():
+        if _contents(target) == incoming:
+            return target, None
+        if not replace:
+            raise FileExistsError(f"{target} exists. To back it up and update, pass --upgrade.")
+    base.mkdir(exist_ok=True, parents=True)
     backup = None
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         staged = Path(tmp) / NAME
         shutil.copytree(SOURCE, staged, ignore=shutil.ignore_patterns("*.pyc", "__pycache__", "runs"))
+        if _contents(staged) != incoming:
+            raise ValueError("The skill source changed or contains a runs directory.")
         if target.exists():
             backup = base.parent / "psasp-backups" / f"{NAME}-{uuid4().hex[:10]}"
+            if _link(backup.parent):
+                raise ValueError("Refusing a linked backup directory")
             backup.parent.mkdir(exist_ok=True, parents=True)
             target.rename(backup)
         try:
@@ -43,41 +77,246 @@ def write_copy(base, work, replace=False):
     return target, backup
 
 
+def write_configs(work, launch):
+    from tools.clients import generate
+    return generate(work, launch)
+
+
+def _cli(client, home, work):
+    # Exclude working directories and shell wrappers, including Windows' implicit CWD lookup.
+    roots = [Path(p.strip('"')) for p in os.get_exec_path() if p]
+    roots += [home / ".local" / "bin"]
+    if os.name == "nt":
+        roots += [home / "AppData" / "Roaming" / "npm"]
+    blocked = (SOURCE.parent.parent, work)
+    valid = []
+    for folder in roots:
+        if not folder.is_absolute():
+            continue
+        folder = folder.resolve()
+        if folder == Path.cwd().resolve() or any(folder.is_relative_to(p) for p in blocked):
+            continue
+        valid.append(folder)
+
+    def find(rel):
+        for folder in valid:
+            item = folder / rel
+            if item.is_file() and os.access(item, os.X_OK):
+                path = item.resolve(strict=True)
+                if not any(path.is_relative_to(p) for p in blocked):
+                    return str(item)
+        return None
+
+    exe = find(client + (".exe" if os.name == "nt" else ""))
+    if exe:
+        return [exe]
+    if os.name == "nt" and client in ("codex", "claude"):
+        # npm's .cmd wrappers can reinterpret arguments. Run the known JS entry point directly.
+        node = find("node.exe")
+        entry = find("node_modules/" + ("@openai/codex/bin/codex.js" if client == "codex"
+                                        else "@anthropic-ai/claude-code/cli.js"))
+        if node and entry:
+            return [node, entry]
+    return None
+
+
+def _existing(client, home, launch):
+    if client == "codex":
+        path = Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml"
+        section = "mcp_servers"
+    else:
+        path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home) / ".claude.json"
+        section = "mcpServers"
+    if not path.is_absolute() or _link(path):
+        raise ValueError("Unsupported client configuration path")
+    try:
+        text = path.read_text("utf-8-sig")
+    except FileNotFoundError:
+        return None
+    data = tomllib.loads(text) if client == "codex" else json.loads(text)
+    if not isinstance(data, dict) or not isinstance(data.get(section, {}), dict):
+        raise ValueError("Invalid client configuration")
+    records = data.get(section, {})
+    if NAME not in records:
+        return None
+    existing = records[NAME]
+    if (isinstance(existing, dict) and existing.get("command") == launch[0]
+            and existing.get("args") == launch[1:] and existing.get("enabled", True) is True):
+        return "already_registered"
+    return "name_conflict"
+
+
+def _add_args(client, launch):
+    scope = [] if client == "codex" else ["--transport", "stdio", "--scope", "user"]
+    return [client, "mcp", "add", *scope, NAME, "--", *launch]
+
+
+def register_client(client, home, work, launch):
+    """Never overwrite a known registration. Verify the user record after CLI execution."""
+    try:
+        status = _existing(client, home, launch)
+        if status:
+            return status
+        command = _cli(client, home, work)
+        if not command:
+            return "cli_missing"
+        with tempfile.TemporaryDirectory() as tmp:
+            def run(argv):
+                return subprocess.run([*command, *argv], cwd=tmp, shell=False,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=25)
+            if client == "codex":
+                listing = run(["mcp", "list", "--json"])
+                if listing.returncode:
+                    return "check_failed"
+                rows = json.loads(listing.stdout)
+                if not isinstance(rows, list) or any(not isinstance(r, dict) or "name" not in r for r in rows):
+                    return "check_failed"
+                if any(r["name"] == NAME for r in rows):
+                    return "name_conflict"
+            status = _existing(client, home, launch)
+            if status:
+                return status
+            response = run(_add_args(client, launch)[1:])
+            if response.returncode:
+                return "registration_failed"
+        status = _existing(client, home, launch)
+        return "registered" if status == "already_registered" else status or "unverified"
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return "check_failed"
+
+
+def _unique(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Duplicate JSON keys")
+    return data
+
+
+def _antigravity(home, launch):
+    """Merge the user's Antigravity map, preserving conflicts and backing up original bytes."""
+    folder = home / ".gemini" / "config"
+    path = folder / "mcp_config.json"
+    backup = None
+    temporary = None
+    try:
+        if any(_link(p) for p in (folder.parent, folder, path)):
+            return "check_failed", None
+        folder.mkdir(parents=True, exist_ok=True)
+        if path.exists() and (not path.is_file() or path.stat().st_size > 8_000_000):
+            return "check_failed", None
+        raw = path.read_bytes() if path.exists() else None
+        data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique) if raw is not None else {}
+        if not isinstance(data, dict) or (data and "mcpServers" not in data):
+            return "check_failed", None
+        servers = data.setdefault("mcpServers", {})
+        if not isinstance(servers, dict) or any(not isinstance(v, dict) for v in servers.values()):
+            return "check_failed", None
+        new = dict(command=launch[0], args=launch[1:], env={})
+        if NAME in servers:
+            return ("already_registered" if servers[NAME] == new else "name_conflict"), None
+        servers[NAME] = new
+        encoded = (json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode()
+        if json.loads(encoded) != data:
+            raise ValueError("Configuration could not be preserved")
+        with tempfile.NamedTemporaryFile(dir=folder, prefix=".mcp-", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if raw is not None:
+            if _link(path) or path.read_bytes() != raw:
+                return "check_failed", None
+            with tempfile.NamedTemporaryFile(dir=folder, prefix="mcp_config-", suffix=".bak",
+                                             delete=False) as stream:
+                backup = stream.name
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if Path(backup).read_bytes() != raw or _link(path) or path.read_bytes() != raw:
+                return "check_failed", backup
+            os.replace(temporary, path)
+        else:
+            os.link(temporary, path)  # Atomic create-only, never replace a concurrent writer.
+        return ("registered" if path.read_bytes() == encoded else "unverified"), backup
+    except (OSError, ValueError, RuntimeError):
+        return "check_failed", backup
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+
+
 def install(args):
-    home = Path.home()
+    home = Path.home().resolve()
     work = args.workspace.expanduser().resolve()
     if work.parent == work or work == home or home.is_relative_to(work):
         raise ValueError("Use an isolated project directory.")
-    clients = ["codex", "claude"] if args.client == "both" else [args.client]
-    bases = {"codex": home / ".agents" / "skills", "claude": home / ".claude" / "skills"}
+    bases = {"codex": home / ".agents" / "skills", "claude": home / ".claude" / "skills",
+             "antigravity": home / ".gemini" / "config" / "skills"}
+    clients = (list(bases) if args.client == "all" else
+               ["codex", "claude"] if args.client == "both" else [args.client])
+    detected = False
+    if "antigravity" in clients:
+        detected = any((home / ".gemini" / name).is_dir() for name in ("config", "antigravity"))
+        if not detected:
+            try:
+                detected = bool(_cli("agy", home, work))
+            except (OSError, RuntimeError):
+                pass
+    skip_agy = args.client == "all" and not detected
     for client in clients:
+        if client == "antigravity" and skip_agy:
+            continue
         target = bases[client] / NAME
-        if target.is_symlink() or (target.exists() and not args.upgrade):
+        if _link(target) or work.is_relative_to(target.resolve()):
+            raise ValueError(f"Check {target} and choose a separate workspace.")
+        if target.exists() and not args.upgrade and _contents(target) != _contents(SOURCE):
             raise ValueError(f"Check {target}. To back up an existing directory pass --upgrade.")
-        if args.register and not shutil.which(client):
-            raise ValueError(f"Cannot find {client} CLI. Omit --register for manual configuration.")
     work.mkdir(exist_ok=True, parents=True)
+    python = os.path.abspath(sys.executable)  # Preserve the virtual environment launcher.
+    configs = None
+    records = []
     for client in clients:
-        path, backup = write_copy(bases[client], work, args.upgrade)
-        python = os.path.abspath(sys.executable)  # Keep the virtual environment launcher.
-        launch = [python, str(path / "scripts" / "mcp_server.py"), "--root", str(work)]
-        add = ([client, "mcp", "add", NAME, "--"] if client == "codex" else
-               [client, "mcp", "add", "--transport", "stdio", "--scope", "user", NAME, "--"])
-        print(json.dumps(dict(client=client, skill=str(path), backup=str(backup) if backup else None,
-                              mcp_argv=add + launch), ensure_ascii=False, indent=2))
-        if args.register:
-            exe = shutil.which(client)
-            if not exe:
-                raise FileNotFoundError(client)
-            subprocess.run([exe, *add[1:], *launch], check=True, shell=False)
+        if client == "antigravity" and skip_agy:
+            record = dict(client=client, registration="not_detected", client_configs=configs,
+                          next="未检测到 Antigravity，可将 mcpServers.json 中的服务条目合并到全局配置。")
+        else:
+            path, backup = write_copy(bases[client], work, args.upgrade)
+            launch = [python, str(path / "scripts" / "mcp_server.py"), "--root", str(work)]
+            if configs is None:
+                configs = write_configs(work, launch)
+            status, config_backup = "manual", None
+            if args.register or getattr(args, "auto_register", False):
+                if client == "antigravity":
+                    if detected or args.register:
+                        status, config_backup = _antigravity(home, launch)
+                    else:
+                        status = "not_detected"
+                else:
+                    status = register_client(client, home, work, launch)
+            record = dict(client=client, skill=str(path), backup=str(backup) if backup else None,
+                          registration=status, client_configs=configs, config_backup=config_backup)
+            if client == "antigravity":
+                record["config"] = str(bases[client].parent / "mcp_config.json")
+                record["template"] = {"mcpServers": {NAME: dict(command=python, args=launch[1:], env={})}}
+            else:
+                record["mcp_argv"] = _add_args(client, launch)
+            if status not in ("registered", "already_registered"):
+                record["next"] = ("同名服务已保留，请在客户端核对原有配置。" if status == "name_conflict"
+                                  else "请检查客户端是否安装并核对配置，按 mcp_argv（如有）注册，"
+                                       "或将模板中的服务条目合并到现有配置。")
+        records.append(record)
+        print(json.dumps(record, ensure_ascii=False, indent=2))
+    return records
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client", choices=["codex", "claude", "both"], required=True)
+    parser.add_argument("--client", choices=["codex", "claude", "both", "antigravity", "all"], required=True)
     parser.add_argument("--workspace", type=Path, default=Path.home() / "PSASP-Work")
-    parser.add_argument("--upgrade", action="store_true", help="back up and replace installed copy")
-    parser.add_argument("--register", action="store_true", help="use the client CLI to add a user MCP server")
+    parser.add_argument("--upgrade", action="store_true", help="back up and replace a changed copy")
+    flags = parser.add_mutually_exclusive_group()
+    flags.add_argument("--register", action="store_true", help="register missing user MCP entries by CLI")
+    flags.add_argument("--auto-register", action="store_true", help="register where a client is available")
     try:
         install(parser.parse_args())
     except (ValueError, OSError, subprocess.CalledProcessError) as e:

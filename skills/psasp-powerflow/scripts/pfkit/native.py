@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from . import textcodec
 from .common import Problem, check, digest, env_path, fingerprint, number, save
 
 # Only data files. Never take executables, libraries, batch files or previous
@@ -66,6 +67,11 @@ def _snapshot(folder, only_inputs=False):
               and st.st_mtime_ns == after.st_mtime_ns, f"文件正在变化 {name}")
         files[name] = dict(bytes=len(blob), mtime_ns=st.st_mtime_ns,
                            sha256=hashlib.sha256(blob).hexdigest())
+        try:
+            files[name].update(textcodec.describe(blob))
+        except Problem as exc:
+            # Preserve the original bytes for snapshotting even for unknown layouts.
+            files[name].update(encoding="unknown", encoding_error=str(exc))
         data[name] = blob
     # Catch a new computation starting while the last file was read.
     live = [x for x in root.iterdir() if x.name.upper() in allowed]
@@ -79,12 +85,11 @@ def _snapshot(folder, only_inputs=False):
 
 
 def _decode(blob):
-    for enc in ("utf-8-sig" if blob.startswith(b"\xef\xbb\xbf") else "utf-8", "gb18030"):
-        try:
-            return blob.decode(enc), enc
-        except UnicodeDecodeError:
-            continue
-    raise Problem("无法识别文本编码，请检查是否为原始 Temp 卡片")
+    return textcodec.decode(blob)
+
+
+def _has_text(blob):
+    return bool(blob and _decode(blob)[0].strip())
 
 
 def _row(line):
@@ -193,7 +198,7 @@ def _diagnose(data, files, max_age_h=168):
     for k in ("LF.L0", "LF.L1"):
         if not data.get(k):
             problems.append("缺少输入 " + k)
-    if any(data.get(k, b"").strip() for k in NON_AC & INPUTS):
+    if any(_has_text(data.get(k)) for k in NON_AC & INPUTS):
         problems.append("发现直流或多端设备输入卡，仅支持纯交流适配")
     if not problems:
         try:
@@ -202,7 +207,7 @@ def _diagnose(data, files, max_age_h=168):
             output["ready_to_run"] = True
         except (ValueError, IndexError) as exc:
             problems.append(f"输入结构 {exc}")
-    if any(data.get(k, b"").strip() for k in NON_AC & RESULTS):
+    if any(_has_text(data.get(k)) for k in NON_AC & RESULTS):
         problems.append("发现直流或多端设备结果卡")
     required = ["LF.CAL", "LF.LP1"]
     case = output["case"]
@@ -211,9 +216,9 @@ def _diagnose(data, files, max_age_h=168):
     if case.get("transformer_count"):
         required.append("LF.LP3")
     for k in required:
-        if not data.get(k, b"").strip():
+        if not _has_text(data.get(k)):
             problems.append("缺失或空白结果 " + k)
-    result_tags = [k for k in files if k in RESULTS and data[k].strip() and
+    result_tags = [k for k in files if k in RESULTS and _has_text(data[k]) and
                    k not in ("LFREPORT.LIS", "LF.LP7")]
     latest = max((m["mtime_ns"] for k, m in files.items() if k in INPUTS), default=0)
     now_ns = time.time_ns()
@@ -443,7 +448,7 @@ def read_result(folder: Path, profile: dict) -> dict:
 
 def _source(folder):
     data, files = _snapshot(folder, only_inputs=True)
-    check(not any(data.get(k, b"").strip() for k in NON_AC), "暂不支持直流卡")
+    check(not any(_has_text(data.get(k)) for k in NON_AC), "暂不支持直流卡")
     case = _header(data)
     _topology(data, case)
     return data, files, case
@@ -478,12 +483,43 @@ def _executable():
 
 
 def run_native(folder: Path, dest: Path, profile: dict, timeout: int = 120) -> dict:
+    _check_profile(profile)
+    return _execute(folder, dest, profile, timeout, None)
+
+
+def read_raw(folder):
+    """Read unscaled AC results only. Do not assume units, angle or the J-end convention."""
+    data, files = _snapshot(folder)
+    state = _diagnose(data, files)
+    check(state["ok"], " | ".join(state["issues"]))
+    check(state["trace"], "没有可识别的 LFCAL.LIS 迭代记录")
+    nodes, voltages, lines = _parse_rows(data, state["case"])
+    check(any(any(v) for _, (i, j, _), v, _ in lines if i != j), "跨母线功率全部为零")
+    buses = [dict(id=i, name=nodes[i][0], voltage_raw=v, angle_raw=a)
+             for i, (v, a) in voltages.items()]
+    branches = [dict(card=f"LF.LP{k}", i=i, j=j, circuit=n,
+                     pi_raw=v[0], qi_raw=v[1], pj_raw=v[2], qj_raw=v[3])
+                for k, (i, j, n), v, _ in lines]
+    return dict(source="psasp-unscaled", input_hash=_input_hash(files), units_verified=False,
+                buses=buses, branches=branches, trace=state["trace"],
+                evidence=dict(case=state["case"], files=files))
+
+
+def run_unscaled(folder, dest, expected_hash, timeout=120):
+    """First use without a calibrated profile. This never creates a normalized result."""
+    check(isinstance(expected_hash, str) and len(expected_hash) == 64, "缺少原始输入指纹")
+    return _execute(folder, dest, None, timeout, expected_hash)
+
+
+def _execute(folder, dest, profile, timeout, expected_hash):
     """Launch the configured solver without a shell or pre-existing results."""
     check(type(timeout) is int and 1 <= timeout <= 1800, "timeout 必须在 1 至 1800 秒之间")
-    _check_profile(profile)
     exe = _executable()
     cards, files, case = _source(folder)
-    _identity(case, files, profile)
+    if profile is None:
+        check(_input_hash(files) == expected_hash, "输入指纹已变化")
+    else:
+        _identity(case, files, profile)
     check(not exe.is_relative_to(Path(folder).resolve()), "计算引擎不能来自待处理的输入目录")
     details = Path(dest) / "native-run.json"
     check(not details.exists() and not details.is_symlink(), "native-run.json 已存在")
@@ -502,14 +538,14 @@ def run_native(folder: Path, dest: Path, profile: dict, timeout: int = 120) -> d
                                   shell=False)
         log["exit_code"] = proc.returncode
         check(proc.returncode == 0, f"原生程序返回 {proc.returncode}，请核查工作目录日志")
-        result = read_result(work, profile)
+        result = read_raw(work) if profile is None else read_result(work, profile)
         current = result["evidence"]["files"]
         check(log["input_hash"] == result["input_hash"], "运行中输入发生变化，结果不予采信")
         check(all(v["mtime_ns"] >= started_ns - 2_000_000_000
                   for k, v in current.items() if k in RESULTS and v["bytes"]),
               "检测到早于本次计算的缓存结果")
         log["ok"] = True
-        result["source"] = "psasp-native"
+        result["source"] = "psasp-native" if profile is not None else "psasp-native-unscaled"
         result["evidence"]["engine_sha256"] = log["engine_sha256"]
         result["evidence"]["engine_file_version"] = log.get("engine_file_version")
         return result
@@ -525,29 +561,36 @@ def run_native(folder: Path, dest: Path, profile: dict, timeout: int = 120) -> d
 
 
 def _change(blob, name, target, field, before, after):
+    return _change_with_original(blob, name, target, field, before, after)[0]
+
+
+def _change_with_original(blob, name, target, field, before, after):
     """Modify numeric prefix fields only, leaving all unrelated bytes intact."""
     idx = FIELD_INDEX[name][field]
     check(type(target) is int and target > 0, "row 需从 1 开始")
-    lines = blob.splitlines(keepends=True)
+    text, codec = _decode(blob)
+    check(not any(c in text for c in ("\x0c", "\x85", "\u2028", "\u2029")),
+          "卡片行分隔符不支持安全修改")
+    lines = text.splitlines(keepends=True)
     rows = [i for i, raw in enumerate(lines) if raw.strip()]
     check(target <= len(rows), f"{name} 找不到记录 {target}")
     offset = rows[target - 1]
     raw = lines[offset]
-    parts = raw.split(b",")
-    check(len(parts) > idx and not any(q in b",".join(parts[:idx + 1]) for q in (b"'", b'"')),
+    parts = raw.split(",")
+    check(len(parts) > idx and not any(q in ",".join(parts[:idx + 1]) for q in ("'", '"')),
           "不是可修改的数值前缀，不得按位置修改")
     if field == "in_service":
         check(name == "LF.L2" and str(before) in {"0", "1"} and str(after) in {"0", "1"}
               and str(after) != str(before), "仅支持线路状态 1↔0")
-        check(len(parts) > 3 and _int(parts[1].decode("ascii").strip()) !=
-              _int(parts[2].decode("ascii").strip()), "不允许把并联补偿作为线路开断")
+        check(len(parts) > 3 and _int(parts[1].strip()) !=
+              _int(parts[2].strip()), "不允许把并联补偿作为线路开断")
     else:
-        check(parts[0].lstrip(b"\xef\xbb\xbf").strip() == b"1", "仅调整已投入元件的值")
+        check(parts[0].strip() == "1", "仅调整已投入元件的值")
     chunk = parts[idx]
-    prior = chunk.removeprefix(b"\xef\xbb\xbf").strip().decode("ascii")
-    check(_NUMBER.fullmatch(prior) is not None, "待调整列不是数值")
+    prior = chunk.strip()
+    check(prior.isascii() and len(prior) <= 48 and _NUMBER.fullmatch(prior) is not None, "待调整列不是数值")
     for token in (before, after):
-        check(type(token) in (float, int, str) and len(str(token)) <= 48
+        check(type(token) in (float, int, str) and str(token).isascii() and len(str(token)) <= 48
               and _NUMBER.fullmatch(str(token)), "期望值与目标值须为有限数值")
         check(abs(number(token)) <= 1e7, "调整值超出范围")
     try:
@@ -560,20 +603,20 @@ def _change(blob, name, target, field, before, after):
         check(0 < new_value <= 5, "分接比或电压必须是合理标幺值")
     if field == "r":
         check(new_value >= 0, "有功电阻不能为负")
-    replacement = str(after).upper().replace("D", "E").encode("ascii")
-    parts[idx] = chunk.replace(prior.encode("ascii"), replacement, 1)
+    replacement = str(after)
+    start = (sum(len(lines[i]) for i in range(offset))
+             + sum(len(p) + 1 for p in parts[:idx]) + chunk.index(prior))
+    parts[idx] = replacement
     if field in {"r", "x"}:
-        check(any(number(token.decode("ascii")) != 0 for token in parts[4:6]),
-              "不接受零阻抗支路")
-    lines[offset] = b",".join(parts)
-    return b"".join(lines)
+        check(any(number(token) != 0 for token in parts[4:6]), "不接受零阻抗支路")
+    return textcodec.replace_number(blob, text, codec, start, prior, replacement), prior
 
 
 def stage_patch(folder: Path, dest: Path, patches: list[dict]) -> dict:
     """Prepare a fresh, reversible, inputs-only case. No in-place writes."""
     check(isinstance(patches, list) and 1 <= len(patches) <= 200, "修改清单需有 1 至 200 条")
     cards, files, case = _source(folder)
-    seen, log = set(), []
+    seen, log, undo = set(), [], []
     layouts = set()
     for p in patches:
         check(isinstance(p, dict) and set(p) == {"file", "row", "field", "expected", "value"},
@@ -587,7 +630,9 @@ def stage_patch(folder: Path, dest: Path, patches: list[dict]) -> dict:
         k = name, row, field
         check(k not in seen, "修改清单存在重复字段")
         seen.add(k)
-        cards[name] = _change(cards[name], name, row, field, p["expected"], p["value"])
+        cards[name], prior = _change_with_original(
+            cards[name], name, row, field, p["expected"], p["value"])
+        undo.append(dict(file=name, row=row, field=field, expected=p["value"], value=prior))
         log.append(dict(file=name, row=row, field=field, expected=p["expected"], value=p["value"]))
     _topology(cards, case)
     audit = Path(dest) / "patch.json"
@@ -596,8 +641,9 @@ def stage_patch(folder: Path, dest: Path, patches: list[dict]) -> dict:
     _, current, _ = _source(work)
     check(all(current[k]["sha256"] == hashlib.sha256(v).hexdigest() for k, v in cards.items()),
           "输入卡写后回读失败")
-    undo = [dict(p, expected=p["value"], value=p["expected"]) for p in reversed(log)]
+    undo.reverse()
     receipt = dict(ok=True, inputs="inputs", before_hash=_input_hash(files),
-                   after_hash=_input_hash(current), patches=log, reverse=undo, case=case)
+                   after_hash=_input_hash(current), patches=log, reverse=undo, case=case,
+                   text_formats={n: textcodec.describe(cards[n]) for n in sorted({p["file"] for p in log})})
     save(audit, receipt)
     return receipt
