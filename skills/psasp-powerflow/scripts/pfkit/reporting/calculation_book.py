@@ -51,7 +51,9 @@ def setting_book(model, setting, path, sc_summary=None):
               [[c["key"], c["name"], _f(c["value"], 3), f"{c['low']:g}～{c['high']:g}",
                 "用户指定" if c["origin"] == "user" else "默认"] for c in setting["coefficients"]])
     doc.heading("五、各保护整定计算", 1)
-    skipped = 0
+    skipped = len(setting.get("skipped", []))
+    if skipped:
+        doc.table(["未整定保护", "原因"], [[r["id"], r["reason"]] for r in setting["skipped"]])
     for e in setting["settings"]:
         where = e.get("line") or e.get("transformer_id") or e.get("bus")
         doc.heading(f"{e['id']}（{where}{'，安装于 ' + e['at'] if e.get('at') else ''}）", 2)
@@ -200,6 +202,8 @@ def verification_report(model, hand, comparison, path):
         doc.table(["运行方式", "故障位置", "类型", "量", "独立计算", "PSASP", "相对偏差", "结论"],
                   [[r["mode"], r["location"], r["type"], r["quantity"], _f(r["theory"], 4), _f(r["native"], 4),
                     f"{r['rel_error'] * 100:.2f}%", _f(r["ok"])] for r in comparison["rows"]])
+        if comparison.get("unchecked_theory_count"):
+            doc.paragraph(f"本次仅核对导入表中的故障点，另有 {comparison['unchecked_theory_count']} 个独立计算点未抽查。")
         if missing:
             doc.paragraph(f"未匹配的故障点共 {len(missing)} 个，未计入数值对比。")
             doc.table(["运行方式", "故障位置", "类型"],

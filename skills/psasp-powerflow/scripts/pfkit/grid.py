@@ -130,14 +130,18 @@ def setting(req):
                                   [r for r in sc["faults"] if r["location"] in {b["id"] for b in m["buses"]}])
     calculation_book.explanation(scope, result, d / "定值编制说明.docx")
     hand_buses = req.opt.get("hand_buses") or [p.get("far") or p.get("at") for p in m["protections"] if p.get("line")][:3]
-    hand = []
+    hand, hand_problems = [], []
     check(isinstance(hand_buses, list) and all(isinstance(x, str) for x in hand_buses),
           "hand_buses 须为母线编号列表")
     for bus in hand_buses:
         for mode in sc["modes"][:2]:
             try:
-                hand.append(theoretical.hand_calc(m, mode, bus, prefault_v=result_prefault(result)))
+                record = theoretical.hand_calc(m, mode, bus, prefault_v=result_prefault(result))
+                hand.append(record)
+                if record.get("path_check") and not record["path_check"]["ok"]:
+                    hand_problems.append(f"{mode} 母线 {bus} 串联阻抗校验未通过")
             except ValueError as exc:
+                hand_problems.append(f"{mode} 母线 {bus} 无法手算，{exc}")
                 hand.append(dict(mode=mode, bus=bus, steps=[f"无法手算：{exc}"], currents=[], path_check=None))
     calculation_book.verification_report(m, hand, comparison, d / "计算复核报告.docx")
     files = ["继电保护整定计算.xlsx", "保护定值单.xlsx", "灵敏度及配合校验.xlsx", "整定计算书.docx", "定值编制说明.docx",
@@ -149,6 +153,8 @@ def setting(req):
         files.append("潮流计算结果.xlsx")
     diagrams.coordination_curves(result, d / "保护配合曲线.svg")
     diagrams.protection_map(m, d / "保护配置图.svg")
+    result["ok"] = result["ok"] and sc["ok"] and not hand_problems
+    result["hand_problems"] = hand_problems
     result.update(files=files, hand=hand, sc_fault_count=len(sc["faults"]), sc_prefault_v=sc["prefault_v"],
                   sc_skipped=sc["skipped"],
                   setting_rows=setting_sheet.setting_rows(result),
