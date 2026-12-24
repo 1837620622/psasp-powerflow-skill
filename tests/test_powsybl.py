@@ -1,5 +1,6 @@
 """Option boundaries and optional integration tests. No substitute network or solver."""
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -52,7 +53,10 @@ class PowSyBlOptions(unittest.TestCase):
             self.assertEqual(list(Path(d).iterdir()), [path])
 
 
-@unittest.skipUnless(importlib.util.find_spec("pypowsybl"), "requires actual PyPowSyBl")
+@unittest.skipUnless(
+    os.getenv("PSASP_LIVE_TESTS") == "1" and importlib.util.find_spec("pypowsybl") is not None,
+    "requires PSASP_LIVE_TESTS=1 and an installed PyPowSyBl engine",
+)
 class NativeIntegration(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
