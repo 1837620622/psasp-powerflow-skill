@@ -300,4 +300,11 @@ def simulate(model, setting_result, events, coeffs):
                         permanent=permanent, sequence=seq, cleared_s=round(cleared, 3) if cleared is not None else None,
                         tripped=tripped, selective=selective, isolated=cleared is not None, status=status,
                         reclose_status=reclose_status, note=note))
-    return dict(source="simulation-python", events=out, ok=all(e["selective"] and e["isolated"] for e in out))
+    passed = sum(e["selective"] and e["isolated"] for e in out)
+    # Losing the return path AFTER a trip does not establish isolation.
+    exempt = sum(e["status"] in {"DEENERGIZED", "OUT_OF_SERVICE", "NO_ZERO_SEQUENCE_PATH"}
+                 and not e["tripped"] for e in out)
+    failed = len(out) - passed - exempt
+    status = "FAILED" if failed else ("INCOMPLETE" if exempt else "PASSED")
+    return dict(source="simulation-python", events=out, status=status, passed_count=passed,
+                failed_count=failed, not_applicable_count=exempt, ok=status == "PASSED")
