@@ -1,6 +1,5 @@
 """Review a single exact solver request on a separate, interactive local console."""
 import argparse
-import json
 import os
 from pathlib import Path
 import sys
@@ -9,7 +8,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 from pfkit import consent
-from pfkit.common import check, load, unique
+from pfkit.common import check
 from pfkit.service import Service
 
 
@@ -28,8 +27,7 @@ def main(argv=None):
     try:
         check(args.root and Path(args.root).is_absolute(), "请通过 --root 指定绝对工作区路径")
         service = Service(args.root)
-        options = (load(service.resolve(args.options)) if args.options else
-                   json.loads(args.json or "{}", object_pairs_hook=unique))
+        options = service.cli_options(args.options, args.json)
         consent.approve(service, args.action, args.path, options=options, profile=args.profile,
                         other=args.other, engine=args.engine)
         return 0

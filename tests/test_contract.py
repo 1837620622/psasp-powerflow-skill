@@ -119,3 +119,16 @@ class Contract(unittest.TestCase):
                 with self.subTest(option=option):
                     self.assertEqual(pf.main(["doctor", "--root", tmp, option, ""]), 1)
             handler.assert_not_called()
+
+    def test_review_and_execution_reject_ambiguous_options_before_dispatch(self):
+        import approve
+        import pf
+        with tempfile.TemporaryDirectory() as tmp, patch.object(approve.consent, "approve") as grant, \
+                patch.object(pf.Service, "call", return_value={}) as handler, patch("sys.stderr"), patch("sys.stdout"):
+            for entry in (approve.main, pf.main):
+                for args in (["--options", ""], ["--json", ""], ["--json", "null"],
+                             ["--json", "[]"], ["--json", '{"timeout":10,"timeout":20}']):
+                    with self.subTest(entry=entry, args=args):
+                        self.assertEqual(entry(["native", "Job", "--root", tmp, *args]), 1)
+            grant.assert_not_called()
+            handler.assert_not_called()

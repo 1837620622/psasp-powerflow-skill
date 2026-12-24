@@ -10,7 +10,6 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 from pfkit import AUTHOR, VERSION
-from pfkit.common import load, unique
 from pfkit.service import ACTIONS, Service
 
 
@@ -40,12 +39,8 @@ def main(argv=None):
             if args.action not in ("temp", "diagnose"):
                 raise ValueError("--max-age-hours 仅用于 temp 和 diagnose")
             opt = {"max_age_hours": args.max_age_hours}
-        elif args.options is not None:
-            opt = load(service.resolve(args.options))
-        elif args.json is not None:
-            opt = json.loads(args.json, object_pairs_hook=unique)
         else:
-            opt = {}
+            opt = service.cli_options(args.options, args.json)
         answer = service.call(args.action, args.path, options=opt, profile=args.profile,
                               other=args.other, engine=args.engine, confirm=args.confirm)
         print(json.dumps(answer, ensure_ascii=False, allow_nan=False, indent=2))
