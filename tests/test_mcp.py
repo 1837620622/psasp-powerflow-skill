@@ -23,13 +23,13 @@ class MCPTests(unittest.TestCase):
             cfg = StdioServerParameters(
                 command=sys.executable,
                 args=[str(SKILL / "scripts" / "mcp_server.py"), "--root", str(root)],
-                env={"PYTHONUTF8": "1", "OPENBLAS_NUM_THREADS": "1",
+                env={"PSASP_MCP_PROFILE": "all", "PSASP_ALLOW_UI": "0", "PYTHONUTF8": "1", "OPENBLAS_NUM_THREADS": "1",
                      "PATH": os.environ.get("PATH", "")})
             async with stdio_client(cfg) as streams:
                 async with ClientSession(*streams) as client:
                     await client.initialize()
                     items = {tool.name: tool for tool in (await client.list_tools()).tools}
-                    self.assertEqual(len(items), 33)
+                    self.assertEqual(len(items), 30)
                     self.assertIsNotNone(items["psasp_doctor"].outputSchema)
                     self.assertTrue(items["psasp_native"].annotations.destructiveHint)
                     self.assertTrue(items["psasp_temp"].annotations.readOnlyHint)
@@ -48,7 +48,7 @@ class MCPTests(unittest.TestCase):
                     self.assertFalse(features["python_solver"])
                     self.assertTrue((await invoke("discover"))["read_only"])
                     self.assertIn("psasp_collect_drawings", items)
-                    self.assertIn("fallback_reason", items["psasp_act"].inputSchema["required"])
+                    self.assertNotIn("psasp_act", items)
                     self.assertTrue((await client.call_tool("psasp_fieldtest", {"folder": "."})).isError)
                     self.assertTrue((await client.call_tool("psasp_act", {"action": "click_at", "run": ".",
                         "options": {}, "fallback_reason": "dialog_only"})).isError)

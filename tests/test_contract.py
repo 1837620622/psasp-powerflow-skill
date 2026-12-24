@@ -5,6 +5,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SKILL = Path(__file__).resolve().parents[1] / "skills/psasp-powerflow"
 sys.path.insert(0, str(SKILL / "scripts"))
@@ -14,7 +15,8 @@ from mcp_server import server
 class Contract(unittest.TestCase):
     def test_mcp_names_and_actions(self):
         with tempfile.TemporaryDirectory() as tmp:
-            app = server(tmp)
+            with patch.dict("os.environ", PSASP_ALLOW_UI="1"):
+                app = server(tmp, profile="all")
             tools = {t.name: t for t in asyncio.run(app.list_tools())}
             self.assertIn("psasp_temp", list(tools))
             self.assertNotIn("psasp_inspect_faults", tools)

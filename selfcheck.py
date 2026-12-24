@@ -22,12 +22,12 @@ async def smoke(root):
     settings = StdioServerParameters(
         command=sys.executable,
         args=[str(SCRIPTS / "mcp_server.py"), "--root", str(root)],
-        env={k: v for k, v in os.environ.items() if k.startswith("PSASP_")} | {"PYTHONUTF8": "1"})
+        env={k: v for k, v in os.environ.items() if k.startswith("PSASP_")} | {"PYTHONUTF8": "1", "PSASP_MCP_PROFILE": "inspect", "PSASP_ALLOW_UI": "0"})
     async with stdio_client(settings) as streams:
         async with ClientSession(*streams) as client:
             await client.initialize()
             names = {t.name for t in (await client.list_tools()).tools}
-            check(len(names) == 33 and "psasp_native" in names and "psasp_demo" not in names,
+            check(len(names) == 11 and "psasp_native" not in names and "psasp_read_page" in names and "psasp_demo" not in names,
                   "MCP tool inventory differs")
             guide = await client.read_resource("psasp://guide/sop")
             check("PSASP" in guide.contents[0].text, "MCP guide not found")
@@ -75,7 +75,7 @@ def run(args, report):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", default="work")
+    parser.add_argument("--root", default=os.getenv("PSASP_WORKSPACE") or Path.home() / "PSASP-Work")
     parser.add_argument("--capture", action="store_true")
     parser.add_argument("--live", metavar="TEMP")
     parser.add_argument("--profile")
