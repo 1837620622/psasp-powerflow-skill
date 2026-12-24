@@ -1,5 +1,9 @@
 # 版本记录
 
+## 2.0.0
+
+破坏性变更。原 `psasp_diagnose` 改名为 `psasp_temp`，对应 CLI `temp`。原 `psasp_inspect_faults` 改名为 `psasp_diagnose`，对应 CLI `diagnose`。请更新保存的调用脚本，旧名称不作为别名保留。
+
 ## 1.1.0
 
 ### 现场计算与出图

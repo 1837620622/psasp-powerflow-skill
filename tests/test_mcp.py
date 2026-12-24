@@ -32,7 +32,7 @@ class MCPTests(unittest.TestCase):
                     self.assertEqual(len(items), 32)
                     self.assertIsNotNone(items["psasp_doctor"].outputSchema)
                     self.assertTrue(items["psasp_native"].annotations.destructiveHint)
-                    self.assertTrue(items["psasp_diagnose"].annotations.readOnlyHint)
+                    self.assertTrue(items["psasp_temp"].annotations.readOnlyHint)
                     guide = await client.read_resource("psasp://guide/sop")
                     self.assertIn("PSASP", guide.contents[0].text)
                     for key, phrase in [("field", "support.zip"), ("api", "psasp_compare"),
