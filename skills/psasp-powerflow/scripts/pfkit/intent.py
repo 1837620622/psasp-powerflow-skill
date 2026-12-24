@@ -33,8 +33,11 @@ _NO_RUN = (
 _REVIEW = (r"(?:只|仅)(?:检查|查看|查|看|核对|确认).{0,15}(?:n\s*-\s*1|开断|工况|批量)|"
            r"(?:看|查|核对|确认).{0,20}(?:潮流计算结果|潮流结果|计算报告|计算日志)")
 _NO_CAPTURE = (
-    r"(?:不要|别|禁止|无需|不需要|不用|不许|不想|不).{0,5}(?:截图|截屏|截取.{0,8}画面)|"
+    r"(?:(?:不要|别|禁止|无需|不需要|不用|不许|不想)[^,。;]{0,5}|不(?:再|先)?)(?:截图|截屏|截取.{0,8}画面)|"
     r"(?:no|without|do\s+not|don['’]t|never)\s+(?:take\s+)?(?:a\s+)?(?:screenshots?|screen capture)")
+_FIRST_CAPTURE = (
+    r"(?:先|提前|优先|立即|马上)[^,。;]{0,8}(?:截图|截屏|留图|截取.{0,8}画面)|"
+    r"(?:screenshot|screen capture) first|first.{0,10}(?:screenshot|screen capture)")
 _TOOLS = {
     "snapshot": ("inspect", "psasp_snapshot"), "diagnose": ("inspect", "psasp_diagnose"),
     "discover": ("inspect", "psasp_discover"), "encoding": ("inspect", "psasp_encoding"),
@@ -279,6 +282,11 @@ def select(root, path, request):
     text = _normalize(request)
     named = [name for name, pattern in _NAMES.items() if re.search(pattern, text)]
     task = _intent(text)
+    first_capture = re.search(_FIRST_CAPTURE, text) and not re.search(_NO_CAPTURE, text)
+    if first_capture and task == "capture":
+        followup = _intent(re.sub(_FIRST_CAPTURE, " ", text))
+        if followup in ("solve", "batch", "export"):
+            task = followup
     drawings = [name for name, pattern in _DRAWINGS.items() if re.search(pattern, text)]
     if not drawings and "接线图" in text:
         drawings.append("电气接线图")
@@ -296,6 +304,9 @@ def select(root, path, request):
             else:
                 result["application"] = "psasp"
         steps = _choose(root, path, text, result, named)
+        if (first_capture and steps and task in ("diagnose", "audit", "batch", "solve", "export")
+                and result["application"] in route.GUI_APPLICATIONS):
+            steps.insert(0, _step("capture", action="capture_view", application=result["application"]))
         if steps:
             result.update(steps=steps, next_action=steps[0]["action"],
                           requires_confirmation=any(s["requires_confirmation"] for s in steps))
