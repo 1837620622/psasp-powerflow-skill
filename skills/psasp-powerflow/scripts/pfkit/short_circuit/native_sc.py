@@ -117,7 +117,7 @@ def run(folder, dest, options, timeout=180):
         log.update(outputs=changed, success_text=success, failure_lines=failures,
                    ok=success and not failures)
         check(not failures, "短路程序输出含失败或许可提示：" + " | ".join(failures[:3]))
-        return dict(source="psasp-sc-native-raw", verified=False, success_text=success, outputs=changed,
+        return dict(source="psasp-sc-native-raw", ok=log["ok"], verified=False, success_text=success, outputs=changed,
                     inputs=before, engine=log["engine"], engine_sha256=log["engine_sha256"],
                     next="在原软件或输出文件中核对短路结果，用 scimport 按明确映射导入后再与独立计算对比")
     except subprocess.TimeoutExpired as exc:
