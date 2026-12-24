@@ -16,7 +16,7 @@
 
 ## 查看本轮结果
 
-默认目录为 `%USERPROFILE%\PSASP-Work\runs\时间-fieldtest-编号`。`PSASP_WORKSPACE` 可指定项目专用目录。打开自动弹出的结果文件夹，依次查阅下面的文件。
+实机记录默认存放在 `%USERPROFILE%\PSASP-Work\runs`，每轮新建独立目录，例如 `fieldtest-a1b2c3d4e5f6`。`PSASP_WORKSPACE` 可指定项目专用目录。打开自动弹出的结果文件夹，依次查阅下面的文件。
 
 | 文件 | 要看什么 |
 | --- | --- |

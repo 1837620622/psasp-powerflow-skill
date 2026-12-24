@@ -74,7 +74,7 @@ class CollectLauncher(unittest.TestCase):
                 folder = paths[0].parent
                 self.assertEqual(folder.parent, self.work)
                 self.assertRegex(folder.name, r"^收图-[a-f0-9]{12}$")
-                self.assertEqual(len(list((folder / "runs").glob("*-collect-*/exports"))), 1)
+                self.assertEqual(len(list((folder / "runs").glob("collect-*/exports"))), 1)
                 self.assertTrue(all(p.is_absolute() and not p.exists() for p in paths))
                 for p in paths[:supply]:
                     with p.open("xb") as out:
@@ -90,7 +90,8 @@ class CollectLauncher(unittest.TestCase):
         self.assertFalse(result["verified_simulation"])
         self.assertFalse(result["producer_verified"])
         run = Path(result["run"])
-        self.assertTrue(run.is_relative_to(folder))
+        self.assertEqual(run.parent, folder / "runs")
+        self.assertRegex(run.name, r"^collect-[a-f0-9]{12}$")
         self.assertTrue(verify(run)["ok"])
         self.assertEqual(digest(Path(result["index"])), result["index_sha256"])
         self.assertEqual(load(result["manifest"])["action"], "collect")

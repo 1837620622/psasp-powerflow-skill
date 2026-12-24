@@ -105,13 +105,13 @@ def main():
         # Exercise the packaged receiver itself. No application is expected
         # to export into the isolated directory, so a timeout must be reported.
         launch("03-collect.cmd", "--drawings", "all", "--format", "emf", "--timeout", "1", expected=1)
-        receipts = list(work.glob("收图-*/runs/*-collect-*/index.json"))
+        receipts = list(work.glob("收图-*/runs/collect-*/index.json"))
         check(len(receipts) == 1, "drawing receipt missing")
         check(len(json.loads(receipts[0].read_text("utf-8"))["missing"]) == 3,
               "falsely accepted a missing drawing")
         launch("02-test.cmd", "--check-only", expected=2)
         launch("02-test.cmd", expected=2)
-        reports = list((work / "runs").glob("*-fieldtest-*/support.zip"))
+        reports = list((work / "runs").glob("fieldtest-*/support.zip"))
         check(len(reports) == 2, "expected both failure reports")
         for path in reports:
             with ZipFile(path) as z:

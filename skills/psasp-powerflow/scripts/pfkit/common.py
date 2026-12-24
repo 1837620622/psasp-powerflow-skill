@@ -168,13 +168,11 @@ def work_subdir_name(label):
 
 
 def new_run(root, label):
-    check(isinstance(label, str) and label, "运行名称不能为空")
-    _segment(label)
+    name = work_subdir_name(label)
     root = workspace_root(root)
     parent = inside(root, "runs", existing=False)
     parent.mkdir(exist_ok=True)
-    tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-    dest = parent / f"{tag}-{label}-{uuid4().hex[:8]}"
+    dest = parent / name
     dest.mkdir()
     return dest
 

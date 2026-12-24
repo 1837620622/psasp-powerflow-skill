@@ -121,6 +121,8 @@ class TestOperations(unittest.TestCase):
         report = self.call("prepare", "Temp", options={"load_factors": [1.1], "n1": True})
         folder = self.checked(report)
         self.assertFalse(report["executed"])
+        self.assertRegex(folder.name, r"^prepare-[a-f0-9]{12}$")
+        self.assertEqual([r["folder"] for r in report["rows"]], ["case-001", "case-002"])
         self.assertEqual([r["status"] for r in report["rows"]], ["PREPARED", "PREPARED"])
         self.assertEqual([r["changes"] for r in report["rows"]], [2, 1])
         plan = load(folder / "plan.json")
