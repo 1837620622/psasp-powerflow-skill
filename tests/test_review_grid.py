@@ -143,3 +143,13 @@ class GridWorkflows(unittest.TestCase):
                                    options={"protections": ["PB"], "hand_buses": ["未知站"]})
         self.assertFalse(result["ok"])
         self.assertTrue(result["hand_problems"])
+
+    def test_service_and_solver_share_reclosing_flag(self):
+        for p in self.data["protections"]:
+            if "recloser" in p["types"]:
+                p["types"].remove("recloser")
+        save(self.grid, self.data)
+        out = self.service.call("setting", "grid.json", options={"reclose_all": True})
+        self.assertIn("recloser", out["settings"][0])
+        with self.assertRaisesRegex(Problem, "reclose_all"):
+            self.service.call("simulate", "grid.json", options={"reclose_all": "false"})
