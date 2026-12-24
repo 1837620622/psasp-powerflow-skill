@@ -6,11 +6,14 @@ import io
 import re
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
+from xml.parsers.expat import ExpatError
 from zipfile import BadZipFile, ZipFile
 
 from ..common import Problem, _physical, check, inside, load, number, text_file
+from .workbook import preflight
 
 KINDS = ("buses", "lines", "mutuals", "transformers", "sources", "generators", "loads", "modes", "protections")
+META = {"name", "base_mva", "frequency_hz", "description", "assumptions"}
 SHEETS = {
     "buses": ("buses", "bus", "母线", "节点"),
     "lines": ("lines", "line", "线路", "交流线路"),
@@ -58,10 +61,12 @@ NOMINAL = {0.4: 0.38, 3.15: 3.0, 6.3: 6.0, 10.5: 10.0, 15.75: 15.0, 37.0: 35.0, 
            230.0: 220.0, 345.0: 330.0, 525.0: 500.0}
 
 
-def _key(header):
-    raw = str(header or "").strip()
+def _key(header, kind):
+    raw = str(header or "").strip().casefold()
     norm = re.sub(r"[\s（）()\[\]【】/]", "", raw).casefold()
-    return _KEY.get(norm, _KEY.get(raw.casefold(), raw if re.fullmatch(r"[a-z_0-9]+", raw) else None))
+    if norm == "中性点接地" and kind == "transformers":
+        return "hv_neutral"
+    return _KEY.get(norm, _KEY.get(raw, raw if re.fullmatch(r"[a-z_0-9]+", raw) else None))
 
 
 def _cell(value):
@@ -73,14 +78,20 @@ def _cell(value):
     return value
 
 
-def _records(rows):
-    rows = [list(r) for r in rows if any(_cell(c) is not None for c in r)]
-    if not rows:
+def _records(rows, kind, title):
+    populated = (row for row in rows if any(_cell(c) is not None for c in row))
+    header = next(populated, None)
+    if header is None:
         return []
-    keys = [_key(h) for h in rows[0]]
-    check(any(keys), "表头没有可识别的字段名")
+    keys = [_key(h, kind) for h in header]
+    check(any(keys), f"{title} 表头没有可识别的字段名")
+    seen = set()
+    for key in keys:
+        if key:
+            check(key not in seen, f"{title} 表头重复字段 {key}")
+            seen.add(key)
     out = []
-    for row in rows[1:]:
+    for row in populated:
         item = {k: _cell(v) for k, v in zip(keys, row, strict=False) if k and _cell(v) is not None}
         if item:
             out.append(item)
@@ -107,6 +118,12 @@ def _read_sheets(book):
             check(n <= 60_000 and len(row) <= 200 and cells <= 3_000_000,
                   f"工作表 {sheet.title} 或工作簿范围过大")
             for cell in row:
+                if getattr(cell, "has_style", False):
+                    # Read-only cells defer style lookup until the number format is used.
+                    try:
+                        _ = cell.number_format
+                    except IndexError as exc:
+                        raise Problem(f"工作表 {sheet.title} 的 {cell.coordinate} 样式索引无效") from exc
                 if cell.data_type == "f" or (isinstance(cell.value, str) and cell.value.lstrip().startswith("=")):
                     raise Problem(f"工作表 {sheet.title} 的 {cell.coordinate} 含公式，请先粘贴为值")
                 if cell.data_type == "e":
@@ -120,11 +137,17 @@ def _read_sheets(book):
         kind = _kind(sheet.title)
         if kind:
             check(kind not in data, f"重复的参数表 {kind}")
-            data[kind] = _records(rows(sheet))
+            data[kind] = _records(rows(sheet), kind, sheet.title)
         elif sheet.title.strip() in ("系统参数", "network", "参数"):
             for row in rows(sheet):
-                if len(row) > 1 and _cell(row[0]) is not None:
-                    data[str(row[0]).strip()] = _cell(row[1])
+                if not row or _cell(row[0]) is None:
+                    continue
+                key = str(row[0]).strip()
+                check(key in META, f"{sheet.title} 不支持参数 {key}，设备数据请写入相应工作表")
+                check(key not in data, f"{sheet.title} 重复参数 {key}")
+                check(len(row) > 1 and _cell(row[1]) is not None, f"{sheet.title} 缺少参数值 {key}")
+                value = _cell(row[1])
+                data[key] = [str(value)] if key == "assumptions" else value
     check(data.get("buses"), "工作簿中没有母线工作表")
     return data
 
@@ -136,24 +159,33 @@ def _read_workbook(path):
     try:
         with path.open("rb") as stream:
             with ZipFile(stream) as archive:
-                entries = archive.infolist()
-                check(len(entries) <= 5000 and sum(e.file_size for e in entries) < 80_000_000,
-                      "工作簿解压后过大或条目过多")
-                check(len(entries) == len({e.filename for e in entries}), "工作簿存在重复条目")
+                preflight(archive)
             stream.seek(0)
             book = load_workbook(stream, read_only=True, data_only=False, keep_links=False)
             try:
                 return _read_sheets(book)
             finally:
                 book.close()
-    except (BadZipFile, KeyError, ParseError) as exc:
+    except Problem:
+        raise
+    except (BadZipFile, KeyError, IndexError, TypeError, ValueError, OverflowError, ParseError,
+            ExpatError, OSError, RuntimeError) as exc:
         raise Problem("工作簿结构损坏，无法读取模型") from exc
+
+
+def _local_input(path):
+    info = _physical(path)
+    check(info is not None, "模型文件或目录不存在")
+    # Windows OFFLINE, RECALL_ON_OPEN and RECALL_ON_DATA_ACCESS may require
+    # fetching the body from remote storage. Ordinary local files stay usable.
+    check(not getattr(info, "st_file_attributes", 0) & (0x1000 | 0x40000 | 0x400000),
+          f"{path.name} 为脱机或云端占位路径，请先在本地工作区保存实体副本")
 
 
 def read_source(path: Path) -> dict:
     """Return raw model dict from .json, .xlsx or a folder of CSV files."""
     path = Path(path)
-    check(_physical(path) is not None, "模型文件或目录不存在")
+    _local_input(path)
     if path.is_dir():
         data = {}
         for item in sorted(path.iterdir()):
@@ -161,13 +193,18 @@ def read_source(path: Path) -> dict:
             if kind:
                 check(kind not in data, f"重复的参数表 {kind}")
                 source = inside(path, item.name)
-                data[kind] = _records(csv.reader(io.StringIO(text_file(source))))
+                _local_input(source)
+                check(source.is_file(), f"{item.name} 必须是 CSV 文件")
+                data[kind] = _records(csv.reader(io.StringIO(text_file(source))), kind, item.name)
         meta = inside(path, "network.json", existing=False)
         if meta.exists():
+            _local_input(meta)
             check(meta.is_file(), "network.json 必须是文件")
             extra = load(meta)
             check(isinstance(extra, dict), "network.json 必须是对象")
-            data.update({k: v for k, v in extra.items() if k not in data})
+            duplicate = set(data) & set(extra)
+            check(not duplicate, f"network.json 与 CSV 重复定义了参数表 {sorted(duplicate)}")
+            data.update(extra)
         check(data.get("buses"), "目录中没有母线表 buses.csv 或 母线.csv")
         return data
     suffix = path.suffix.lower()
@@ -181,12 +218,19 @@ def read_source(path: Path) -> dict:
     return {}
 
 
+def _numeric(value, where, key):
+    try:
+        return number(value)
+    except (ValueError, OverflowError, TypeError) as exc:
+        raise Problem(f"{where} 参数 {key} 必须是有限数值，不能是布尔值") from exc
+
+
 def _f(item, key, default=None, *, positive=False, required=True, where=""):
     value = item.get(key, default)
     if value is None:
         check(not required, f"{where} 缺少参数 {key}")
         return None
-    v = number(value)
+    v = _numeric(value, where, key)
     check(not positive or v > 0, f"{where} 参数 {key} 必须为正数")
     return v
 
@@ -202,7 +246,7 @@ def _flag(value, default=True):
     return text in ("1", "true", "yes", "是", "投运", "y")
 
 
-def _neutral(value, default):
+def _neutral(value, default, where):
     if value is None:
         return default
     # Numeric 0/1 are ohms. Their text forms and booleans are grounding flags.
@@ -215,8 +259,8 @@ def _neutral(value, default):
     try:
         resistance = number(value)
     except ValueError as exc:
-        raise Problem(f"无法识别的中性点接地方式 {value!r}，电阻须为有限数值") from exc
-    check(resistance >= 0, "中性点电阻不能为负")
+        raise Problem(f"{where} 无法识别的中性点接地方式 {value!r}，电阻须为有限数值") from exc
+    check(resistance >= 0, f"{where} 中性点电阻不能为负")
     return {"ohm": resistance}
 
 
@@ -228,40 +272,51 @@ def _list(value):
     return [s.strip() for s in re.split(r"[,，;；、\s]+", str(value)) if s.strip()]
 
 
-def _ratio(value, where, *, voltage=False):
+def _ratio(value, where, *, voltage=False, field=None):
     """CT/PT ratio as primary/secondary, e.g. 600/5 -> 120."""
     if value is None:
         return None
+    key = field or ("pt" if voltage else "ct")
+
+    def numeric(raw):
+        return _numeric(raw, where, key)
+
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        text, p, ratio = str(value), None, number(value)
+        text, p, ratio = str(value), None, numeric(value)
     else:
         text = str(value).replace("：", ":").replace("／", "/").strip()
         decimal = r"(?:\d+(?:\.\d*)?|\.\d+)"
         part = rf"({decimal})\s*(k?[va])?"
         m = re.fullmatch(rf"{part}\s*[/:]\s*{part}", text, re.I)
-        check(m is not None, f"{where} 互感器变比格式应为 600/5 或 110/0.1")
-        p, s = number(m[1]), number(m[3])
+        check(m is not None, f"{where} {key} 互感器变比格式应为 600/5 或 110/0.1")
+        p, s = numeric(m[1]), numeric(m[3])
         # A single unit annotation expresses a common unit for the pair.
         u = (m[2] or m[4] or "").lower()
         v = (m[4] or m[2] or "").lower()
         dim = "v" if voltage else "a"
-        check(not u or (u.endswith(dim) and v.endswith(dim)), f"{where} 互感器变比的电压、电流单位不一致")
-        p = number(p * (1000 if u.startswith("k") else 1))
-        s = number(s * (1000 if v.startswith("k") else 1))
-        check(s > 0, f"{where} 互感器变比必须为正")
-        ratio = number(p / s)
-    check(ratio > 0, f"{where} 互感器变比必须为正")
+        check(not u or (u.endswith(dim) and v.endswith(dim)), f"{where} {key} 互感器变比的电压、电流单位不一致")
+        p = numeric(p * (1000 if u.startswith("k") else 1))
+        s = numeric(s * (1000 if v.startswith("k") else 1))
+        check(s > 0, f"{where} {key} 互感器变比必须为正")
+        ratio = numeric(p / s)
+    check(ratio > 0, f"{where} {key} 互感器变比必须为正")
     return dict(text=text, ratio=ratio, primary=p)
 
 
 def normalize(raw: dict) -> dict:
     """Validate units, references and defaults. Return a JSON-serializable model."""
     check(isinstance(raw, dict), "模型必须是对象")
-    unknown = set(raw) - set(KINDS) - {"name", "base_mva", "frequency_hz", "description", "assumptions"}
+    for kind in KINDS:
+        rows = raw.get(kind, [])
+        check(isinstance(rows, list), f"{kind} 必须是对象列表")
+        for n, item in enumerate(rows, 1):
+            check(isinstance(item, dict), f"{kind} 第 {n} 行必须是对象")
+    check(isinstance(raw.get("assumptions", []), list), "assumptions 必须是列表")
+    unknown = set(raw) - set(KINDS) - META
     check(not unknown, f"模型含未知字段 {sorted(unknown)}")
-    base = number(raw.get("base_mva", 100))
+    base = _f(raw, "base_mva", 100, where="系统")
     check(0 < base <= 10000, "base_mva 应在 0 至 10000 MVA 之间")
-    freq = number(raw.get("frequency_hz", 50))
+    freq = _f(raw, "frequency_hz", 50, where="系统")
     check(freq in (50.0, 60.0), "frequency_hz 只能为 50 或 60")
     model = dict(name=str(raw.get("name") or "未命名电网"), base_mva=base, frequency_hz=freq,
                  assumptions=[], buses=[], lines=[], mutuals=[], transformers=[], sources=[], generators=[],
@@ -304,9 +359,9 @@ def normalize(raw: dict) -> dict:
                 per = x.get(f"{part}{seq}_ohm_km")
                 tot = x.get(f"{part}{seq}_ohm")
                 if per is not None:
-                    line[f"{part}{seq}_ohm"] = number(per) * length
+                    line[f"{part}{seq}_ohm"] = _numeric(per, w, f"{part}{seq}_ohm_km") * length
                 elif tot is not None:
-                    line[f"{part}{seq}_ohm"] = number(tot)
+                    line[f"{part}{seq}_ohm"] = _numeric(tot, w, f"{part}{seq}_ohm")
                 elif seq == "1":
                     check(part == "r", f"{w} 缺少正序电抗 x1_ohm_km")
                     line["r1_ohm"] = 0.0
@@ -318,7 +373,7 @@ def normalize(raw: dict) -> dict:
             model["assumptions"].append(f"{w} 无零序参数，按 X0/X1={k:g} 估算")
         line.setdefault("r0_ohm", 0.0)
         check(line["x1_ohm"] > 0 and line["x0_ohm"] > 0, f"{w} 电抗必须为正")
-        line["b1_us"] = _f(x, "b1_us_km", 0.0, where=w) * length if x.get("b1_us") is None else number(x["b1_us"])
+        line["b1_us"] = _f(x, "b1_us_km", 0.0, where=w) * length if x.get("b1_us") is None else _f(x, "b1_us", where=w)
         line["rated_a"] = _f(x, "rated_a", required=False, positive=True, where=w)
         line["max_load_a"] = _f(x, "max_load_a", required=False, positive=True, where=w)
         line["ct"] = _ratio(x.get("ct"), w)
@@ -341,7 +396,7 @@ def normalize(raw: dict) -> dict:
               f"{w} 两线长度相差超过 10%，暂只支持全线平行的互感，部分平行请拆分线路")
         length = min(la, lb)
         if mu.get("x0m_ohm") is not None:
-            xm, rm = number(mu["x0m_ohm"]), number(mu.get("r0m_ohm", 0.0))
+            xm, rm = _f(mu, "x0m_ohm", where=w), _f(mu, "r0m_ohm", 0.0, where=w)
         else:
             xm = _f(mu, "x0m_ohm_km", positive=True, where=w) * length
             rm = _f(mu, "r0m_ohm_km", 0.0, where=w) * length
@@ -372,10 +427,11 @@ def normalize(raw: dict) -> dict:
                   sn_mva=_f(t, "sn_mva", positive=True, where=w),
                   uk_pct=_f(t, "uk_pct", positive=True, where=w), pk_kw=_f(t, "pk_kw", 0.0, where=w),
                   vector_group=group, hv_winding=hv_w, lv_winding=lv_w, clock=int(m.group(3)),
-                  hv_neutral=_neutral(t.get("hv_neutral"), "solid" if hv_w.endswith("N") else "open"),
-                  lv_neutral=_neutral(t.get("lv_neutral"), "solid" if lv_w.endswith("n") else "open"),
+                  hv_neutral=_neutral(t.get("hv_neutral"), "solid" if hv_w.endswith("N") else "open", f"{w} hv_neutral"),
+                  lv_neutral=_neutral(t.get("lv_neutral"), "solid" if lv_w.endswith("n") else "open", f"{w} lv_neutral"),
                   x0_x1=_f(t, "x0_x1", 1.0, positive=True, where=w),
-                  ct_hv=_ratio(t.get("ct_hv"), w), ct_lv=_ratio(t.get("ct_lv"), w),
+                  ct_hv=_ratio(t.get("ct_hv"), w, field="ct_hv"),
+                  ct_lv=_ratio(t.get("ct_lv"), w, field="ct_lv"),
                   in_service=_flag(t.get("in_service")))
         check(tr["uk_pct"] < 50, f"{w} 短路电压百分数应小于 50")
         if hv_w in ("D", "Y", "Z"):
@@ -401,13 +457,13 @@ def normalize(raw: dict) -> dict:
     for n, g in enumerate(raw.get("generators") or [], 1):
         gid = ident(g, "发电机", n)
         w = f"发电机 {gid}"
-        sn = g.get("sn_mva")
+        sn = _f(g, "sn_mva", required=False, where=w)
         if sn is None and g.get("pn_mw") is not None:
-            sn = number(g["pn_mw"]) / _f(g, "cos_phi", 0.85, positive=True, where=w)
-        check(sn is not None and number(sn) > 0, f"{w} 缺少额定容量 sn_mva")
+            sn = _f(g, "pn_mw", where=w) / _f(g, "cos_phi", 0.85, positive=True, where=w)
+        check(sn is not None and sn > 0, f"{w} 缺少额定容量 sn_mva")
         xd2 = _f(g, "xd2", positive=True, where=w)
         model["generators"].append(dict(
-            id=gid, name=str(g.get("name") or gid), bus=bus(g, "bus", w), sn_mva=number(sn), xd2=xd2,
+            id=gid, name=str(g.get("name") or gid), bus=bus(g, "bus", w), sn_mva=sn, xd2=xd2,
             x2=_f(g, "x2", xd2, positive=True, where=w), x0=_f(g, "x0", required=False, positive=True, where=w),
             grounded=_flag(g.get("grounded"), False), p_mw=_f(g, "p_mw", 0.0, where=w),
             in_service=_flag(g.get("in_service"))))
@@ -433,12 +489,13 @@ def normalize(raw: dict) -> dict:
         check(level in ("max", "min"), f"运行方式 {name} 的电源水平应为 max 或 min")
         out = _list(m.get("out"))
         check(set(out) <= elements, f"运行方式 {name} 停运了未知设备 {sorted(set(out) - elements)}")
+        check(isinstance(m.get("neutral", {}), dict), f"modes 运行方式 {name} 的 neutral 必须是对象")
         neutral = {}
         for key, value in (m.get("neutral") or {}).items():
             key = parents[key]["windings"]["H"] if key in parents else key
             check(key in {t["id"] for t in model["transformers"] if not t.get("parent") or t["id"].endswith("-H")},
                   f"运行方式 {name} 中性点设置引用了未知变压器 {key}")
-            neutral[key] = _neutral(value, "open")
+            neutral[key] = _neutral(value, "open", f"运行方式 {name} neutral {key}")
         grounded = _list(m.get("grounded_out"))
         check(set(grounded) <= set(out), f"运行方式 {name} 的 grounded_out 须是本方式停运的线路")
         check(set(grounded) <= coupled, f"运行方式 {name} 的 grounded_out 只对有零序互感的线路有意义")
@@ -462,6 +519,8 @@ def normalize(raw: dict) -> dict:
         allowed = {"overcurrent", "zero_sequence", "distance", "transformer", "recloser",
                    "bus_differential", "pilot_differential", "directional"}
         check(set(types) <= allowed, f"{w} 保护类型只能为 {sorted(allowed)}")
+        delay = _f(p, "t_downstream", required=False, where=w)
+        check(delay is None or delay >= 0, f"{w} 参数 t_downstream 不能为负")
         item = dict(id=pid, name=str(p.get("name") or pid), types=types)
         if p.get("line") is not None:
             lid = str(p["line"]).strip()
@@ -474,12 +533,12 @@ def normalize(raw: dict) -> dict:
                         max_load_a=_f(p, "max_load_a", lines[lid]["max_load_a"] or lines[lid]["rated_a"],
                                       required=False, positive=True, where=w),
                         downstream=_list(p.get("downstream")) or None,
-                        t_downstream=_f(p, "t_downstream", required=False, where=w))
+                        t_downstream=delay)
         elif p.get("transformer") is not None:
             tid = str(p["transformer"]).strip()
             check(tid in trs, f"{w} 引用了未知变压器 {tid}")
             item.update(transformer=tid, downstream=_list(p.get("downstream")) or None,
-                        t_downstream=_f(p, "t_downstream", required=False, where=w))
+                        t_downstream=delay)
         elif p.get("bus") is not None:
             item.update(bus=bus(p, "bus", w), ct=_ratio(p.get("ct"), w))
         else:
@@ -522,9 +581,9 @@ def _three_winding(model, t, tid, w, bus, buses):
                 pt=None, internal=True)
     buses[star] = node
     model["buses"].append(node)
-    hv_n = _neutral(t.get("hv_neutral"), "solid" if hw.endswith("N") else "open")
-    mv_n = _neutral(t.get("mv_neutral"), "solid" if mw.endswith("n") else "open")
-    lv_n = _neutral(t.get("lv_neutral"), "solid" if lw.endswith("n") else "open")
+    hv_n = _neutral(t.get("hv_neutral"), "solid" if hw.endswith("N") else "open", f"{w} hv_neutral")
+    mv_n = _neutral(t.get("mv_neutral"), "solid" if mw.endswith("n") else "open", f"{w} mv_neutral")
+    lv_n = _neutral(t.get("lv_neutral"), "solid" if lw.endswith("n") else "open", f"{w} lv_neutral")
     check(hw != "D" or hv_n == "open", f"{w} 三角形绕组没有中性点")
     x0 = _f(t, "x0_x1", 1.0, positive=True, where=w)
     on = _flag(t.get("in_service"))
@@ -544,7 +603,9 @@ def _three_winding(model, t, tid, w, bus, buses):
         id=tid, name=str(t.get("name") or tid), hv=hv, mv=mv, lv=lv, star=star, sn_mva=sn,
         uk_hm_pct=hm, uk_hl_pct=hl, uk_ml_pct=ml, star_uk_pct=star_uk, vector_group=group,
         hv_winding=hw, mv_winding=mw, lv_winding=lw, hv_neutral=hv_n, mv_neutral=mv_n, lv_neutral=lv_n,
-        ct_hv=_ratio(t.get("ct_hv"), w), ct_mv=_ratio(t.get("ct_mv"), w), ct_lv=_ratio(t.get("ct_lv"), w),
+        ct_hv=_ratio(t.get("ct_hv"), w, field="ct_hv"),
+        ct_mv=_ratio(t.get("ct_mv"), w, field="ct_mv"),
+        ct_lv=_ratio(t.get("ct_lv"), w, field="ct_lv"),
         x0_x1=x0, in_service=on, windings={p["winding"]: p["id"] for p in parts}))
     model["assumptions"].append(f"{w} 按星形等值展开为 {star} 与三个绕组支路，短路电压按额定容量归算，忽略绕组电阻")
 
