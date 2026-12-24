@@ -192,7 +192,7 @@ def _iterations(log):
     return trace
 
 
-def _diagnose(data, files, max_age_h=168):
+def _diagnose(data, files, max_age_h=168, *, age_as_warning=False):
     problems, notes = [], []
     output = dict(files=files, issues=problems, warnings=notes, input_hash=_input_hash(files),
                   profile="lf-ac-csv-candidate", trace=[], case={}, ready_to_run=False)
@@ -223,6 +223,7 @@ def _diagnose(data, files, max_age_h=168):
                    k not in ("LFREPORT.LIS", "LF.LP7")]
     latest = max((m["mtime_ns"] for k, m in files.items() if k in INPUTS), default=0)
     now_ns = time.time_ns()
+    expired = []
     for k in sorted(result_tags):
         t = files[k]["mtime_ns"]
         if t < latest:
@@ -230,7 +231,11 @@ def _diagnose(data, files, max_age_h=168):
         if t > now_ns + 60 * 10**9:
             problems.append(f"{k} 时间戳超前，请检查系统时钟")
         if now_ns - t > max_age_h * 3600 * 10**9:
-            problems.append(f"结果 {k} 超过 {max_age_h:g} 小时，请重新计算或核实归档时效")
+            expired.append(k)
+    output.update(max_age_hours=max_age_h, stale=bool(expired))
+    if expired:
+        message = f"结果 {', '.join(expired)} 超过 {max_age_h:g} 小时，请重新计算或核实归档时效"
+        (notes if age_as_warning else problems).append(message)
     if result_tags:
         times = [files[k]["mtime_ns"] for k in result_tags]
         if max(times) - min(times) > 300 * 10**9:
@@ -267,14 +272,18 @@ def _diagnose(data, files, max_age_h=168):
     return output
 
 
-def inspect_temp(folder: Path) -> dict:
-    """Diagnose without interpreting power units or updating files."""
+def inspect_temp(folder: Path, max_age_hours=168) -> dict:
+    """Only age since archival is advisory. Mixed or future-dated cards still fail."""
+    age = number(max_age_hours)
+    check(0 < age <= 876000, "归档时效范围无效")
     try:
         data, files = _snapshot(folder)
-        report = _diagnose(data, files)
+        report = _diagnose(data, files, age, age_as_warning=True)
         if report["ready_to_run"]:
             try:
-                nodes, _, _ = _parse_rows(data, report["case"])
+                nodes, _, lines = _parse_rows(data, report["case"])
+                if not any(any(flow) for _, (i, j, _), flow, _ in lines if i != j):
+                    report["issues"].append("跨节点支路功率全部为零，请核对空载工况与作业")
                 _source_rows(data, {str(n): dict(pg=None, qg=None, pd=None, qd=None)
                                     for n in nodes}, 1)
             except (ValueError, IndexError) as exc:

@@ -26,8 +26,8 @@ def snapshot(folder, dest):
                 snapshot="Temp", count=len(files), includes_proprietary_data=True)
 
 
-def diagnose(folder):
-    state = native.inspect_temp(folder)
+def diagnose(folder, max_age_hours=168):
+    state = native.inspect_temp(folder, max_age_hours=max_age_hours)
     issues = []
     def issue(code, detail, action, severity="error"):
         issues.append(dict(code=code, severity=severity, detail=detail, next_step=action))
@@ -77,19 +77,16 @@ def diagnose(folder):
         repeated = [name for name, n in Counter(v[0] for v in nodes.values()).items() if n > 1]
         if repeated:
             issue("NAME_COLLISION", str(repeated[:10]), "报表按唯一编号核对", "warning")
-        if state.get("ok"):
-            try:
-                _, _, lines = native._parse_rows(data, case)
-                if not any(any(flow) for _, (i,j,_), flow, _ in lines if i != j):
-                    issue("ALL_ZERO", "原生卡片跨节点功率均为 0", "核对空载工况、选中作业及重新计算时间")
-            except ValueError as exc:
-                issue("FORMAT", str(exc), "回查原始卡片")
     for note in state.get("warnings", []):
-        issue("UNCONFIRMED", note, "请与界面核对", "warning")
+        if state.get("stale") and "归档时效" in note:
+            issue("AGE", note, "保留原目录时间戳，核对历史作业日期", "warning")
+        else:
+            issue("UNCONFIRMED", note, "请与界面核对", "warning")
     return dict(source="psasp-diagnostics", ok=not any(i["severity"] == "error" for i in issues),
                 issues=issues, components=components, isolated=isolated, zero_impedance=zero,
                 input_hash=state.get("input_hash"), case=state.get("case"),
                 recurring_buses=state.get("recurring_buses", {}), trace=state.get("trace", []),
+                max_age_hours=state.get("max_age_hours"), stale=state.get("stale"),
                 verified_simulation=False)
 
 

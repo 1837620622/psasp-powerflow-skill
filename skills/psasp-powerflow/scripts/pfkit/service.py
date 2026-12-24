@@ -152,8 +152,10 @@ class Service:
             return route.plan(src, opt.get("task", "inspect"))
         if command == "detect":
             return summarize(protocol.detect(src, opt))
+        if command in ("temp", "diagnose"):
+            check(set(opt) <= {"max_age_hours"}, "诊断仅接受 max_age_hours")
         if command == "temp":
-            return summarize(native.inspect_temp(src))
+            return summarize(native.inspect_temp(src, **opt))
         if command == "scan":
             return summarize(audit.inventory(src))
         if command in ("native", "import", "batch"):
@@ -187,7 +189,7 @@ class Service:
             elif command == "snapshot":
                 payload = operations.snapshot(src, dest)
             elif command == "diagnose":
-                payload = operations.diagnose(src)
+                payload = operations.diagnose(src, **opt)
             elif command == "calibrate":
                 payload = protocol.calibrate(src, opt)
                 save(dest / "profile.json", payload["profile"])
