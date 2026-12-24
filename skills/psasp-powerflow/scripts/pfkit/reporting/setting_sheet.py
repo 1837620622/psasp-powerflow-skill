@@ -56,9 +56,12 @@ def _current_row(pid, s, keys, rowmap, crow):
     if key == second:
         target = _partner_stage(s, first, second)
         partner = s.get("partner")
-        if target in (first, second) and (partner, target) in rowmap:
+        if target in (first, second) and partner:
             label = "Ⅰ段" if target == first else "Ⅱ段"
-            return (f"={_ref(crow, k2)}", f"=G{rowmap[partner, target]}", f"下级 {partner} {label}定值", product)
+            if (partner, target) in rowmap:
+                return (f"={_ref(crow, k2)}", f"=G{rowmap[partner, target]}", f"下级 {partner} {label}定值", product)
+            if values.get("Iref_ka") is not None:
+                return (f"={_ref(crow, k2)}", values["Iref_ka"], f"下级 {partner} {label}定值（未导出，按记录值）", product)
         if phase and target == "LV" and "Ik_lv_max_ka" in values:
             bus = (s.get("reference_where") or {}).get("location", "")
             return f"={_ref(crow, k1)}", values["Ik_lv_max_ka"], f"变压器对侧 {bus} 故障时本侧最大电流", product
@@ -93,8 +96,10 @@ def _zone_two(stage, r, zl, rowmap, crow):
         if target == "LV" and v.get("Zt_ohm") is not None:
             return [0.7, zl, kb, v["Zt_ohm"], formula]
         # Legacy revisions retained the pre-revision Kb. Never use it for the new partner.
-        if (partner, target) in rowmap and (target == "Z1" or stage.get("partner_stage") == "Z2"):
-            return [f"={_ref(crow, 'krel_z2')}", zl, kb, f"=H{rowmap[partner, target]}", formula]
+        if partner and (target == "Z1" or stage.get("partner_stage") == "Z2"):
+            source = f"=H{rowmap[partner, target]}" if (partner, target) in rowmap else v.get("Zref_ohm")
+            if source is not None:
+                return [f"={_ref(crow, 'krel_z2')}", zl, kb, source, formula]
     return [None, zl, None, None, stage["zset_ohm"]]
 
 
@@ -155,6 +160,8 @@ def calculation_book(setting, path):
                 row = _zone_two(s, r, zl_line, rowmap, crow)
                 if row[0] is None:
                     basis += "（缺少配合输入，未复算）"
+                elif s.get("partner_stage") in ("Z1", "Z2") and (s["partner"], s["partner_stage"]) not in rowmap:
+                    basis += "（下级未导出，配合阻抗按记录值）"
             elif s["key"] == "Z3":
                 load = (f"={_ref(crow, 'load_voltage_factor')}*Q{r}*1000/({3 ** 0.5}*R{r})"
                         if v.get("Un_kv") and v.get("IL_max_a") else v["Zload_min_ohm"])
