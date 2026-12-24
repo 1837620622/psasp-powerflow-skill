@@ -189,11 +189,24 @@ def verification_report(model, hand, comparison, path):
             doc.paragraph(step)
     doc.heading("三、与 PSASP 原生结果对比", 1)
     if comparison:
-        doc.paragraph(f"允许偏差 {comparison['tolerance'] * 100:.1f}%，通过 {comparison['passed']} 项，"
+        missing = comparison.get("missing") or []
+        problems = comparison.get("problems") or []
+        # Older summaries marked only the matched subset, even when faults were missing.
+        passed = (comparison.get("ok", True) and comparison["rows"] and not comparison["failed"]
+                  and not missing and not problems)
+        doc.paragraph("PSASP 原生结果对比通过。" if passed else "PSASP 原生结果对比未通过。")
+        doc.paragraph(f"允许偏差 {comparison['tolerance'] * 100:.1f}%，已对比的数值中通过 {comparison['passed']} 项，"
                       f"未通过 {comparison['failed']} 项，最大相对偏差 {comparison['max_rel_error'] * 100:.2f}%。")
         doc.table(["运行方式", "故障位置", "类型", "量", "独立计算", "PSASP", "相对偏差", "结论"],
                   [[r["mode"], r["location"], r["type"], r["quantity"], _f(r["theory"], 4), _f(r["native"], 4),
                     f"{r['rel_error'] * 100:.2f}%", _f(r["ok"])] for r in comparison["rows"]])
+        if missing:
+            doc.paragraph(f"未匹配的故障点共 {len(missing)} 个，未计入数值对比。")
+            doc.table(["运行方式", "故障位置", "类型"],
+                      [[r.get("mode") or "未指定", r["location"], r["type"]] for r in missing])
+        if problems:
+            doc.paragraph("复核发现以下问题。")
+            doc.bullets(problems)
         if comparison.get("hints"):
             doc.paragraph("偏差可能来源：")
             doc.bullets(comparison["hints"])
