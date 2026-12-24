@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from ..common import check, number
+from ..modeling.topology import active, islands
 from . import fault as F
 from .sequence import Network, split_line
 
@@ -47,17 +48,25 @@ class Study:
         self.include_charging = include_charging
         self.modes = {m["name"]: m for m in model["modes"]}
         self._nets = {}
+        self._active_lines = {}
 
     def mode(self, name):
         check(name in self.modes, f"未知运行方式 {name}")
         return self.modes[name]
+
+    def active_lines(self, mode_name):
+        if mode_name not in self._active_lines:
+            on = active(self.model, self.mode(mode_name))
+            self._active_lines[mode_name] = {x["id"]: x for x in on["lines"]}
+        return self._active_lines[mode_name]
 
     def network(self, mode_name, line=None, frac=None):
         key = (mode_name, line, round(frac, 6) if frac else None)
         if key not in self._nets:
             model, node = self.model, None
             if line is not None and frac is not None:
-                check(line not in set(self.mode(mode_name)["out"]), f"线路 {line} 在 {mode_name} 停运")
+                check(any(x["id"] == line for x in model["lines"]), f"未知线路 {line}")
+                check(line in self.active_lines(mode_name), f"线路 {line} 在 {mode_name} 停运")
                 model, node = split_line(self.model, line, frac)
             self._nets[key] = (Network(model, self.mode(mode_name), include_charging=self.include_charging), node)
         return self._nets[key]
@@ -68,6 +77,8 @@ class Study:
             net, node = self.network(mode_name, line, frac)
             bus = node
         else:
+            if line is not None:
+                check(line in self.active_lines(mode_name), f"线路 {line} 在 {mode_name} 停运")
             net, _ = self.network(mode_name)
         result = F.solve(net, bus, ftype, zf_ohm=zf_ohm, prefault_v=self.prefault_v, observe=observe,
                          keep_complex=keep_complex)
@@ -78,6 +89,13 @@ class Study:
     def energized(self, mode_name, bus):
         net, _ = self.network(mode_name)
         return bus in net.index
+
+
+def _positions(values):
+    check(isinstance(values, list), "线路故障位置须为列表")
+    positions = [number(p) for p in values]
+    check(all(0 <= p <= 100 for p in positions), "线路故障位置须在 0% 至 100%")
+    return positions
 
 
 def run(model, options):
@@ -94,28 +112,37 @@ def run(model, options):
         study.mode(m)
     types = [F.kind(t) for t in (opt.get("types") or list(F.TYPES))]
     buses = opt.get("buses", "all")
-    buses = [b["id"] for b in model["buses"]] if buses == "all" else list(buses)
-    positions = [number(p) for p in opt.get("positions", [])]
-    lines = opt.get("lines") or {}
+    check(buses == "all" or isinstance(buses, list), "buses 须为 all 或故障位置列表")
+    locations = [b["id"] for b in model["buses"]] if buses == "all" else list(buses)
+    positions = _positions(opt.get("positions", []))
+    lines = opt.get("lines", {})
     check(isinstance(lines, dict), "lines 须为 {线路编号: [位置...]}")
-    locations = list(buses)
+    unknown = set(lines) - {x["id"] for x in model["lines"]}
+    check(not unknown, f"未知线路 {sorted(map(str, unknown))}")
     for x in model["lines"]:
-        for p in [number(v) for v in lines.get(x["id"], [])] + positions:
+        for p in _positions(lines.get(x["id"], [])) + positions:
             frac = p / 100 if p > 1 else p
-            if 0 < frac < 1:
+            endpoint, _, frac = _endpoint(x, x["id"], frac)
+            if endpoint is None or endpoint not in locations:
                 locations.append(f"{x['id']}@{frac * 100:g}%")
     zfs = opt.get("zf_ohm", 0.0)
     zfs = [F.fault_resistance(z) for z in (zfs if isinstance(zfs, list) else [zfs])]
     check(len(modes) * len(locations) * len(types) * len(zfs) <= 20000, "单次短路批量不超过 20000 项")
     faults, branches, voltages, skipped = [], [], [], []
     for mode in modes:
+        on = study.active_lines(mode)
+        live = {b for group in islands(model, study.mode(mode)) if group["energized"] for b in group["buses"]}
         for loc in locations:
             bus, line, _ = parse_location(model, loc)
-            if bus is not None and not study.energized(mode, bus):
-                skipped.append(dict(mode=mode, location=loc, reason="母线在该方式下不带电"))
-                continue
-            if line is not None and line in study.mode(mode)["out"]:
+            if line is not None and line not in on:
                 skipped.append(dict(mode=mode, location=loc, reason="线路停运"))
+                continue
+            # In-service lines join their endpoints in the same island.
+            if line is not None and on[line]["from"] not in live:
+                skipped.append(dict(mode=mode, location=loc, reason="线路在该方式下不带电"))
+                continue
+            if bus is not None and bus not in live:
+                skipped.append(dict(mode=mode, location=loc, reason="母线在该方式下不带电"))
                 continue
             for ftype in types:
                 for zf in zfs:

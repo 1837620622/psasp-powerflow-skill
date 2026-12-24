@@ -57,3 +57,54 @@ class FaultOptions(unittest.TestCase):
             batch.run(self.model, {"prefault_v": 0})
         with self.assertRaisesRegex(Problem, "zf_ohm"):
             batch.run(self.model, {"zf_ohm": [0, -1], "buses": []})
+
+
+class FaultLocations(unittest.TestCase):
+    def test_out_of_service_and_unfed_lines_do_not_abort_other_locations(self):
+        raw = radial()
+        raw["buses"].append({"id": "C", "kv": 115})
+        raw["lines"] += [
+            {"id": "off", "from": "A", "to": "C", "length_km": 10, "x1_ohm_km": 0.4, "in_service": "false"},
+            {"id": "tail", "from": "B", "to": "C", "length_km": 10, "x1_ohm_km": 0.4},
+        ]
+        raw["modes"] += [{"name": "outage", "kind": "maintenance", "out": ["L"]},
+                         {"name": "dead", "kind": "maintenance", "out": ["S"]}]
+        result = batch.run(normalize(raw), {"buses": ["A", "off@0%"], "positions": [50], "types": ["3ph"]})
+        self.assertEqual([(r["mode"], r["location"]) for r in result["faults"]],
+                         [("base", "A"), ("base", "L@50%"), ("base", "tail@50%"), ("outage", "A")])
+        skipped = {(r["mode"], r["location"]): r["reason"] for r in result["skipped"]}
+        self.assertEqual(len(skipped), 11)
+        self.assertIn("停运", skipped["base", "off@0%"])
+        self.assertIn("停运", skipped["base", "off@50%"])
+        self.assertIn("停运", skipped["outage", "L@50%"])
+        self.assertIn("不带电", skipped["outage", "tail@50%"])
+        self.assertIn("不带电", skipped["dead", "A"])
+
+    def test_direct_line_fault_checks_service_before_endpoints_become_bus_faults(self):
+        for disabled in ("model", "mode"):
+            raw = radial()
+            if disabled == "model":
+                raw["lines"][0]["in_service"] = False
+            else:
+                raw["modes"][0]["out"] = ["L"]
+            study = batch.Study(normalize(raw))
+            for loc in ("L@0%", "L@50%", {"line": "L", "position": 1}):
+                with self.subTest(disabled=disabled, loc=loc), self.assertRaisesRegex(Problem, "线路 L .*停运"):
+                    study.fault("base", loc, "3ph")
+            self.assertGreater(study.fault("base", "A", "3ph")["fault_ka"], 0)
+
+    def test_invalid_locations_are_not_silently_discarded(self):
+        model = normalize(radial())
+        for option in ({"lines": {"typo": [50]}}, {"lines": {"L": [101]}}, {"positions": [-1]},
+                       {"positions": "50"}, {"lines": {"L": "50"}}, {"buses": "AB"}):
+            with self.subTest(option=option), self.assertRaises(Problem):
+                batch.run(model, option)
+
+    def test_explicit_endpoints_without_bus_requests_keep_their_line_status(self):
+        raw = radial()
+        raw["modes"].append({"name": "outage", "kind": "maintenance", "out": ["L"]})
+        options = {"types": ["3ph"], "lines": {"L": [0, 100]}, "buses": []}
+        result = batch.run(normalize(raw), options)
+        self.assertEqual([r["location"] for r in result["faults"]], ["L@0%", "L@100%"])
+        self.assertEqual([r["location"] for r in result["skipped"]], ["L@0%", "L@100%"])
+        self.assertTrue(all("停运" in r["reason"] for r in result["skipped"]))
