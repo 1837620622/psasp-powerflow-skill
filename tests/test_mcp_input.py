@@ -1,5 +1,6 @@
 """The dispatch boundary must see the supplied JSON types before model coercion."""
 import asyncio
+import base64
 from pathlib import Path
 import sys
 import tempfile
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/psasp-powerflow/scripts"))
 from mcp_server import server
+from pfkit.common import save, seal
 
 
 class Inputs(unittest.TestCase):
@@ -34,3 +36,18 @@ class Inputs(unittest.TestCase):
     def test_schema_disallows_unknown_fields(self):
         for tool in asyncio.run(self.app.list_tools()):
             self.assertIs(tool.inputSchema.get("additionalProperties"), False)
+
+    def test_failed_window_identity_cannot_return_leftover_png(self):
+        folder = self.root / "runs/fieldtest"
+        folder.mkdir(parents=True)
+        (folder / "after").mkdir()
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        (folder / "after/view.png").write_bytes(png)
+        save(folder / "support.json", {"screenshot": False})
+        seal(folder, "fieldtest", "psasp-field")
+        with self.assertRaisesRegex(Exception, "截图"):
+            asyncio.run(self.app.call_tool("psasp_figure", {"run": "runs/fieldtest"}))
+        save(folder / "support.json", {"screenshot": True})
+        seal(folder, "fieldtest", "psasp-field")
+        response = asyncio.run(self.app.call_tool("psasp_figure", {"run": "runs/fieldtest"}))
+        self.assertEqual(base64.b64decode(response[0].data), png)
