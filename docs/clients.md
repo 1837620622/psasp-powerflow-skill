@@ -57,7 +57,7 @@ work="${PSASP_WORKSPACE:-$HOME/PSASP-Work}"
 
 ## 按需接入客户端
 
-需要让客户端在对话中直接选工具时，才设置 `PSASP_REGISTER_MCP=1` 后重新安装。Windows 在新的 PowerShell 终端设置 `$env:PSASP_REGISTER_MCP = '1'` 后运行 `.\01-install.cmd`，Linux 执行 `PSASP_REGISTER_MCP=1 sh 01-install.sh`。自定义过工作区时保留同一个 `PSASP_WORKSPACE`。脚本此时才加上 `--auto-register`，尝试通过已安装的 Codex、Claude Code CLI 注册，并为检测到的 Antigravity 合并缺失条目。其他客户端可使用[手动模板](other-clients.md)。
+若需注册 MCP，请设置 `PSASP_REGISTER_MCP=1` 后手动运行对应系统的 `01-install`。自动安装器和更新器不会执行注册。Windows 在新的 PowerShell 终端设置 `$env:PSASP_REGISTER_MCP = '1'` 后运行 `.\01-install.cmd`，Linux 执行 `PSASP_REGISTER_MCP=1 sh 01-install.sh`。自定义过工作区时保留同一个 `PSASP_WORKSPACE`。脚本此时才加上 `--auto-register`，尝试通过已安装的 Codex、Claude Code CLI 注册，并为检测到的 Antigravity 合并缺失条目。其他客户端可使用[手动模板](other-clients.md)。
 
 在服务环境中设置 `PSASP_MCP_PROFILE`，或在 `mcp_server.py` 的启动参数数组末尾加上 `"--profile", "audit"` 等参数。启动参数优先，改完后重启该服务。
 
@@ -75,7 +75,7 @@ work="${PSASP_WORKSPACE:-$HOME/PSASP-Work}"
 
 ## 手动安装或只接一个客户端
 
-以下示例从解压目录开始，适用于新建环境。已有上述虚拟环境时，保留设置路径的命令，跳过创建环境这一步。示例选择 Codex，可把 `codex` 换成 `claude` 或 `antigravity`。只装 Codex 和 Claude Code 用 `both`。下例只复制技能和生成接入文件。需要为选定客户端注册 MCP 时，在最后一条命令末尾加 `--register`。
+以下示例从解压目录开始，适用于新建环境。已有上述虚拟环境时，保留设置路径的命令，跳过创建环境这一步。示例选择 Codex，可把 `codex` 换成 `claude` 或 `antigravity`。只装 Codex 和 Claude Code 用 `both`。下例只部署所选客户端，生成接入文件，再从实际目录自检并写入 `install-check.json`。需要为选定客户端注册 MCP 时，在最后一条命令末尾加 `--register`。
 
 Windows PowerShell
 
@@ -86,10 +86,10 @@ if (-not $work) { $work = Join-Path $HOME 'PSASP-Work' }
 $venv = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv'
 py -3.12 -m venv $venv
 $py = Join-Path $venv 'Scripts\python.exe'
-& $py -m pip install -r .\requirements.txt
+& $py -m pip install --no-cache-dir -r .\requirements.txt
 & $py -m pip check
 & $py .\selfcheck.py --root $work
-& $py .\install.py --client codex --workspace $work
+& $py .\install.py --client codex --workspace $work --verify-installed
 ```
 
 Linux
@@ -100,13 +100,13 @@ work="${PSASP_WORKSPACE:-$HOME/PSASP-Work}"
 venv="${XDG_DATA_HOME:-$HOME/.local/share}/psasp-powerflow/venv"
 python3.12 -m venv "$venv"
 py="$venv/bin/python"
-"$py" -m pip install -r requirements.txt
+"$py" -m pip install --no-cache-dir -r requirements.txt
 "$py" -m pip check
 "$py" selfcheck.py --root "$work"
-"$py" install.py --client codex --workspace "$work"
+"$py" install.py --client codex --workspace "$work" --verify-installed
 ```
 
-每步成功后再继续。手动安装需要 PowSyBl 时，在 `pip check` 前用同一个解释器执行 `-m pip install --only-binary=:all: -r requirements-powsybl.txt`。上面的自检会启动随包的本地 MCP 服务，检查工具清单并调用 `psasp_doctor`。`native_tested=false` 表示还没有做 PSASP 原生验收。
+每步成功后再继续。手动安装需要 PowSyBl 时，在 `pip check` 前用同一个解释器执行 `-m pip install --no-cache-dir --only-binary=:all: -r requirements-powsybl.txt`。上面的自检会启动随包的本地 MCP 服务，检查工具清单并调用 `psasp_doctor`。`native_tested=false` 表示还没有做 PSASP 原生验收。
 
 ## 连接到哪里，怎么检查
 

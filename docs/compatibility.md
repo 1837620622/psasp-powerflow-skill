@@ -10,7 +10,7 @@
 | OpenDSS | 已注册的 EPRI Windows COM 三相快照、窗口只读 | 需要官方软件和 pywin32，现场核验 |
 | PowerFactory、PSS/E、PowerWorld | 经进程校验的真实 Windows 窗口读取与截图 | 没有集成这些软件的求解接口 |
 
-Windows 负责 PSASP 桌面和本机候选引擎。Ubuntu 负责文件处理、MCP、独立外部软件测试及打包。macOS 未列入本版持续集成。Linux 通过文件检查不代表拥有 PSASP 的 Linux 图形程序。
+Windows 负责 PSASP 桌面和本机候选引擎。Ubuntu 用于文件处理、MCP 和打包。独立外部引擎的实算需在配好相应软件的环境另行执行。macOS 未列入本版持续集成。Linux 通过文件检查不代表拥有 PSASP 的 Linux 图形程序。
 
 标准菜单和原生按钮按简体、繁体、英文现场文本匹配。自绘菜单或匹配不唯一时查看控件树并手动核对。LF 文本检查 ASCII、UTF-8、GBK/CP936、GB18030、UTF-16 与换行，不能根据系统语言判断相角、功率或正方向。
 
