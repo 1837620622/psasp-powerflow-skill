@@ -5,6 +5,7 @@ import cmath
 import math
 
 from ..verification.sensitivity import judge
+from .context import NoAvailableFault
 
 
 def _kb(ctx, p, q, frac, kind):
@@ -19,13 +20,85 @@ def _kb(ctx, p, q, frac, kind):
     return value, where
 
 
-def _kb_tr(ctx, p, tr, kind):
+def _transformer_limits(ctx, p, q, zl):
+    tr = ctx.transformers[q["transformer"]]
+
     def ratio(r):
         ip = ctx.through(p, r)
         return ctx.tr_side(tr, r, "hv") / ip if ip > 1e-9 else None
-    value, _ = ctx.extreme(ratio, ctx.far_buses(tr), ["3ph"], mode_kind=kind, elements=[p["line"], tr["id"]],
-                           label=f"{p['id']}→{tr['id']} 分支系数")
-    return value
+
+    # Pair the impedance and the infeed factor for the SAME winding and fault.
+    limits = []
+    for bus in ctx.far_buses(tr):
+        mv = bus == tr.get("mv")
+        side = "中压侧" if mv else "低压侧"
+        uk = tr.get("uk_hm_pct" if mv else "uk_hl_pct", tr["uk_pct"])
+        zt = ctx.tr_ohm(dict(tr, uk_pct=uk), "hv")
+        try:
+            kb, loc = ctx.extreme(ratio, [bus], ["3ph"], mode_kind="min", elements=[p["line"], tr["id"]],
+                                  label=f"{p['id']}→{tr['id']} {side} {bus} 分支系数")
+        except NoAvailableFault:
+            continue
+        limits.append(dict(zset_ohm=0.7 * (zl + kb * zt), partner=q["id"], partner_stage="LV",
+                           reference_where=loc, t_s=ctx.k["t_i1"],
+                           basis=f"躲变压器 {tr['id']} {side} {bus}（Kb.min={kb:.3f}，Krel=0.7）",
+                           formula="Zset2 = 0.7 × (ZL + Kb.min × Zt)",
+                           values=dict(Krel2=0.7, Kb_min=kb, Zt_ohm=zt)))
+    if not limits:
+        raise NoAvailableFault(f"{p['id']}→{tr['id']} 无可用的变压器对侧分支系数")
+    return limits
+
+
+def _zone_two(ctx, p, down, zl):
+    k = ctx.k
+    need = k.required("ksen_z2", ctx.length(p))
+    lines, fixed = [], []
+    for q in ctx.downstream(p):
+        res = down.get(q["id"], {}).get("distance")
+        if q.get("line") and res:
+            lines.append((q, res["stages"]))
+        elif q.get("transformer"):
+            fixed.extend(_transformer_limits(ctx, p, q, zl))
+
+    def pick(changed):
+        candidates = list(fixed)
+        for q, stages in lines:
+            revised = changed and len(stages) > 1 and not stages[1].get("skipped")
+            n = 2 if revised else 1
+            ref = stages[n - 1]
+            zq = ref["zset_ohm"]
+            frac = 0.99 if revised else min(zq / abs(ctx.line_ohm(q["line"])[0]), 0.99)
+            kb, loc = _kb(ctx, p, q, frac, "min")
+            label = "Ⅱ" if revised else "Ⅰ"
+            candidates.append(dict(zset_ohm=k["krel_z2"] * (zl + kb * zq), partner=q["id"],
+                                   partner_stage=f"Z{n}", t_s=ref["t_s"], reference_where=loc,
+                                   basis=f"与下级 {q['id']} 距离{label}段配合（Kb.min={kb:.3f}）",
+                                   formula=f"Zset2 = Krel2 × (ZL + Kb.min × Zset{n}(下级))",
+                                   values=dict(Krel2=k["krel_z2"], Kb_min=kb, Zref_ohm=zq)))
+        if not candidates:
+            candidates.append(dict(zset_ohm=need * zl, partner=None, partner_stage=None, t_s=k["t_i1"],
+                                   reference_where=None, basis="无下级保护，按本线末端灵敏系数整定",
+                                   formula="Zset2 = Ksen × ZL", values=dict(Kb_min=None)))
+        item = min(candidates, key=lambda x: x["zset_ohm"])
+        slow = max(candidates, key=lambda x: x["t_s"])
+        result = dict(item, stage="距离Ⅱ段", key="Z2", t_s=slow["t_s"] + k["dt"], time_partner=slow["partner"],
+                      line_stage="Z2" if changed else "Z1", where=item["reference_where"],
+                      values=dict(item["values"], ZL_ohm=zl, Ksen_required=need),
+                      checks=[judge("灵敏系数", item["zset_ohm"] / zl, need, basis="Klm = Zset2 / ZL")])
+        if changed:
+            result["basis"] = ("改" if item["partner_stage"] == "Z2" else "改与下级距离Ⅱ段配合，") + item["basis"]
+            result["formula"] += "，t2 = max(t配合段) + Δt"
+        return result
+
+    stage = pick(False)
+    if lines and not stage["checks"][0]["ok"]:
+        alt = pick(True)
+        if alt["zset_ohm"] > stage["zset_ohm"]:
+            def record(s):
+                return dict(zset_ohm=s["zset_ohm"], t_s=s["t_s"], ksen=s["zset_ohm"] / zl)
+            return alt, dict(stage="距离Ⅱ段", before=record(stage), after=record(alt),
+                             reason="与下级Ⅰ段配合时灵敏度不足，改与下级Ⅱ段配合")
+    return stage, None
 
 
 def setting(ctx, p, down):
@@ -45,49 +118,8 @@ def setting(ctx, p, down):
               formula="Zset1 = Krel1 × ZL", values=dict(Krel1=k["krel_z1"], ZL_ohm=zl, phi_deg=phi),
               checks=[dict(name="保护范围", value=k["krel_z1"], required="<1.0", ok=k["krel_z1"] < 1.0,
                            basis="Ⅰ段不伸出本线路")])
-    candidates, revision = [], None
-    for q in ctx.downstream(p):
-        res = down.get(q["id"], {})
-        if q.get("line") and res.get("distance"):
-            zq1 = res["distance"]["stages"][0]["zset_ohm"]
-            frac = zq1 / abs(ctx.line_ohm(q["line"])[0])
-            kb, _ = _kb(ctx, p, q, min(frac, 0.99), "min")
-            candidates.append((k["krel_z2"] * (zl + kb * zq1), f"与下级 {q['id']} 距离Ⅰ段配合（Kb.min={kb:.3f}）",
-                               q["id"], kb))
-        elif q.get("transformer"):
-            tr = ctx.transformers[q["transformer"]]
-            zt = ctx.tr_ohm(tr, "hv")
-            kb = _kb_tr(ctx, p, tr, "min")
-            candidates.append((0.7 * (zl + kb * zt), f"躲变压器 {tr['id']} 低压侧（Kb.min={kb:.3f}，Krel=0.7）",
-                               q["id"], kb))
-    need2 = k.required("ksen_z2", ctx.length(p))
-    if candidates:
-        z2, basis, partner, kb_used = min(candidates, key=lambda c: c[0])
-    else:
-        z2, basis, partner, kb_used = need2 * zl, "无下级保护，按本线末端灵敏系数整定", None, None
-    t2 = k["t_i1"] + k["dt"]
-    klm = z2 / zl
-    s2 = dict(stage="距离Ⅱ段", key="Z2", zset_ohm=z2, t_s=t2, formula="Zset2 = Krel2 × (ZL + Kb.min × Zset1(下级))",
-              basis=basis, partner=partner, values=dict(Krel2=k["krel_z2"], ZL_ohm=zl, Kb_min=kb_used),
-              checks=[judge("灵敏系数", klm, need2, basis="Klm = Zset2 / ZL")])
-    if klm < need2:
-        alt = []
-        for q in ctx.downstream(p):
-            res = down.get(q["id"], {}).get("distance")
-            if q.get("line") and res:
-                zq2 = res["stages"][1]["zset_ohm"]
-                kb, _ = _kb(ctx, p, q, 0.99, "min")
-                alt.append((k["krel_z2"] * (zl + kb * zq2), res["stages"][1]["t_s"] + k["dt"], q["id"]))
-        if alt:
-            z_new, t_new, qid = min(alt, key=lambda a: a[0])
-            if z_new > z2:
-                revision = dict(stage="距离Ⅱ段", before=dict(zset_ohm=z2, t_s=t2, ksen=klm),
-                                after=dict(zset_ohm=z_new, t_s=t_new, ksen=z_new / zl),
-                                reason="与下级Ⅰ段配合时灵敏度不足，改与下级Ⅱ段配合")
-                z2, t2 = z_new, t_new
-                s2.update(zset_ohm=z2, t_s=t2, basis=f"改与下级 {qid} 距离Ⅱ段配合", partner=qid,
-                          formula="Zset2 = Krel2 × (ZL + Kb.min × Zset2(下级))",
-                          checks=[judge("灵敏系数", z2 / zl, need2, basis="改配合后复校")])
+    s2, revision = _zone_two(ctx, p, down, zl)
+    t2 = s2["t_s"]
     il = p.get("max_load_a")
     stages = [s1, s2]
     if il:
@@ -112,7 +144,7 @@ def setting(ctx, p, down):
         stages.append(dict(stage="距离Ⅲ段", key="Z3", zset_ohm=z3, t_s=t3,
                            formula="Zset3 = Zload.min / (Krel3 × Kss / Kre × cos(φsen − φL))",
                            values=dict(Zload_min_ohm=zload, Krel3=k["krel_z3"], Kss=k["kss"], Kre=k["kre"],
-                                       phi_line=phi, phi_load=k["phi_load_deg"]), checks=checks))
+                                       phi_line=phi, phi_load=k["phi_load_deg"], Un_kv=un, IL_max_a=il), checks=checks))
     else:
         stages.append(dict(stage="距离Ⅲ段", key="Z3", skipped=True, reason="缺少最大负荷电流", checks=[]))
     for s in stages:
@@ -128,7 +160,7 @@ def setting(ctx, p, down):
     if pt_assumed:
         notes.append(f"未给 PT 变比，按 {ctx.buses[p['at']]['un_kv']:g}/0.1 kV 换算二次值")
     return dict(type="distance", name="距离保护", stages=stages, revisions=[revision] if revision else [],
-                ok=ok, k0=dict(mag=abs(kn), deg=math.degrees(cmath.phase(kn))), line_angle_deg=phi,
+                ok=ok, pt_ratio=pt, pt_assumed=pt_assumed, k0=dict(mag=abs(kn), deg=math.degrees(cmath.phase(kn))), line_angle_deg=phi,
                 notes=notes, suggestions=[] if ok else ["距离保护灵敏度不足，复核分支系数或改用纵联保护，保留不通过结论"])
 
 

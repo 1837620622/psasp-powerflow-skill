@@ -40,40 +40,49 @@ def setting(ctx, p, down):
     lmax, _ = scan_reach(ctx, p, s1["iset_ka"], "1ph", "max", "i3i0_ka")
     s1.update(range_min=lmin, range_min_mode=mode_min, range_max=lmax,
               checks=[judge("最小保护范围", lmin, k.required("i1_min_range"), basis="零序Ⅰ段最小保护范围")])
-    partners = []
+    partners, alternatives = [], []
     for q in ctx.downstream(p):
-        res = down.get(q["id"], {}).get("zero_sequence")
-        if res and res.get("stages"):
-            if not res["stages"][0].get("skipped"):
-                partners.append((k["krel_0_2"] * res["stages"][0]["iset_ka"], q["id"]))
+        stages = down.get(q["id"], {}).get("zero_sequence", {}).get("stages", [])
+        if stages and not stages[0].get("skipped"):
+            partners.append((q["id"], stages[0]))
+            second = stages[1] if len(stages) > 1 and not stages[1].get("skipped") else stages[0]
+            alternatives.append((q["id"], second))
     imin, w_min = ctx.end_min(p, _i0(ctx, p), GROUND, f"{p['id']} 末端接地短路最小 3I0")
     need = k.required("ksen_0_2", ctx.length(p))
-    if partners:
-        i2, partner = max(partners)
-        basis = f"与下级 {partner} 零序Ⅰ段配合"
-    else:
-        i2, partner = min(imin / need, s1["iset_ka"]), None
-        basis = "无下级零序保护，按本线末端灵敏系数反推，且不大于零序Ⅰ段"
-    s2 = dict(stage="零序Ⅱ段", key="I02", iset_ka=i2, t_s=k["t_i1"] + k["dt"], basis=basis, partner=partner,
-              formula="I02 = Krel02 × I01(下级)", values=dict(Krel02=k["krel_0_2"], I0_min_ka=imin), where=w_min,
-              checks=[judge("灵敏系数", imin / i2, need, basis="本线末端接地故障最小 3I0")])
+
+    def pick(options, changed):
+        values = dict(I0_min_ka=imin, Ksen_required=need)
+        if options:
+            partner, ref = max(options, key=lambda pair: (pair[1]["iset_ka"], pair[0]))
+            time_partner, slow = max(options, key=lambda pair: pair[1]["t_s"])
+            i2 = k["krel_0_2"] * ref["iset_ka"]
+            key = ref.get("key", "I02" if changed else "I01")
+            label = "Ⅱ" if key == "I02" else "Ⅰ"
+            basis = ("改" if changed else "") + f"与下级 {partner} 零序{label}段配合"
+            formula = f"I02 = Krel02 × {key}(下级)，t = max(t配合段) + Δt"
+            values.update(Krel02=k["krel_0_2"], Iref_ka=ref["iset_ka"])
+        else:
+            i2 = min(imin / need, s1["iset_ka"])
+            partner = key = time_partner = None
+            ref = slow = s1
+            basis = "无下级零序保护，按本线末端灵敏系数反推，且不大于零序Ⅰ段"
+            formula = "I02 = min(3I0.min / Ksen, I01)"
+        return dict(stage="零序Ⅱ段", key="I02", iset_ka=i2, t_s=slow["t_s"] + k["dt"], basis=basis,
+                    partner=partner, partner_stage=key, line_stage="I02" if changed else key,
+                    reference_where=ref.get("where"), time_partner=time_partner, formula=formula, values=values,
+                    where=w_min, checks=[judge("灵敏系数", imin / i2, need, basis="本线末端接地故障最小 3I0")])
+
+    s2 = pick(partners, False)
     revisions = []
-    if imin / i2 < need:
-        alt = []
-        for q in ctx.downstream(p):
-            res = down.get(q["id"], {}).get("zero_sequence")
-            if res and len(res.get("stages", [])) > 1:
-                alt.append((k["krel_0_2"] * res["stages"][1]["iset_ka"], res["stages"][1]["t_s"] + k["dt"], q["id"]))
-        if alt:
-            new_i, new_t, qid = max(alt)
-            if new_i < i2:
-                revisions.append(dict(stage="零序Ⅱ段", before=dict(iset_ka=i2, t_s=s2["t_s"], ksen=imin / i2),
-                                      after=dict(iset_ka=new_i, t_s=new_t, ksen=imin / new_i),
-                                      reason="与下级零序Ⅰ段配合时灵敏度不足，改与下级零序Ⅱ段配合"))
-                i2 = new_i
-                s2.update(iset_ka=i2, t_s=new_t, basis=f"改与下级 {qid} 零序Ⅱ段配合", partner=qid,
-                          formula="I02 = Krel02 × I02(下级)，t = t02(下级) + Δt",
-                          checks=[judge("灵敏系数", imin / i2, need, basis="改配合后复校")])
+    if not s2["checks"][0]["ok"] and alternatives:
+        alt = pick(alternatives, True)
+        if alt["iset_ka"] < s2["iset_ka"]:
+            def record(s):
+                return dict(iset_ka=s["iset_ka"], t_s=s["t_s"], ksen=imin / s["iset_ka"])
+            revisions.append(dict(stage="零序Ⅱ段", before=record(s2), after=record(alt),
+                                  reason="与下级零序Ⅰ段配合时灵敏度不足，改与下级零序Ⅱ段配合"))
+            s2 = alt
+    i2 = s2["iset_ka"]
     i3 = min(k["i0_last_max_a"] / 1000.0, i2 * 0.8)
     t_down = [p["t_downstream"]] if p.get("t_downstream") is not None else []
     for q in ctx.downstream(p):
