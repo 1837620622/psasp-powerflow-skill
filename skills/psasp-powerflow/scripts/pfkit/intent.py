@@ -183,6 +183,37 @@ def _model_file(root, path):
 
 def _protect(root, path, text, result):
     task, needs = result["task"], result["needs"]
+    if result["application"] not in (None, "psasp"):
+        needs.append("当前保护流程不支持指定软件，请明确该软件的接口或导出结果")
+        return []
+    review = re.search(_NO_RUN, text) or re.search(
+        r"(?:只|仅)(?:查看|核对|查阅|读|看|查)|不(?:重新计算|计算)|"
+        r"(?:不要|不做|禁止|别|无需).{0,12}(?:整定|建模|仿真)|(?:review|inspect) only", text)
+    if task == "shortcircuit" and re.search(r"导入|import", text) and not re.search(
+            r"(?:不要|不|禁止|别|无需).{0,4}导入|(?:do not|never) import", text):
+        if path is None or not path.is_file() or path.suffix.lower() not in (".csv", ".tsv", ".txt", ".xlsx", ".xlsm"):
+            needs.append("请指明原生短路导出表路径和列映射")
+            return []
+        rel = path.relative_to(root).as_posix()
+        result.update(task="scimport", application="psasp", path=rel)
+        needs.append("请核对导出表的列映射和电流单位，补齐 mapping 后导入")
+        return [_step("scimport", path=rel)]
+    if review:
+        needs.append("按要求不重算，请指明已有结果或封存目录供只读核对")
+        return []
+    crosscheck = re.search(r"对比|复核|交叉验证|比较|compare|cross[- ]?check", text)
+    if task == "shortcircuit" and not crosscheck and re.search(r"原生|psasp|pasasp|native", text):
+        job, choices = _select(root, path, text)
+        if job is None or not job.is_dir() or not any(
+                re.fullmatch(r"LF\.L\d", c.name, re.I) for c in job.iterdir() if c.is_file() and not c.is_symlink()):
+            if choices:
+                result["jobs"] = choices
+            needs.append("请指明含 LF 输入卡的作业目录，原生短路请求不使用独立模型代算")
+            return []
+        rel = job.relative_to(root).as_posix()
+        result.update(task="scnative", application="psasp", path=rel)
+        needs.append("原生短路计算需设置 PSASP_SC_EXE 并本机确认，输出仅作原始记录")
+        return [_step("scnative", folder=rel)]
     model, choices = _model_file(root, path)
     if model is None:
         if choices:
@@ -195,13 +226,14 @@ def _protect(root, path, text, result):
     result.update(application="psasp", path=rel)
     steps = [_step("model", model=rel)]
     if task == "model":
-        if re.search(r"卡片|psasp|工程", text):
+        if re.search(r"(?:生成|导出|写|创建).{0,12}卡片|write.{0,12}cards", text) and not re.search(
+                r"(?:不要|不|禁止|别|无需).{0,12}卡片|(?:do not|never) write", text):
             steps[0]["arguments"]["options"] = {"write_cards": True}
             needs.append("候选卡片的列位置需在本机 PSASP 7.4.1 中重新打开核对")
         return steps
     if task == "shortcircuit":
         steps.append(_step("shortcircuit", model=rel))
-        if re.search(r"原生|psasp.{0,8}(?:短路|sc)|对比|复核|交叉验证", text) and not re.search(_NO_RUN, text):
+        if crosscheck:
             needs.append("原生短路计算需设置 PSASP_SC_EXE 并本机确认，结果用 scimport 按明确映射导入后再对比")
             steps += [_step("scnative"), _step("scimport"), _step("sccompare")]
         return steps

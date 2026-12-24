@@ -65,3 +65,40 @@ class GridWorkflows(unittest.TestCase):
             with self.subTest(option=option), self.assertRaisesRegex(Problem, "整定"):
                 self.service.call("setting", "grid.json", options=dict(
                     modes=["最小运行方式"], short_circuit=option))
+
+    def test_explicitly_read_only_requests_do_not_recompute(self):
+        for text in ("只看短路计算结果，不要重算", "只查看保护定值", "不要做保护动作仿真",
+                     "Read-only relay setting review", "不要重算，只核对原生短路报表"):
+            with self.subTest(text=text):
+                plan = self.service.call("route", options={"request": text})
+                self.assertFalse(plan["requires_confirmation"])
+                self.assertFalse(set(s["action"] for s in plan["steps"]) &
+                                 {"model", "shortcircuit", "setting", "simulate", "scnative"})
+
+    def test_route_does_not_switch_software_or_write_cards_implicitly(self):
+        for text in ("PowerFactory 短路计算", "MATPOWER 短路计算"):
+            with self.subTest(text=text):
+                plan = self.service.call("route", options={"request": text})
+                self.assertEqual(plan["steps"], [])
+                self.assertTrue(plan["needs"])
+        for text in ("检查 PSASP 网络模型", "电网建模，不要写卡片"):
+            plan = self.service.call("route", options={"request": text})
+            self.assertNotIn("options", plan["steps"][0]["arguments"])
+        plan = self.service.call("route", options={"request": "从参数表生成 PSASP 卡片"})
+        self.assertTrue(plan["steps"][0]["arguments"]["options"]["write_cards"])
+
+    def test_only_native_short_circuit_uses_job_not_synthetic_engine(self):
+        (self.root / "Job").mkdir()
+        (self.root / "Job" / "LF.L1").write_bytes(b"input")
+        out = self.service.call("route", "Job", options={"request": "只用 PSASP 原生短路计算"})
+        self.assertEqual([s["action"] for s in out["steps"]], ["scnative"])
+        self.assertEqual(out["steps"][0]["arguments"]["folder"], "Job")
+        self.assertTrue(out["requires_confirmation"])
+        self.assertFalse(out["execution"])
+
+    def test_native_table_import_does_not_need_a_model(self):
+        (self.root / "sc.csv").write_bytes(b"table")
+        out = self.service.call("route", "sc.csv", options={"request": "导入原生短路结果，不重新计算"})
+        self.assertEqual([s["action"] for s in out["steps"]], ["scimport"])
+        self.assertEqual(out["steps"][0]["arguments"]["path"], "sc.csv")
+        self.assertFalse(out["requires_confirmation"])
