@@ -172,7 +172,7 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
         half[order[bid]] = max(92, int(size / 2) + 16)
 
     captions, offsets = {}, {}
-    gaps = [a + b for a, b in zip(half, half[1:])]
+    gaps = [a + b for a, b in zip(half, half[1:], strict=False)]
     for e, a, b in branches:
         eid = e["id"]
         label = _branch_label(e) + ("   停运" if off(e) else "")
