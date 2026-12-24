@@ -160,7 +160,17 @@ class RelayArt(unittest.TestCase):
         primary, peer = lines[1], lines[5]
         self.assertEqual(primary.get("y1"), peer.get("y1"))
         self.assertEqual(primary.get("x2"), peer.get("x2"))
-        self.assertNotEqual(primary.get("stroke"), peer.get("stroke"))
+        self.assert_monochrome(root)
+        self.assertEqual(primary.get("stroke"), "#000")
+        self.assertEqual(peer.get("stroke"), "#000")
+        self.assertIsNone(primary.get("stroke-dasharray"))
+        self.assertTrue(peer.get("stroke-dasharray"))
+        self.assertGreater(float(primary.get("stroke-width")), float(peer.get("stroke-width")))
+        self.assertEqual(len({l.get("stroke-dasharray") for l in lines[3:]}), 3)
+        self.assertEqual([float(l.get("y1")) for l in lines],
+                         [388 - 178 * t / .9 for t in (0, .6, .9, 0, .3, .6)])
+        self.assertAlmostEqual(float(primary.get("x2")), 711)
+        self.assertAlmostEqual(float(peer.get("x1")), 108 + 603 * 30 / 55)
         markers = [m for m in root.findall(".//{*}circle")
                    if m.get("cx") == primary.get("x2") and m.get("cy") == primary.get("y1")]
         self.assertEqual(len({m.get("r") for m in markers}), 2)

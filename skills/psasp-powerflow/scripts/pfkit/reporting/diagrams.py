@@ -416,10 +416,9 @@ def coordination_curves(setting, path):
     by_kind = {(c["protection"], c["kind"]): c for c in curves}
     body = []
     top, width = 127, 1180
-    colors = ("#00786c", "#195db0", "#a95012", "#70439b", "#076985", "#ae275e")
-    SLATE, PALE = "#456178", "#c7d6e0"
+    peer_patterns = ("12 5", "10 4 2 4", "3 4")
     if not curves:
-        body.append(_text(32, top + 20, "没有可绘制的已整定段。", 16, SLATE, "start"))
+        body.append(_text(32, top + 20, "没有可绘制的已整定段。", 16, INK, "start"))
         top += 60
     for index, c in enumerate(curves, 1):
         nxt = c.get("next")
@@ -427,24 +426,25 @@ def coordination_curves(setting, path):
         length = c["length_km"]
         downstream = c.get("next_length_km") or other.get("length_km")
         span = length + (downstream or 0)
-        heading = f'{index:02}    {c["kind"]}    /    {c["protection"]}    ·    {c["line"]}    {length:g} km'
+        heading = f'{index:02}    {c["kind"]}    {c["protection"]}   {c["line"]}    {length:g} km'
         if nxt:
-            heading += f'    →    {nxt}    ·    {c.get("next_line") or other.get("line") or "下级线路"}'
+            heading += f'    →    {nxt}   {c.get("next_line") or other.get("line") or "下级线路"}'
             if downstream:
                 heading += f"    {downstream:g} km"
         route = f'起点  {c["at"]}'
         if c.get("far") or other.get("at"):
-            route += f'    /    本线末端  {c.get("far") or other["at"]}    {length:g} km'
+            route += f'      本线末端  {c.get("far") or other["at"]}    {length:g} km'
         if c.get("protection_type") == "distance":
-            route += "    /    按正序阻抗折算距离，未模拟距离元件动作"
+            route += "      按正序阻抗折算距离，未模拟距离元件动作"
         elif c.get("protection_type") in ("overcurrent", "zero_sequence"):
             fault = "三相短路" if c["protection_type"] == "overcurrent" else "单相接地"
-            route += f"    /    {fault}，各段分别取可用方式下的最大连续范围"
+            route += f"      {fault}，各段分别取可用方式下的最大连续范围"
         width = max(width, 70 + _width(heading, 18), 70 + _width(route))
+        body.append(f'<g data-panel="{index}" data-protection-id={quoteattr(c["protection"])} data-top="{top}">')
         if index > 1:
-            body.append(_line(30, top - 28, width - 30, top - 28, PALE, 1))
+            body.append(_line(30, top - 28, width - 30, top - 28, INK, 1))
         body.extend([_text(32, top, heading, 18, INK, "start", True),
-                     _text(32, top + 26, route, 14, SLATE, "start")])
+                     _text(32, top + 26, route, 14, INK, "start")])
         rows = [(s, False) for s in c["steps"]]
         peer = by_kind.get((nxt, c["kind"]))
         if downstream:
@@ -455,38 +455,44 @@ def coordination_curves(setting, path):
         x0, pw, y0 = 108, 603, top + 83 + ph
         for i in range(5):
             y = y0 - ph * i / 4
-            body.append(_line(x0, y, x0 + pw, y, PALE, 1))
-            body.append(_text(x0 - 12, y + 5, f"{tmax * i / 4:.6g}", 13, SLATE, "end"))
+            if i:
+                body.append(_line(x0, y, x0 + pw, y, INK, .55, ' stroke-dasharray="1.5 4"'))
+            body.append(_line(x0 - 5, y, x0, y, weight=1))
+            body.append(_text(x0 - 12, y + 5, f"{tmax * i / 4:.6g}", 14, INK, "end"))
         for i in range(6):
             x = x0 + pw * i / 5
-            body.append(_line(x, y0, x, y0 + 6, SLATE, 1))
-            body.append(_text(x, y0 + 23, f"{span * i / 5:.6g}", 13, SLATE))
-        body.extend([_text(x0 - 12, top + 60, "时限 / s", 14, SLATE, "end"),
-                     _line(x0, y0, x0 + pw, y0, SLATE, 1), _line(x0, y0, x0, y0 - ph, SLATE, 1),
-                     _text(x0 + pw, y0 + 48, "距起点 / km", 14, SLATE, "end")])
+            body.append(_line(x, y0, x, y0 + 6, INK, 1))
+            body.append(_text(x, y0 + 23, f"{span * i / 5:.6g}", 14, INK))
+        body.extend([_text(x0 - 12, top + 60, "时限 / s", 14, INK, "end"),
+                     _line(x0, y0, x0 + pw, y0, INK, 1), _line(x0, y0, x0, y0 - ph, INK, 1),
+                     _text(x0 + pw, y0 + 48, "距起点 / km", 14, INK, "end")])
         if downstream:
             x = x0 + pw * length / span
-            body.append(_line(x, y0, x, y0 - ph - 9, SLATE, 1.5, ' stroke-dasharray="4 4"'))
-            body.append(_text(x, top + 62, "本线末端", 13, SLATE))
+            body.append(_line(x, y0, x, y0 - ph - 9, INK, 1, ' stroke-dasharray="14 5 2 5"'))
+            body.append(_text(max(x0 + 27, min(x, x0 + pw - 27)), top + 62, "本线末端", 13, INK))
         legend = 762
         stage_width = max(_width("下级 " + s["stage"]) for s, _ in rows)
         time_width = max(_width(f'{s["t_s"]:g} s') for s, _ in rows)
         time_x = max(963, int(legend + 64 + stage_width + time_width))
         mode_x = time_x + 195
         modes = [s.get("reach_mode") for s, _ in rows if s.get("reach_mode")]
+        right = time_x + 178
         if modes:
-            width = max(width, mode_x + max(65, max(_width(m) for m in modes)) + 40)
-            body.append(_text(mode_x, top + 66, "运行方式", 14, SLATE, "start"))
-        width = max(width, time_x + 214)
-        body.extend([_text(legend, top + 66, "保护段", 14, SLATE, "start"),
-                     _text(time_x, top + 66, "时限", 14, SLATE, "end"),
-                     _text(time_x + 36, top + 66, "终点距起点", 14, SLATE, "start"),
-                     _line(legend, top + 77, width - 32, top + 77, PALE, 1)])
+            right = mode_x + max(65, max(_width(m) for m in modes))
+            body.append(_text(mode_x, top + 66, "运行方式", 14, INK, "start"))
+        width = max(width, right + 40)
+        body.extend([_text(legend, top + 66, "保护段", 14, INK, "start"),
+                     _text(time_x, top + 66, "时限", 14, INK, "end"),
+                     _text(time_x + 36, top + 66, "终点距起点", 14, INK, "start"),
+                     _line(legend - 5, top + 43, right + 5, top + 43, weight=1.6),
+                     _line(legend - 5, top + 77, right + 5, top + 77, weight=.8),
+                     _line(legend - 5, top + 82 + 28 * len(rows), right + 5, top + 82 + 28 * len(rows), weight=1.6)])
         markers = []
         endpoint_count = defaultdict(int)
         for j, (s, lower) in enumerate(rows):
-            color = colors[j % len(colors)]
-            dash = ' stroke-dasharray="8 4"' if lower else ""
+            pattern = peer_patterns[(j - len(c["steps"])) % len(peer_patterns)]
+            dash = f' stroke-dasharray="{pattern}"' if lower else ""
+            weight = 2.1 if lower else 3.1
             start, reach = (length, s["reach"]) if lower else (0, s["reach"])
             if lower and reach is not None and reach > 0:
                 km = start + min(reach, 1) * downstream
@@ -498,24 +504,26 @@ def coordination_curves(setting, path):
             if km is not None:
                 x1, x2 = x0 + pw * start / span, x0 + pw * km / span
                 y = y0 - ph * s["t_s"] / tmax
-                attrs = f' data-distance-km="{km}"' + dash
+                attrs = (f' data-distance-km="{km}" data-time-s="{s["t_s"]}" data-stage={quoteattr(s["stage"])}'
+                         f' data-side="{"peer" if lower else "local"}"' + dash)
                 if lower:
                     # Keep a coincident dashed trace distinguishable even in monochrome.
-                    body.append(_line(x1, y, x2, y, "white", 5, dash))
-                body.append(_line(x1, y, x2, y, color, 3, attrs))
+                    body.append(_line(x1, y, x2, y, "white", 6, dash))
+                body.append(_line(x1, y, x2, y, INK, weight, attrs))
                 # Preserve every endpoint at its true coordinates even when stages coincide.
                 count = endpoint_count[x2, y]
-                fill = "none" if count else (color if reach else "white")
-                markers.append(_circle(x2, y, 4 + count * 4, color, fill))
+                fill = "none" if count else (INK if reach else "white")
+                markers.append(_circle(x2, y, 4 + count * 4, INK, fill))
                 endpoint_count[x2, y] += 1
             y = top + 100 + 28 * j
             if s.get("reach_mode"):
                 body.append(_text(mode_x, y, s["reach_mode"], 14, INK, "start"))
-            body.extend([_line(legend, y - 5, legend + 25, y - 5, color, 3, dash),
-                         _text(legend + 36, y, ("下级 " if lower else "本级 ") + s["stage"], 14, color, "start", True),
+            body.extend([_line(legend, y - 5, legend + 29, y - 5, INK, weight, dash),
+                         _text(legend + 39, y, ("下级 " if lower else "本级 ") + s["stage"], 14, INK, "start"),
                          _text(time_x, y, f'{s["t_s"]:g} s', 14, INK, "end"),
                          _text(time_x + 36, y, label, 14, INK, "start")])
         body.extend(markers)
+        body.append("</g>")
         top = y0 + 99
-    _save(path, width, top + 22, "保护配合曲线", "分支路时限与保护范围    /    横轴从本级保护安装处起算", body,
-          "实线为本级，虚线为下级。下级只绘至相邻线路末端。空心点表示无连续动作区段，同心圆表示多个终点重合。")
+    _save(path, width, top + 22, "保护配合曲线", "各支路动作时限及保护范围，距离自本级保护安装处起算。", body,
+          "粗实线为本级，断续线为下级。下级只绘至相邻线路末端。空心点表示无连续动作区段，同心圆表示多个终点重合。")
