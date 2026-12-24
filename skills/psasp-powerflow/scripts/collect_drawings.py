@@ -12,14 +12,48 @@ import threading
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-from pfkit.common import Problem, check, work_subdir_name, workspace_root
+from pfkit import native
+from pfkit.common import Problem, check, inside, work_subdir_name, workspace_root
 from pfkit.service import Service
 
 DRAWINGS = {"electrical": "电气接线图", "geographic": "地理接线图", "flow": "潮流分布图"}
 FORMATS = ("emf", "pdf", "svg", "png", "wmf", "bmp", "jpg", "jpeg", "tif", "tiff")
 
 
+PAIR = ["最大负荷潮流分布图", "最小负荷潮流分布图"]
+
+
+def inspect_pair(base, maximum, minimum):
+    """只比较同一基准、同一接线、同一原始功率单位下的两套交流作业。"""
+    check(maximum and minimum, "分别指定 --max-temp 和 --min-temp 对应的原生结果目录")
+    cases, networks = [], []
+    for label, folder in zip(PAIR, (maximum, minimum), strict=True):
+        data, files = native._snapshot(inside(base, folder))
+        raw = native._read_raw(data, files)
+        case = raw["evidence"]["case"]
+        check(case["case_name"], "请先核实两套 LF.L0 的作业名")
+        nodes, _ = native._topology(data, case)
+        indexed = {str(i): dict(pg=None, qg=None, pd=None, qd=None) for i in nodes}
+        native._source_rows(data, indexed, 1)
+        loads = [row["pd"] for row in indexed.values() if row["pd"] is not None]
+        check(loads, "缺少 LF.LP6 实际负荷，无法检查工况顺序")
+        branches = sorted((e["card"], e["i"], e["j"], e["circuit"]) for e in raw["branches"])
+        networks.append((case["base_mva"], nodes, branches))
+        cases.append(dict(drawing=label, name=case["case_name"], case_no=case["case_no"],
+                          input_hash=raw["input_hash"], base_mva=case["base_mva"],
+                          load_raw=sum(loads), last_iteration=raw["trace"][-1],
+                          result_hashes={k: v["sha256"] for k, v in files.items() if k in native.RESULTS}))
+    a, b = cases
+    check(networks[0] == networks[1], "两套作业基准、母线或支路不同，请分别核实")
+    check(a["input_hash"] != b["input_hash"], "两份作业输入指纹相同")
+    check((a["case_no"], a["name"]) != (b["case_no"], b["name"]), "两份作业身份相同")
+    check(a["load_raw"] > b["load_raw"], "最大负荷未高于最小负荷，请核对结果目录及功率单位")
+    return cases
+
+
 def drawings(value):
+    if value.strip().casefold() in ("flow-pair", "双工况", "5"):
+        return list(PAIR)
     tokens = re.split(r"[,，、\s]+", value.strip().casefold())
     if len(tokens) == 1 and tokens[0] in ("all", "4", "全部"):
         return list(DRAWINGS.values())
@@ -57,7 +91,7 @@ def choose(args, quiet):
         check(args.drawings and args.format, "非交互模式请指定 --drawings 和 --format")
     if args.drawings is None:
         print("在软件里打开需要的图，先核对作业、工况和图层，等显示保存路径后再另存。")
-        print("1 电气接线图    2 地理接线图    3 潮流分布图    4 全部")
+        print("1 电气接线图    2 地理接线图    3 潮流分布图    4 全部    5 双工况潮流图（需两份结果目录）")
         selected = prompt("输入图种序号，多选如 1,3", drawings)
     else:
         selected = drawings(args.drawings)
@@ -67,6 +101,8 @@ def choose(args, quiet):
         ext = prompt("输入格式或序号", extension)
     else:
         ext = extension(args.format)
+    if selected == PAIR:
+        check(ext in ("bmp", "emf"), "双工况收图只接收原软件直接导出的 BMP 或 EMF")
     return [f"{label}.{ext}" for label in selected]
 
 
@@ -89,7 +125,7 @@ def announce(stop, folder, names, timeout, quiet):
         stop.wait(.025)
 
 
-def collect(work, names, timeout, quiet):
+def collect(work, names, timeout, quiet, pair=None):
     base = workspace_root(work)
     check(not Path.home().resolve().is_relative_to(base), "请使用独立的工作目录")
     folder = base / work_subdir_name("收图")
@@ -107,6 +143,11 @@ def collect(work, names, timeout, quiet):
     check(service.call("verify", result["run"])["ok"], "本次收图清单未通过校验，请保留现场")
     run = service.resolve(result["run"])
     index = run / result["index"]
+    if pair:
+        maximum, minimum, cases = pair
+        check(inspect_pair(base, maximum, minimum) == cases, "收图期间作业内容发生变化，需重新核对")
+        result["expected_cases"] = cases
+        result["units_verified"] = False
     if quiet:
         output = dict(result, event="complete", run=str(run), index=str(index),
                       manifest=str(run / "manifest.json"))
@@ -116,7 +157,7 @@ def collect(work, names, timeout, quiet):
             print("本轮等待时间已到，已收到的原图会保留。")
         print(f"本轮收到 {result['count']} / {result['requested']} 张，已核对文件摘要。")
         for row in result["received"]:
-            print("原图副本", run / row["file"])
+            print("收到的文件", run / row["file"])
         for missing in result["missing"]:
             print("未收齐", missing, result["reasons"][missing])
         for message in result["warnings"]:
@@ -128,7 +169,10 @@ def collect(work, names, timeout, quiet):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description="接收软件正式另存的原图，保留原始字节。")
-    cli.add_argument("--drawings", help="electrical、geographic、flow，可用逗号多选或 all")
+    cli.add_argument("--drawings", help="electrical、geographic、flow 可多选。双工况单独选 flow-pair")
+    cli.add_argument("--max-temp", help="最大负荷结果目录，相对工作区")
+    cli.add_argument("--min-temp", help="最小负荷结果目录，相对工作区")
+    cli.add_argument("--check-only", action="store_true", help="仅检查双工况的结果卡，不收图")
     cli.add_argument("--format", help="软件实际支持的格式，如 emf 或 pdf")
     cli.add_argument("--timeout", type=int, default=300, help="整批等待秒数，默认 300")
     cli.add_argument("--root", default=os.getenv("PSASP_WORKSPACE") or Path.home() / "PSASP-Work",
@@ -138,7 +182,22 @@ def main(argv=None):
     quiet = (args.non_interactive or os.getenv("PSASP_NONINTERACTIVE") == "1"
              or not sys.stdin.isatty())
     try:
-        return collect(args.root, choose(args, quiet), args.timeout, quiet)
+        pair = None
+        if args.check_only:
+            check(args.drawings and drawings(args.drawings) == PAIR, "--check-only 仅用于 flow-pair")
+            names = PAIR
+        else:
+            names = choose(args, quiet)
+        if [Path(name).stem for name in names] == PAIR:
+            checks = inspect_pair(workspace_root(args.root, create=False), args.max_temp, args.min_temp)
+            if args.check_only:
+                print(json.dumps(dict(event="checked", expected_cases=checks, units_verified=False,
+                                      producer_verified=False, ready_for_delivery=False), ensure_ascii=False))
+                return 0
+            pair = (args.max_temp, args.min_temp, checks)
+        else:
+            check(not (args.max_temp or args.min_temp), "两套结果目录仅用于 flow-pair")
+        return collect(args.root, names, args.timeout, quiet, pair)
     except (KeyboardInterrupt, EOFError):
         error, status = "已取消收图，原文件不会删除。", 130
     except (OSError, ValueError, RuntimeError) as exc:

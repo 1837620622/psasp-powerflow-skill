@@ -35,6 +35,10 @@ _REVIEW = (r"(?:只|仅)(?:检查|查看|查|看|核对|确认).{0,15}(?:n\s*-\s
 _NO_CAPTURE = (
     r"(?:(?:不要|别|禁止|无需|不需要|不用|不许|不允许|不想)[^,。;]{0,16}|不(?:再|先)?)(?:截图|截屏|截取.{0,8}(?:画面|窗口|屏幕))|"
     r"(?:no|without|do\s+not|don['’]t|never)\s+(?:take\s+)?(?:a\s+)?(?:screenshots?|screen capture)")
+_NO_DESKTOP = (
+    r"(?:不要|别|禁止|无需|不需要|不用|不许|不允许|不想|避免|不)(?:再|去|使用|用)?\s*"
+    r"(?:(?:操控|操作|控制|打开|点击|动|接管)\s*)?(?:电脑|桌面|窗口|界面|鼠标|gui|computer\s*use)|"
+    r"只(?:用|走)(?:后台|命令行|脚本)|\b(?:headless|no gui|no desktop)\b")
 _FIRST_CAPTURE = (
     r"(?:先|提前|优先|立即|马上)[^,。;]{0,8}(?:截图|截屏|留图|截取.{0,8}画面)|"
     r"(?:screenshot|screen capture) first|first.{0,10}(?:screenshot|screen capture)")
@@ -114,6 +118,8 @@ def _intent(text):
         return "diagnose"
     if has(r"检查.{0,10}潮流|查.{0,8}日志|排查|诊断|查错|看.{0,6}(?:收敛|故障)|diagnos|troubleshoot"):
         return "diagnose"
+    if len(_flow_cases(text)) == 2 and has(r"(?:计算|跑|求解).{0,24}潮流"):
+        return "solve"
     if has(r"潮流计算|计算.{0,6}潮流|(?:跑|重算|求解|算一下|算下|算网络).{0,10}潮流|做(?:个|一下)?(?:网络|电网)?潮流(?!图|分布图)|重算|跑一下|运行仿真|run.{0,18}(?:flow|solver)|solve (?:the )?(?:case|model)|算这个"):
         return "solve"
     if has(r"接线图|潮流图|潮流分布图|地理图|单线图|出图|导.{0,8}图|导出.{0,6}画面|原图|diagram|\bsld\b"):
@@ -370,12 +376,20 @@ def _choose(root, path, text, result, named):
     return steps
 
 
+def _flow_cases(text):
+    # “最大、最小负荷”省略了前一个“负荷”。排除明确不要的工况。
+    expanded = re.sub(r"(最大|最小)\s*(?:、|,|和|与|及|/)\s*(?=最[大小]负荷)", r"\1负荷,", text)
+    return [name for name in ("最大负荷", "最小负荷") if name in expanded and not re.search(
+        r"(?:不要|除去|取消|不需要|不用|不做|不算|不含|跳过|别做|去掉)\s*(?:做|算|导出)?\s*" + name, expanded)]
+
+
 def select(root, path, request):
     """Turn text into a structured plan, never into a shell command or an approval."""
     text = _normalize(request)
     named = [name for name, pattern in _NAMES.items() if re.search(pattern, text)]
     task = _intent(text)
-    first_capture = re.search(_FIRST_CAPTURE, text) and not re.search(_NO_CAPTURE, text)
+    no_desktop = bool(re.search(_NO_DESKTOP, text))
+    first_capture = not no_desktop and re.search(_FIRST_CAPTURE, text) and not re.search(_NO_CAPTURE, text)
     if first_capture and task == "capture":
         followup = _intent(re.sub(_FIRST_CAPTURE, " ", text))
         if followup in ("solve", "batch", "export"):
@@ -386,6 +400,14 @@ def select(root, path, request):
     result = dict(task=task, application=named[0] if len(named) == 1 else None, drawings=drawings,
                   needs=[], steps=[], next_action=None, execution=False, computer_use=False,
                   requires_confirmation=False)
+    if no_desktop:
+        result["desktop_forbidden"] = True
+        if task == "capture":
+            if drawings:
+                task = result["task"] = "export"
+            else:
+                result["needs"].append("已禁用桌面操作，无法执行窗口截图")
+                return result
     if task in ("unknown", "theory"):
         result["needs"].append("没有识别到需要操作的工程任务")
     elif len(named) == 1 and re.search(
@@ -402,6 +424,22 @@ def select(root, path, request):
             else:
                 result["application"] = "psasp"
         steps = _protect(root, path, text, result) if task in _PROTECT else _choose(root, path, text, result, named)
+        if no_desktop:
+            for step in steps:
+                if step["action"] == "fieldtest":
+                    step["arguments"]["capture"] = False
+        if ("潮流分布图" in drawings and result["application"] in (None, "psasp")
+                and task in ("solve", "batch", "fieldtest", "export", "capture")):
+            cases = _flow_cases(text)
+            result.update(drawing_cases=cases, native_export_required=True, ready_for_delivery=False)
+            result["needs"].append("仅收 PSASP 正式导出原图。收图工具不会操作软件或证明来源，禁止重绘和截图替代")
+            if len(cases) == 2:
+                result["needs"].append("分别核对两份作业、输入指纹、负荷及单位，再用 flow-pair 分别收图")
+                if task == "solve":
+                    # 单次求解不能代表两个工况，先确定各自的作业。
+                    steps = []
+            if no_desktop:
+                result["needs"].append("已禁用桌面操作。没有原生导出接口或已有原图时标明缺图")
         if (first_capture and steps and task in ("diagnose", "audit", "batch", "solve", "export")
                 and result["application"] in route.GUI_APPLICATIONS):
             steps.insert(0, _step("capture", action="capture_view", application=result["application"]))

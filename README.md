@@ -58,6 +58,10 @@ Windows · Linux　/　CLI · MCP · Python API
 
 助手先用 CLI 的 `route --request -` 从标准输入读取任务原话，路径单独传入，不把原话拼进命令。已有 MCP 会话也可用 `psasp_route`。识别任务时不执行求解，缺少软件或作业信息时只补齐所需信息。原工程只读，真实计算需要在本机确认当次输入。详见[命令与接口](skills/psasp-powerflow/references/api.md)。
 
+### 最大负荷和最小负荷潮流图
+
+按[双工况核对](skills/psasp-powerflow/references/native.md#双工况核对)分别检查两份原生结果。flow-pair 支持先检查结果再收取两张原文件。正式图只用 PSASP 直接导出的文件。收图程序无法操作 PSASP，也无法单凭文件判断出图软件。
+
 ## 从 v1.1 升级
 
 | 使用场景 | v2 系列的变化 |
