@@ -102,34 +102,39 @@ def _phase_constraints(ctx, p, down):
                                    basis=f"与下级 {pid} 电流{label}段配合",
                                    formula=f"Iset2 = Krel2 × Iset{n+1}(下级)",
                                    values=dict(Krel2=k["krel_i2"], Iref_ka=ref["iset_ka"])))
-        if q.get("transformer"):
-            tr = ctx.transformers[q["transformer"]]
-            iv, loc = ctx.extreme(lambda r: ctx.through(p, r), ctx.far_buses(tr), ["3ph"], mode_kind="max",
-                                  elements=[p["line"], tr["id"]], label=f"{p['id']} 躲变压器 {tr['id']} 对侧三相短路")
-            side = "中压侧" if loc["location"] == tr.get("mv") else "低压侧"
-            fixed = dict(iset_ka=k["krel_i1"] * iv, partner=pid, partner_stage="LV",
-                         t_s=k["t_i1"], reference_where=loc, formula="Iset2 = Krel1 × Ik.max(变压器对侧)",
-                         basis=f"躲过变压器 {tr['id']} {side} {loc['location']} 母线短路",
-                         values=dict(Krel1=k["krel_i1"], Ik_lv_max_ka=iv))
-            initial.append(fixed)
-            revised.append(fixed)
-    if not initial:
-        ik, loc = ctx.extreme(lambda r: ctx.through(p, r), [ctx.along(p, 1.0)], ["3ph"], mode_kind="max",
-                              elements=[p["line"]], label=f"{p['id']} 无下级保护时按末端短路")
-        if ik < WEAK_KA:
-            raise NoAvailableFault(f"{p['id']} 电流Ⅱ段无有效下级配合依据，弱馈侧末端最大三相短路电流"
-                                   f" {ik:.6g} kA 小于 {WEAK_KA:g} kA，不能据此假设下级Ⅰ段")
-        initial.append(dict(iset_ka=k["krel_i2"] * k["krel_i1"] * ik, partner=None, partner_stage=None,
-                            t_s=k["t_i1"], reference_where=loc, basis="无下级保护，按与假想下级Ⅰ段配合",
-                            formula="Iset2 = Krel2 × Krel1 × Ik.max(末端三相)",
-                            values=dict(Krel2=k["krel_i2"], Krel1=k["krel_i1"], Ik_max_ka=ik)))
+    for path in ctx.transformer_paths(p):
+        tid = path.transformer["id"]
+        iv, loc = ctx.extreme(lambda r: ctx.through(p, r), [path.bus], ["3ph"], mode_kind="max",
+                              elements=path.elements, label=f"{p['id']} 躲变压器 {tid} 对侧三相短路")
+        if iv <= 0:
+            raise NoAvailableFault(f"{p['id']} 电流Ⅱ段在 {tid} 对侧短路时无有效电流，配合未完成")
+        fixed = dict(iset_ka=k["krel_i1"] * iv, partner=path.partner, partner_stage="LV",
+                     t_s=k["t_i1"], reference_where=loc, formula="Iset2 = Krel1 × Ik.max(变压器对侧)",
+                     basis=f"躲过变压器 {tid} {path.label} {loc['location']} 母线短路",
+                     values=dict(Krel1=k["krel_i1"], Ik_lv_max_ka=iv))
+        initial.append(fixed)
+        revised.append(fixed)
     return initial, revised
 
 
-def stage2(ctx, p, down):
+def stage2(ctx, p, down, first=None):
+    missing = ctx.missing_feeders(p, down, "overcurrent")
+    if missing:
+        return dict(stage="Ⅱ段", key="I2", skipped=True, status="INCOMPLETE", checks=[],
+                    reason=f"线路 {'、'.join(missing)} 缺少可用下级电流Ⅰ段，配合未完成"), None
     initial, revised = _phase_constraints(ctx, p, down)
+    if not initial:
+        first = first if first is not None else stage1(ctx, p)
+        if first.get("skipped"):
+            raise NoAvailableFault(f"{p['id']} 电流Ⅱ段无有效配合依据，弱馈侧不能用本线Ⅰ段反推")
     ikmin, where = ctx.end_min(p, lambda r: ctx.through(p, r), ["2ph"], f"{p['id']} 末端两相短路最小电流")
     need = ctx.k.required("ksen_i2", ctx.length(p))
+
+    if not initial:
+        # A true line end has no downstream stage to grade with.
+        initial.append(dict(iset_ka=min(ikmin / need, first["iset_ka"]), partner=None, partner_stage=None,
+                            t_s=first["t_s"], reference_where=where, basis="无下级元件，按末端最小两相短路反推",
+                            formula="Iset2 = min(Ik2.min / Ksen, Iset1)", values=dict(I1_ka=first["iset_ka"])))
 
     def pick(options, changed):
         item = max(options, key=lambda c: c["iset_ka"])
@@ -159,7 +164,7 @@ def stage2(ctx, p, down):
     return stage, revision
 
 
-def stage3(ctx, p, down):
+def stage3(ctx, p, down, *, t2=0.0):
     k = ctx.k
     il = p.get("max_load_a")
     if not il:
@@ -172,27 +177,24 @@ def stage3(ctx, p, down):
             if res.get(key):
                 t_down.append(max(s.get("t2_s", s.get("t_s", 0.0)) for s in res[key]["stages"]
                                   if not s.get("skipped")))
-    t = (max(t_down) if t_down else 0.0) + k["dt"]
+    t = max([t2, *t_down]) + k["dt"]
     near, w_near = ctx.end_min(p, lambda r: ctx.through(p, r), ["2ph"], f"{p['id']} Ⅲ段近后备")
     checks = [judge("近后备灵敏系数", near / iset, k.required("ksen_i3_near"), basis="本线末端最小两相短路")]
-    for q in ctx.downstream(p):
-        if q.get("line"):
-            loc = ctx.along(q, 1.0)
-            label = f"下级 {q['id']} 末端"
-            elements = [p["line"], q["line"]]
-        else:
-            loc = ctx.far_buses(ctx.transformers[q["transformer"]])
-            label = f"变压器 {q['transformer']} 对侧"
-            elements = [p["line"], q["transformer"]]
+    targets = [(q["line"], ctx.along(q, 1.0), (p["line"], q["line"]), f"下级 {q['id']} 末端")
+               for q in ctx.downstream(p) if q.get("line")]
+    targets.extend((path.transformer["id"], path.bus, path.elements, f"变压器 {path.transformer['id']} {path.label} {path.bus}")
+                   for path in ctx.transformer_paths(p))
+    # Keep the limiting winding per device. The trace retains both paired measurements.
+    limiting = {}
+    for equipment, loc, elements, label in targets:
         try:
-            remote, remote_where = ctx.extreme(lambda r: ctx.through(p, r), loc if isinstance(loc, list) else [loc], ["2ph"],
-                                    mode_kind="min",
+            remote, _ = ctx.extreme(lambda r: ctx.through(p, r), [loc], ["2ph"], mode_kind="min",
                                     elements=elements, label=f"{p['id']} Ⅲ段远后备 {label}")
         except NoAvailableFault:
             continue
-        if q.get("transformer"):
-            side = "中压侧" if remote_where["location"] == ctx.transformers[q["transformer"]].get("mv") else "低压侧"
-            label = f"变压器 {q['transformer']} {side} {remote_where['location']}"
+        if equipment not in limiting or remote < limiting[equipment][0]:
+            limiting[equipment] = remote, label
+    for remote, label in limiting.values():
         checks.append(judge(f"远后备灵敏系数（{label}）", remote / iset, k.required("ksen_i3_remote"),
                             basis="相邻元件末端最小两相短路"))
     return dict(stage="Ⅲ段", key="I3", iset_ka=iset, iset_a=_a(iset), iset_sec_a=_sec(ctx, p, iset), t_s=t,
@@ -203,8 +205,11 @@ def stage3(ctx, p, down):
 
 def setting(ctx, p, down):
     s1 = stage1(ctx, p)
-    s2, r2 = stage2(ctx, p, down)
-    s3, r3 = stage3(ctx, p, down)
+    s2, r2 = stage2(ctx, p, down, s1)
+    s3, r3 = stage3(ctx, p, down, t2=s2.get("t_s", ctx.k["t_i1"] + ctx.k["dt"]))
+    gap = ctx.backup_gap(p)
+    if gap:
+        s3["incomplete"] = gap
     stages = [s1, s2, s3]
     revisions = [r for r in (r2, r3) if r]
     suggestions = []
@@ -212,10 +217,12 @@ def setting(ctx, p, down):
         suggestions.append(s1["reason"])
     elif s1["checks"][0]["ok"] is False:
         suggestions.append("Ⅰ段最小保护范围不足，可改用距离Ⅰ段，或线路-变压器组按躲低压侧短路整定")
-    if not s2["checks"][0]["ok"]:
+    if s2.get("skipped"):
+        suggestions.append(s2["reason"])
+    elif not s2["checks"][0]["ok"]:
         suggestions.append("Ⅱ段灵敏度仍不足，可改用距离Ⅱ段或加装电压闭锁，保留不通过结论")
     if any(not c["ok"] for c in s3.get("checks", [])):
         suggestions.append("Ⅲ段远后备灵敏度不足，可采用复合电压闭锁或依靠近后备，保留不通过结论")
-    ok = all(c["ok"] for s in stages for c in s.get("checks", []))
+    ok = not gap and not s2.get("skipped") and all(c["ok"] for s in stages for c in s.get("checks", []))
     return dict(type="overcurrent", name="三段式电流保护", stages=stages, revisions=revisions,
                 suggestions=suggestions, ok=ok)

@@ -2,10 +2,33 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from ..common import Problem, check
 from ..modeling.topology import active
 from ..short_circuit.batch import Study, parse_location
+
+
+@dataclass(frozen=True)
+class WindingPath:
+    transformer: dict
+    partner: str | None
+    side: str
+    opposite: str
+    elements: tuple[str, ...]
+
+    @property
+    def bus(self):
+        return self.transformer[self.opposite]
+
+    @property
+    def label(self):
+        return {"hv": "高压侧", "mv": "中压侧", "lv": "低压侧"}[self.opposite]
+
+    @property
+    def uk(self):
+        pair = "".join(sorted([self.side[0], self.opposite[0]], key="hml".index))
+        return self.transformer.get(f"uk_{pair}_pct", self.transformer["uk_pct"])
 
 
 class NoAvailableFault(Problem):
@@ -25,7 +48,7 @@ class Context:
         self.transformers = {x["id"]: x for x in model["transformers"] if not x.get("parent")}
         for t in model.get("transformers3", []):
             # A three-winding unit is seen from its high-voltage side through the H winding branch.
-            self.transformers[t["id"]] = dict(t, branch_hv=t["windings"]["H"], far=[t["mv"], t["lv"]],
+            self.transformers[t["id"]] = dict(t, far=[t["mv"], t["lv"]],
                                               uk_pct=min(t["uk_hm_pct"], t["uk_hl_pct"]))
         self.buses = {b["id"]: b for b in model["buses"]}
         self.prot = {p["id"]: p for p in model["protections"]}
@@ -82,8 +105,9 @@ class Context:
 
     def tr_side(self, tr, result, side="hv"):
         """Maximum phase current through a transformer on its hv or lv side."""
+        winding = tr.get("windings", {}).get(side[0].upper(), tr["id"])
         for b in result["branches"]:
-            if b["id"] == tr.get("branch_hv", tr["id"]):
+            if b["id"] == winding:
                 return b["imax_ka"] if side == "hv" else b.get("j_imax_ka", 0.0)
         return 0.0
 
@@ -158,6 +182,49 @@ class Context:
     def downstream(self, p):
         return [q for q in self._downstream(p)
                 if (p["id"], q["id"]) not in self.cut and self.protection_modes(p, q)]
+
+    def transformer_paths(self, p):
+        """Only use faults while both windings and the protected line are in service."""
+        partners = {q["transformer"]: q["id"] for q in self.downstream(p) if q.get("transformer")}
+        for tid, tr in self.transformers.items():
+            sides = [k for k in ("hv", "mv", "lv") if tr.get(k)]
+            side = next((key for key in sides if tr[key] == p["far"]), None)
+            if side is None:
+                if tid not in partners:
+                    continue
+                side = "hv"  # Explicit downstream high-side relay outside the immediate bus.
+            for opposite in sides:
+                if opposite == side:
+                    continue
+                elements = (p["line"], tid)
+                if tr.get("windings"):
+                    elements = (p["line"], tr["windings"][side[0].upper()], tr["windings"][opposite[0].upper()])
+                if self.modes_with(elements):
+                    yield WindingPath(tr, partners.get(tid), side, opposite, elements)
+
+    def missing_feeders(self, p, down, kind):
+        """A grading cut is reviewed separately. A missing outgoing relay is not a cut."""
+        covered = set()
+        for q in self.downstream(p):
+            if q.get("line") and q["at"] == p["far"]:
+                stages = down.get(q["id"], {}).get(kind, {}).get("stages", [])
+                if stages and not stages[0].get("skipped"):
+                    covered.add(q["line"])
+        # A cut can only be left to the separate replay if some real constraint remains.
+        if covered or any(self.transformer_paths(p)):
+            for a, b in self.cut:
+                q = self.prot[b]
+                if a == p["id"] and q.get("line") and (
+                        kind in q["types"] or (kind == "overcurrent" and "directional" in q["types"])):
+                    covered.add(q["line"])
+        return sorted(lid for lid, line in self.lines.items()
+                      if lid != p["line"] and lid not in covered and p["far"] in (line["from"], line["to"])
+                      and self.modes_with([p["line"], lid]))
+
+    def backup_gap(self, p):
+        missing = sorted({path.transformer["id"] for path in self.transformer_paths(p) if path.partner is None})
+        if missing:
+            return f"变压器 {'、'.join(missing)} 缺少可用于当前送电方向的下级保护，Ⅲ段后备时间配合未完成"
 
     def _downstream(self, p):
         if p.get("downstream"):

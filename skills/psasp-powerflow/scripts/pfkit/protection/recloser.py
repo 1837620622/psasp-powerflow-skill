@@ -29,7 +29,7 @@ def setting(ctx, p, results):
         for q in far:
             for key in ("distance", "overcurrent"):
                 res = results.get(q["id"], {}).get(key)
-                if res and len(res["stages"]) > 1:
+                if res and len(res["stages"]) > 1 and not res["stages"][1].get("skipped"):
                     t_far = max(t_far, res["stages"][1]["t_s"])
         if not far:
             t_far = k["dt"] + k["t_i1"]
