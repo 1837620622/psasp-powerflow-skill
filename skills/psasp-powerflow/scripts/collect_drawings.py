@@ -2,19 +2,17 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import threading
-from uuid import uuid4
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-from pfkit.common import Problem, check, workspace_root
+from pfkit.common import Problem, check, work_subdir_name, workspace_root
 from pfkit.service import Service
 
 DRAWINGS = {"electrical": "电气接线图", "geographic": "地理接线图", "flow": "潮流分布图"}
@@ -94,8 +92,7 @@ def announce(stop, folder, names, timeout, quiet):
 def collect(work, names, timeout, quiet):
     base = workspace_root(work)
     check(not Path.home().resolve().is_relative_to(base), "请使用独立的工作目录")
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    folder = base / f"收图-{stamp}-{uuid4().hex[:8]}"
+    folder = base / work_subdir_name("收图")
     folder.mkdir(parents=True, exist_ok=False)
     service = Service(folder)
     stop = threading.Event()

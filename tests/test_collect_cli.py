@@ -73,6 +73,7 @@ class CollectLauncher(unittest.TestCase):
                 paths = [Path(item) for item in event["files"]]
                 folder = paths[0].parent
                 self.assertEqual(folder.parent, self.work)
+                self.assertRegex(folder.name, r"^收图-[a-f0-9]{12}$")
                 self.assertEqual(len(list((folder / "runs").glob("*-collect-*/exports"))), 1)
                 self.assertTrue(all(p.is_absolute() and not p.exists() for p in paths))
                 for p in paths[:supply]:

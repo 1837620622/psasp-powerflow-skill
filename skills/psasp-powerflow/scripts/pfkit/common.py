@@ -160,6 +160,13 @@ def inside(root, rel, *, existing=True):
     return item
 
 
+def work_subdir_name(label):
+    """Name generated work folders by purpose. Timestamps belong in the manifest."""
+    check(isinstance(label, str) and label and label[0].isalpha(), "运行名称须以文字开头")
+    _segment(label)
+    return f"{label}-{uuid4().hex[:12]}"
+
+
 def new_run(root, label):
     check(isinstance(label, str) and label, "运行名称不能为空")
     _segment(label)
