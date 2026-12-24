@@ -131,6 +131,7 @@ def _authorization(work, folder, cfg, choice, record, args):
               "作业快照与授权时的输入指纹不一致")
         if not args.confirm:
             binding.remember(record)
+        return reviewed
 
     return authorize
 

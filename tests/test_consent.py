@@ -228,6 +228,18 @@ class LocalApproval(unittest.TestCase):
             self.assertFalse(receipt["ok"])
             self.assertIn("单次授权", (self.svc.resolve(receipt["run"]) / "检查结果.txt").read_text("utf-8"))
 
+    def test_service_fieldtest_uses_one_review_across_both_engine_checks(self):
+        info = {"gui": {}, "engine": {"status": "found"}}
+        job = "工程/Temp"
+        options = {"capture": False}
+        self.grant(command="fieldtest", path=job, options=options, profile=None)
+        with patch("pfkit.field.probe", return_value=info), \
+                patch.object(native, "run_unscaled", side_effect=Problem("stop")) as launch:
+            for _ in range(2):
+                result = self.svc.call("fieldtest", job, options=options, confirm=True)
+                self.assertFalse(result["ok"])
+            launch.assert_called_once()
+
     def test_process_failure_spends_the_only_grant(self):
         self.grant()
         with patch.object(native, "run_native", side_effect=Problem("synthetic failure")) as launch:

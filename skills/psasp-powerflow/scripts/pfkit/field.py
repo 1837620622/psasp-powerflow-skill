@@ -139,7 +139,9 @@ def capture(journal, label, hwnd=None, previous=None):
 
 def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=120,
             before_execute=None):
+    from . import consent
     from .service import ensure_native
+    check(callable(before_execute), "请从实机测试入口确认本次计算")
     j.step("project")
     folder = selected_folder(source)
     check(not str(folder).startswith(("\\", "//")), "工程副本须位于本地")
@@ -160,11 +162,19 @@ def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=
         check(cfg.get("expected_input_hash") == snap["input_hash"], "配置与当前输入指纹不符")
         cfg = guard
         save(j.folder / "profile.json", cfg)
-    if before_execute is not None:
-        before_execute(snap["input_hash"], cfg)
+    j.step("binding")
+    grant = before_execute(snap["input_hash"], cfg)
+    check(isinstance(grant, dict) and grant.get("command") == "fieldtest"
+          and grant.get("job") == str(folder) and grant.get("input_hash") == snap["input_hash"],
+          "作业快照与本机确认不一致")
     j.local["probe"] = probe()
     # The script never sends input, launches the GUI or changes a live project.
     first = capture(j, "before", hwnd) if capture_window else None
+    # The window read can block for seconds. Revalidate the exact binary after it
+    # completes, including users with an explicit path but no environment hash pin.
+    j.step("binding")
+    check(consent._binary(native._executable(), j.root) == grant.get("installation"),
+          "计算程序路径或摘要在确认后发生变化，请重新核对")
     j.step("native")
     try:
         if cfg is None:
@@ -224,11 +234,10 @@ def run(service, job, profile, options):
         j.step("project")
         src = service.resolve(job)
         cfg = service.resolve(profile) if profile else None
-        def authorize(input_hash, calibration):
+        def authorize(_input_hash, calibration):
             from . import consent
-            grant = consent.consume(service, "fieldtest", job, profile=profile, options=options,
-                                    calibration=calibration)
-            check(grant["input_hash"] == input_hash, "作业快照与本机授权不一致")
+            return consent.consume(service, "fieldtest", job, profile=profile, options=options,
+                                   calibration=calibration)
 
         execute(j, src, profile=cfg, before_execute=authorize, capture_window=options.get("capture", True),
                 hwnd=options.get("hwnd"), timeout=options.get("timeout", 120))
