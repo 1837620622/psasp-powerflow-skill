@@ -341,7 +341,7 @@ def coordination_curves(setting, path):
     by_kind = {(c["protection"], c["kind"]): c for c in curves}
     body = []
     top, width = 127, 1180
-    colors = (TEAL, BLUE, "#a95012", "#70439b")
+    colors = (TEAL, BLUE, "#a95012", "#70439b", "#076985", "#ae275e")
     if not curves:
         body.append(_text(32, top + 20, "没有可绘制的已整定段。", 16, SLATE, "start"))
         top += 60
@@ -406,6 +406,8 @@ def coordination_curves(setting, path):
                      _text(time_x, top + 66, "时限", 14, SLATE, "end"),
                      _text(time_x + 36, top + 66, "终点距起点", 14, SLATE, "start"),
                      _line(legend, top + 77, width - 32, top + 77, PALE, 1)])
+        markers = []
+        endpoint_count = defaultdict(int)
         for j, (s, lower) in enumerate(rows):
             color = colors[j % len(colors)]
             dash = ' stroke-dasharray="8 4"' if lower else ""
@@ -421,8 +423,15 @@ def coordination_curves(setting, path):
                 x1, x2 = x0 + pw * start / span, x0 + pw * km / span
                 y = y0 - ph * s["t_s"] / tmax
                 attrs = f' data-distance-km="{km}"' + dash
+                if lower:
+                    # Keep a coincident dashed trace distinguishable even in monochrome.
+                    body.append(_line(x1, y, x2, y, "white", 5, dash))
                 body.append(_line(x1, y, x2, y, color, 3, attrs))
-                body.append(_circle(x2, y, 4, color, color if reach else "white"))
+                # Preserve every endpoint at its true coordinates even when stages coincide.
+                count = endpoint_count[x2, y]
+                fill = "none" if count else (color if reach else "white")
+                markers.append(_circle(x2, y, 4 + count * 4, color, fill))
+                endpoint_count[x2, y] += 1
             y = top + 100 + 28 * j
             if s.get("reach_mode"):
                 body.append(_text(mode_x, y, s["reach_mode"], 14, INK, "start"))
@@ -430,6 +439,7 @@ def coordination_curves(setting, path):
                          _text(legend + 36, y, ("下级 " if lower else "本级 ") + s["stage"], 14, color, "start", True),
                          _text(time_x, y, f'{s["t_s"]:g} s', 14, INK, "end"),
                          _text(time_x + 36, y, label, 14, INK, "start")])
+        body.extend(markers)
         top = y0 + 99
     _save(path, width, top + 22, "保护配合曲线", "分支路时限与保护范围    /    横轴从本级保护安装处起算", body,
-          "实线为本级，虚线为下级。下级只绘至相邻线路末端，空心点表示无连续动作区段。")
+          "实线为本级，虚线为下级。下级只绘至相邻线路末端。空心点表示无连续动作区段，同心圆表示多个终点重合。")
