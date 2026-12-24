@@ -343,14 +343,16 @@ def inspect_temp(folder: Path, max_age_hours=168) -> dict:
         data, files = _snapshot(folder)
         report = _diagnose(data, files, age, age_as_warning=True)
         if report["ready_to_run"]:
-            try:
-                nodes, _, lines = _parse_rows(data, report["case"])
-                if not any(any(flow) for _, (i, j, _), flow, _ in lines if i != j):
-                    report["issues"].append("跨节点支路功率全部为零，请核对空载工况与作业")
-                _source_rows(data, {str(n): dict(pg=None, qg=None, pd=None, qd=None)
-                                    for n in nodes}, 1)
-            except (ValueError, IndexError) as exc:
-                report["issues"].append(f"结果结构 {exc}")
+            # Inspect each result family independently. A broken voltage
+            # card must not hide a complete set of zero branch flows.
+            nodes, elements = _topology(data, report["case"])
+            indexed = {str(n): dict(pg=None, qg=None, pd=None, qd=None) for n in nodes}
+            for reader, args in ((_voltage_rows, (nodes,)), (_branch_rows, (elements,)),
+                                 (_source_rows, (indexed, 1))):
+                try:
+                    reader(data, *args)
+                except (ValueError, IndexError) as exc:
+                    report["issues"].append(f"结果结构 {exc}")
         report["ok"] = not report["issues"]
         return report
     except (ValueError, OSError, IndexError) as exc:
@@ -359,6 +361,12 @@ def inspect_temp(folder: Path, max_age_hours=168) -> dict:
 
 def _parse_rows(data, case, *, power_tokens=None):
     nodes, elements = _topology(data, case)
+    voltages = _voltage_rows(data, nodes)
+    lines = _branch_rows(data, elements, power_tokens=power_tokens)
+    return nodes, voltages, lines
+
+
+def _voltage_rows(data, nodes):
     voltages = {}
     for row in _rows(data, "LF.LP1"):
         n = _int(row[0])
@@ -367,6 +375,10 @@ def _parse_rows(data, case, *, power_tokens=None):
         voltages[n] = _values(row, 1, 2, "LF.LP1")
         check(voltages[n][0] > 0, "LF.LP1 电压为零或为负，请核对作业、停运状态和结果时间")
     check(nodes.keys() == voltages.keys(), "LF.LP1 与输入的母线集合不一致")
+    return voltages
+
+
+def _branch_rows(data, elements, *, power_tokens=None):
     lines = []
     for k, by_key in elements.items():
         filename = f"LF.LP{k}"
@@ -387,8 +399,10 @@ def _parse_rows(data, case, *, power_tokens=None):
             lines.append((k, key, flow, by_key[key][1]))
         check(active.issubset(seen), f"{filename} 缺少在运支路结果")
     check(bool(lines), "无在运支路")
-    check(any(any(item[2]) for item in lines), "支路功率全部为零，需确认是否为空载作业")
-    return nodes, voltages, lines
+    check(any(i != j for _, (i, j, _), _, _ in lines), "无在运跨母线支路，无法核对跨节点潮流")
+    check(any(any(flow) for _, (i, j, _), flow, _ in lines if i != j),
+          "跨节点支路功率全部为零，请核对空载工况与作业")
+    return lines
 
 
 def _check_profile(p):

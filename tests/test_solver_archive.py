@@ -111,3 +111,20 @@ class ArchiveTest(unittest.TestCase):
                 with self.assertRaisesRegex(Problem, "LFCAL.LIS"):
                     native.read_result(self.src, dict(power="pu", voltage="pu", angle="deg",
                         base_mva=100, j_end="injection", require_trace=False, max_age_hours=240))
+
+    def test_missing_voltage_file_does_not_hide_zero_branch_flows(self):
+        self.zero_cross_bus_flow()
+        (self.src / "LF.LP1").unlink()
+        result = operations.diagnose(self.src, max_age_hours=240)
+        errors = {m["code"] for m in result["issues"] if m["severity"] == "error"}
+        self.assertTrue({"INCOMPLETE", "ALL_ZERO"} <= errors, errors)
+
+    def test_only_shunts_do_not_establish_zero_cross_bus_flow(self):
+        cards = _cards()
+        cards["LF.L2"] = "1,2,2,1,0,0.05,0,\n"
+        cards["LF.LP2"] = "2,2,1,0,-0.1,0,0,\n"
+        self.archive(cards)
+        result = operations.diagnose(self.src, max_age_hours=240)
+        self.assertFalse(result["ok"])
+        self.assertNotIn("ALL_ZERO", {m["code"] for m in result["issues"]})
+        self.assertTrue(any("无在运跨母线支路" in m["detail"] for m in result["issues"]))
