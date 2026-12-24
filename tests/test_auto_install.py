@@ -290,3 +290,9 @@ class ReleaseInstaller(unittest.TestCase):
                 self.assertIn("install-check.json", msg)
                 self.assertEqual(self.urls, [])
         self.launch.assert_not_called()
+
+    def test_first_auto_setup_respects_runtime_only_environment(self):
+        self.pack()
+        with patch.dict(os.environ, PSASP_RUNTIME_ONLY="1"):
+            self.assertEqual(self.invoke(self.args)[0], 0)
+        self.assertEqual(self.launch.call_args.kwargs["env"]["PSASP_RUNTIME_ONLY"], "1")
