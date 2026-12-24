@@ -1,5 +1,9 @@
 # Windows 现场验收与自动测试范围
 
+## 实机证据与自动化回归
+
+优先适配 PSASP 7.4.1。实机环境的原始版本标识和已经完成的普通交流潮流、工程复开、双工况原生 BMP 导图及 PNG 转换范围见[版本记录](compatibility.md#已完成的实机核对)。其他安装或补丁按下列步骤复验。
+
 ## 首次使用
 
 先完成[安装和自检](install.md)。自动安装后从数据目录的 `releases` 下进入对应版本。检查本轮 `install-check.json` 及实际版本。进入现场测试时打开已授权软件，选好普通交流作业副本，把作业的 `Temp` 文件夹拖到 `02-test.cmd`。第一次没有校准配置也能尝试保留原始结果。核对路径与版本，手动输入本次显示的确认串后切回目标窗口。打开新目录的 `检查结果.txt`，查看 `native_tested`、`raw_export`、`screenshot` 和 `calibrated`。只查安装可运行 `.\02-test.cmd --check-only`，成功也不表示求解通过。详细步骤及文件用途见[实机检查](../skills/psasp-powerflow/references/field.md)。
@@ -27,7 +31,7 @@ if ($LASTEXITCODE -ne 0) { throw '本次操作已取消' }
 
 ## 自动检查与实机反馈
 
-本版 Actions 在 Windows 和 Ubuntu 跑合成数据、CLI、MCP stdio、安装与升级检查。另有 Ruff 静态检查。打包阶段从同一提交构建两次，比对校验和并在含空格的目录解压自检。CI 不调用 PSASP、OpenLoadFlow、MATPOWER、OpenDSS 或其他外部引擎。README 中保留的 PowSyBl 图是历史独立算例，不代表本版已重新求解或验收过 PSASP。
+本版 Actions 在 Windows 和 Ubuntu 跑合成数据、CLI、MCP stdio、安装与升级检查。MCP 全工具测试实际启动服务，逐项调用启用的工具，对读写文件和独立计算检查样例结果，对需要外部引擎或桌面的操作检查拒绝及参数边界。另有 Ruff 静态检查。打包阶段从同一提交构建两次，比对校验和并在含空格的目录解压自检。厂商引擎与桌面的实机测试由现场安装完成。README 的 PowSyBl 图保留在对应软件的独立算例章节。
 
 建议现场各取一个已知收敛、不收敛、解列的作业，并用导出表副本单独清零一列，核对本版是否提示。保留原始记录，确认每项输入、软件补丁号及退出状态。未知状态会停止批量，不要修改报告以让程序继续。
 

@@ -16,6 +16,8 @@ python scripts/pf.py detect Job --root "$HOME/PSASP-Work"
 
 `detect` 只看指定目录、直接子目录 db 和 Temp，遇到当前目录和 Temp 各有一份潮流文件时停止。它不会连接数据库、修改卡片、操作窗口或启动任何程序。
 
+`markers.psasp_project_versions` 保存 .psasp 文件 [Project] 节的版本原值。现场实测为 7.4104，图形程序内含 7.41.04 标识，Windows 文件版本为 7.3.2.5380。目标适配版本为 PSASP 7.4.1。版本线索帮助定位安装，实际能力由原生求解、图形复开、导出与数值核对确认。
+
 | 返回字段 | 如何判断 |
 | --- | --- |
 | `markers`、`project_family` | DAT 前 64 KiB 内有 PSASP 6.x/7.x LF 文件头，且有 9L、0B 行，可记录相应家族线索。工程扩展名 .psasp 或 .pro 同时伴有 cdb_bus、cdb_acline、cdb_load 之一的同名 .frm、.MYD、.MYI 三个文件，记录 7.x 线索。单个扩展名、没有标记或家族冲突保留 unknown |

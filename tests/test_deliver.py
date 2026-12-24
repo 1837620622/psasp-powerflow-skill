@@ -1,5 +1,6 @@
 """Watcher checks with an existing PowSyBl export. No PSASP run or GUI is assumed."""
 import csv
+from io import BytesIO
 from pathlib import Path
 import sys
 import tempfile
@@ -64,6 +65,64 @@ class DeliveryChecks(unittest.TestCase):
         self.assertFalse(receipt["ready_for_delivery"])
         self.assertFalse(receipt["timed_out"])
         self.assertTrue(any("完全相同" in w for w in receipt["warnings"]))
+
+    @staticmethod
+    def _bmp(color, dpi=96, *, blank=False):
+        from PIL import Image, ImageColor
+        bio = BytesIO()
+        with Image.new("RGB", (3, 4), "white") as img:
+            if not blank:
+                img.putpixel((1, 2), ImageColor.getrgb(color))
+            img.save(bio, format="BMP", dpi=(dpi, dpi))
+        return bio.getvalue()
+
+    def test_pair_rejects_same_pixels_with_different_headers(self):
+        names = ["最大负荷潮流分布图.bmp", "最小负荷潮流分布图.bmp"]
+        a, b = self._bmp("red"), self._bmp("red", dpi=300)
+        self.assertNotEqual(a, b)
+
+        def send(_):
+            for name, body in zip(names, (a, b), strict=True):
+                (self.root / name).write_bytes(body)
+
+        receipt = self.watch(names, send)
+        self.assertFalse(receipt["ok"])
+        rows = receipt["received"]
+        self.assertEqual(rows[0]["pixel_sha256"], rows[1]["pixel_sha256"])
+        self.assertNotEqual(rows[0]["sha256"], rows[1]["sha256"])
+        self.assertTrue(rows[1]["duplicate_of"])
+
+    def test_pair_rejects_blank_export(self):
+        names = ["最大负荷潮流分布图.bmp", "最小负荷潮流分布图.bmp"]
+
+        def send(_):
+            (self.root / names[0]).write_bytes(self._bmp("red"))
+            (self.root / names[1]).write_bytes(self._bmp("blue", blank=True))
+
+        receipt = self.watch(names, send, timeout=2)
+        self.assertFalse(receipt["ok"])
+        self.assertEqual(receipt["missing"], [names[1]])
+        self.assertIn("空图", receipt["reasons"][names[1]])
+
+    def test_pair_recognizes_changed_received_source(self):
+        names = ["最大负荷潮流分布图.bmp", "最小负荷潮流分布图.bmp"]
+        initial = self._bmp("red")
+
+        def send(_):
+            (self.root / names[0]).write_bytes(initial)
+            dest = self.dest / "exports" / names[0]
+            limit = time.monotonic() + 5
+            while not dest.exists() or dest.stat().st_size != len(initial):
+                if time.monotonic() >= limit:
+                    raise RuntimeError("first export not collected")
+                time.sleep(.02)
+            (self.root / names[0]).write_bytes(self._bmp("yellow"))
+            (self.root / names[1]).write_bytes(self._bmp("blue"))
+
+        receipt = self.watch(names, send)
+        self.assertFalse(receipt["ok"])
+        self.assertEqual(receipt["changed_sources"], [names[0]])
+        self.assertEqual((self.dest / "exports" / names[0]).read_bytes(), initial)
 
     def test_original_bytes_and_duplicate_detection(self):
         names = ["另存 图纸/当前图.svg", "再次导出.svg"]

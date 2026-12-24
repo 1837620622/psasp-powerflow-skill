@@ -65,12 +65,33 @@ def _markers(files, dirs):
     db = _entries(dirs["db"])[0] if "db" in dirs else files
     tables = [s for s in ("cdb_bus", "cdb_acline", "cdb_load")
               if all(s + suffix in db for suffix in (".frm", ".myd", ".myi"))]
-    projects = sum(k.endswith(".psasp") for k in files)
+    projects = [p for name, p in files.items() if name.endswith(".psasp")]
+    check(len(projects) <= 64, "PSASP 工程文件过多，请指定单个工程")
+    project_versions = set()
+    for path in projects:
+        with path.open("rb") as stream:
+            head = stream.read(65537)
+        if len(head) > 65536:
+            continue
+        try:
+            body = textcodec.decode(head)[0]
+        except Problem:
+            continue
+        section = ""
+        for line in body.splitlines():
+            line = line.strip()
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1].strip().casefold()
+            if section == "project":
+                match = re.fullmatch(r"version\s*=\s*([67](?:\.\d{1,6}){1,4})", line, re.I | re.ASCII)
+                if match:
+                    project_versions.add(match.group(1))
     legacy = sum(k.endswith(".pro") for k in files)
-    families = {v[0] + ".x" for v in headers}
+    families = {v[0] + ".x" for v in (*headers, *project_versions)}
     if tables and (projects or legacy):
         families.add("7.x")
-    return dict(dat_lf_headers=sorted(headers), psasp_files=projects, pro_files=legacy,
+    return dict(dat_lf_headers=sorted(headers), psasp_files=len(projects), pro_files=legacy,
+                psasp_project_versions=sorted(project_versions),
                 cdb_triplets=tables, family_hints=sorted(families))
 
 
@@ -116,6 +137,8 @@ def detect(folder, options=None):
         check(len(hints) <= 1, "同目录的工程家族标记冲突，请分别选择工程")
         if hints:
             report["project_family"] = hints[0]
+        if len(markers["psasp_project_versions"]) > 1:
+            report["warnings"].append("工程头存在不同版本标记，请确认对应的工程和本机安装")
         if markers["dat_lf_headers"]:
             report["candidates"].append("dat-lf-header-only")
         if markers["cdb_triplets"]:

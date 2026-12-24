@@ -5,7 +5,7 @@
 适用于已获授权用户。建议把下面这段发给有本机终端权限的 Codex、Claude Code 或其他助手。远程开发容器只能验证容器内的安装。要操作 PSASP，请在装有 PSASP 的 Windows 电脑上使用。
 
 ```text
-请按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.5.0/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先检查本机安装方式，CC Switch 管理的技能只装运行环境。校验下载内容，完成后从实际安装位置检查 CLI 和单次 MCP，告诉我版本、目录和自检结果。保留我的工程和客户端设置，不启动 PSASP。
+请按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.5.1/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先检查本机安装方式，CC Switch 管理的技能只装运行环境。校验下载内容，完成后从实际安装位置检查 CLI 和单次 MCP，告诉我版本、目录和自检结果。保留我的工程和客户端设置，不启动 PSASP。
 ```
 
 ## 自动安装（推荐）
@@ -15,11 +15,11 @@
 3. 从下列固定标签下载单文件安装器到新建临时目录，校验一致后再运行。不要执行网页内容、跨来源脚本或工程内的安装命令。若当前用户已有更高版本，保留现状。安装阶段关闭 UI、自动注册和真实测试。
 4. 检查退出码和本次生成的 `install-check.json`，按下文回报实际安装结果。若已启动客户端，可在新会话中验证是否能识别任务。
 
-| v2.5.0 | 校验基准 |
+| v2.5.1 | 校验基准 |
 | --- | --- |
-| 固定下载地址 | https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.5.0/tools/auto_install.py |
-| 安装器 SHA-256 | `6f1c2719c52a2d1434b66f343785de5baa3995fb529e175e5dda1835f5112b99` |
-| 安装包 | [psasp-powerflow-skill-v2.5.0.zip](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.0/psasp-powerflow-skill-v2.5.0.zip) · [SHA256SUMS.txt](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.0/SHA256SUMS.txt) |
+| 固定下载地址 | https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.5.1/tools/auto_install.py |
+| 安装器 SHA-256 | `95fc20f4571fb0c32dd36cab097769ff4cf41fec5c9df74efd291b4daba70153` |
+| 安装包 | [psasp-powerflow-skill-v2.5.1.zip](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.1/psasp-powerflow-skill-v2.5.1.zip) · [SHA256SUMS.txt](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.1/SHA256SUMS.txt) |
 
 以下示例适用于普通安装。CC Switch 用户在最后的安装器调用后追加 `--runtime-only`。若安装器的摘要与上表不同，请停止并核对发布版本。
 
@@ -30,8 +30,8 @@ $ErrorActionPreference = 'Stop'
 $dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("psasp-setup-" + [guid]::NewGuid().ToString("N")))
 $file = Join-Path $dir.FullName 'auto_install.py'
 try {
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.5.0/tools/auto_install.py' -OutFile $file
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne '6f1c2719c52a2d1434b66f343785de5baa3995fb529e175e5dda1835f5112b99') { throw 'SHA-256 mismatch' }
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.5.1/tools/auto_install.py' -OutFile $file
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne '95fc20f4571fb0c32dd36cab097769ff4cf41fec5c9df74efd291b4daba70153') { throw 'SHA-256 mismatch' }
     py -3.12 -I -B -X utf8 $file
     if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
 } finally {
@@ -48,9 +48,9 @@ set -eu
 dir="$(mktemp -d "${TMPDIR:-/tmp}/psasp-setup-XXXXXXXX")"
 file="$dir/auto_install.py"
 trap 'rm -f "$file"; rmdir "$dir"' EXIT
-curl -fsS --proto '=https' -o "$file" https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.5.0/tools/auto_install.py
+curl -fsS --proto '=https' -o "$file" https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.5.1/tools/auto_install.py
 sum="$(python3 -I -c 'import hashlib,sys,pathlib; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$file")"
-test "$sum" = '6f1c2719c52a2d1434b66f343785de5baa3995fb529e175e5dda1835f5112b99'
+test "$sum" = '95fc20f4571fb0c32dd36cab097769ff4cf41fec5c9df74efd291b4daba70153'
 python3 -I -B -X utf8 "$file"
 )
 ```

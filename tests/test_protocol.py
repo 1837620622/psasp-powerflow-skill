@@ -48,6 +48,20 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(probe.conflicting_versions(None, "7.4.1"))
         self.assertFalse(probe.conflicting_versions("unknown", "7.4.1"))
 
+    def test_project_header_version_is_verbatim_not_runtime_confirmation(self):
+        self.fields()
+        project = self.root / "case.psasp"
+        project.write_bytes(b"[Project]\r\nname=case\r\nversion=7.4104\r\n[Database]\r\nversion=6.2\r\n")
+        report = protocol.detect(self.root)
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["markers"]["psasp_project_versions"], ["7.4104"])
+        self.assertEqual(report["project_family"], "7.x")
+        self.assertFalse(report["runtime_verified"])
+        self.assertFalse(report["probe"]["exact_version_verified"])
+        project.write_bytes(b"[Project]\nversion=6.2\n")
+        (self.root / "other.psasp").write_bytes(b"[Project]\nversion=7.4.1\n")
+        self.assertFalse(protocol.detect(self.root)["ok"])
+
     def test_resource_number(self):
         self.assertEqual(probe.file_family("6.28.0.7"), "6.x")
         self.assertEqual(probe.file_family("7.4.11"), "7.x")

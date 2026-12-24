@@ -12,43 +12,14 @@ import threading
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-from pfkit import deliver, native
+from pfkit import deliver
 from pfkit.common import Problem, check, inside, save, work_subdir_name, workspace_root
+from pfkit.flowpair import PAIR, inspect_pair, recheck_pair
 from pfkit.service import Service
+from pfkit.scratch import child_environment
 
 DRAWINGS = {"electrical": "电气接线图", "geographic": "地理接线图", "flow": "潮流分布图"}
 FORMATS = ("emf", "pdf", "svg", "png", "wmf", "bmp", "jpg", "jpeg", "tif", "tiff")
-
-
-PAIR = ["最大负荷潮流分布图", "最小负荷潮流分布图"]
-
-
-def inspect_pair(base, maximum, minimum):
-    """只比较同一基准、同一接线、同一原始功率单位下的两套交流作业。"""
-    check(maximum and minimum, "分别指定 --max-temp 和 --min-temp 对应的原生结果目录")
-    cases, networks = [], []
-    for label, folder in zip(PAIR, (maximum, minimum), strict=True):
-        data, files = native._snapshot(inside(base, folder))
-        raw = native._read_raw(data, files)
-        case = raw["evidence"]["case"]
-        check(case["case_name"], "请先核实两套 LF.L0 的作业名")
-        nodes, _ = native._topology(data, case)
-        indexed = {str(i): dict(pg=None, qg=None, pd=None, qd=None) for i in nodes}
-        native._source_rows(data, indexed, 1)
-        loads = [row["pd"] for row in indexed.values() if row["pd"] is not None]
-        check(loads, "缺少 LF.LP6 实际负荷，无法检查工况顺序")
-        branches = sorted((e["card"], e["i"], e["j"], e["circuit"]) for e in raw["branches"])
-        networks.append((case["base_mva"], nodes, branches))
-        cases.append(dict(drawing=label, name=case["case_name"], case_no=case["case_no"],
-                          input_hash=raw["input_hash"], base_mva=case["base_mva"],
-                          load_raw=sum(loads), last_iteration=raw["trace"][-1],
-                          result_hashes={k: v["sha256"] for k, v in files.items() if k in native.RESULTS}))
-    a, b = cases
-    check(networks[0] == networks[1], "两套作业基准、母线或支路不同，请分别核实")
-    check(a["input_hash"] != b["input_hash"], "两份作业输入指纹相同")
-    check((a["case_no"], a["name"]) != (b["case_no"], b["name"]), "两份作业身份相同")
-    check(a["load_raw"] > b["load_raw"], "最大负荷未高于最小负荷，请核对结果目录及功率单位")
-    return cases
 
 
 def drawings(value):
@@ -102,11 +73,13 @@ def choose(args, quiet):
     else:
         ext = extension(args.format)
     if selected == PAIR:
-        check(ext in ("bmp", "emf"), "双工况收图只接收原软件直接导出的 BMP 或 EMF")
+        check(ext in ("bmp", "emf", "png"), "双工况请选择 BMP、EMF，或 BMP 无损转存的 PNG")
+        if ext == "png":
+            ext = "bmp"
     return [f"{label}.{ext}" for label in selected]
 
 
-def announce(stop, folder, names, timeout, quiet):
+def announce(stop, folder, names, timeout, quiet, cases=None):
     # collect creates exports/ only after checking all targets. The folder itself
     # belongs to this invocation, so a previous batch cannot signal readiness.
     while not stop.is_set():
@@ -115,11 +88,14 @@ def announce(stop, folder, names, timeout, quiet):
         if active:
             files = [str(folder / name) for name in names]
             if quiet:
-                print(json.dumps(dict(event="ready", files=files, timeout=timeout),
+                print(json.dumps(dict(event="ready", files=files, timeout=timeout, expected_cases=cases),
                                  ensure_ascii=False), flush=True)
             else:
                 print(f"收图已就绪，共等 {timeout} 秒。现在请在软件中按下面的完整路径逐张另存。")
                 print(*files, sep="\n", flush=True)
+                if cases:
+                    for case in cases:
+                        print(case["drawing"], case["name"], "作业负荷原值", case["load_raw"], flush=True)
                 print("请保留原格式和文件名，别重复加后缀。全部收齐后会自动结束。", flush=True)
             return
         stop.wait(.025)
@@ -162,8 +138,12 @@ def collect(work, names, timeout, quiet, pair=None, png_copy=False):
     folder = base / work_subdir_name("收图")
     folder.mkdir(parents=True, exist_ok=False)
     service = Service(folder)
+    cases = pair[2] if pair else None
+    if cases:
+        save(folder / "flow-pair.json", dict(status="awaiting_exports", expected_cases=cases,
+                                           producer_verified=False, ready_for_delivery=False))
     stop = threading.Event()
-    notifier = threading.Thread(target=announce, args=(stop, folder, names, timeout, quiet),
+    notifier = threading.Thread(target=announce, args=(stop, folder, names, timeout, quiet, cases),
                                 daemon=True)
     notifier.start()
     try:
@@ -176,15 +156,30 @@ def collect(work, names, timeout, quiet, pair=None, png_copy=False):
     index = run / result["index"]
     if pair:
         maximum, minimum, cases = pair
-        check(inspect_pair(base, maximum, minimum) == cases, "收图期间作业内容发生变化，需重新核对")
-        result["expected_cases"] = cases
-        result["units_verified"] = False
+        recheck_pair(base, maximum, minimum, cases, result)
     if png_copy and result["ok"]:
         target = folder / "PNG"
-        result["png_copies"] = copy_png(run, result["received"], target)
-        result["png_folder"] = str(target)
-        if not quiet:
-            print("逐像素核对通过，PNG 副本在", target)
+        cleanup = {}
+        try:
+            # 两张图均通过转换和像素校验之后，才公开 PNG 目录。
+            with child_environment(folder, report=cleanup) as env:
+                staged = Path(env["TEMP"]) / "PNG"
+                copies = copy_png(run, result["received"], staged)
+                check(not target.exists(), "PNG 目标目录已存在")
+                staged.rename(target)
+            result["png_copies"] = copies
+            result["png_folder"] = str(target)
+            if not quiet:
+                print("逐像素核对通过，PNG 副本在", target)
+        except (ValueError, OSError, RuntimeError) as exc:
+            result["ok"] = False
+            result["warnings"].append(f"PNG 转换失败，原图已保留：{exc}")
+        result["png_cleanup"] = cleanup
+        if cleanup.get("status") == "retained":
+            result["warnings"].append("本轮转换临时目录仍被占用，请参考 png_cleanup 检查")
+    if pair:
+        save(folder / "flow-pair.json", dict(result, status="received" if result["ok"] else "incomplete",
+                                           run=str(run)))
     if quiet:
         output = dict(result, event="complete", run=str(run), index=str(index),
                       manifest=str(run / "manifest.json"))
@@ -211,7 +206,7 @@ def main(argv=None):
     cli.add_argument("--min-temp", help="最小负荷结果目录，相对工作区")
     cli.add_argument("--check-only", action="store_true", help="仅检查双工况的结果卡，不收图")
     cli.add_argument("--png-copy", action="store_true", help="保留原始 BMP 并额外保存逐像素核对的 PNG")
-    cli.add_argument("--format", help="软件实际支持的格式，如 emf 或 pdf")
+    cli.add_argument("--format", help="原软件支持的格式；双工况 png 使用 BMP 原件并转换")
     cli.add_argument("--timeout", type=int, default=300, help="整批等待秒数，默认 300")
     cli.add_argument("--root", default=os.getenv("PSASP_WORKSPACE") or Path.home() / "PSASP-Work",
                      help="每轮在工作区新建独立收图目录")
@@ -221,16 +216,22 @@ def main(argv=None):
              or not sys.stdin.isatty())
     try:
         pair = None
-        if args.png_copy:
-            check(not args.check_only and args.format and extension(args.format) == "bmp",
-                  "--png-copy 仅在收图时与 --format bmp 一起使用")
         if args.check_only:
             check(args.drawings and drawings(args.drawings) == PAIR, "--check-only 仅用于 flow-pair")
             names = PAIR
         else:
             names = choose(args, quiet)
-        if [Path(name).stem for name in names] == PAIR:
-            checks = inspect_pair(workspace_root(args.root, create=False), args.max_temp, args.min_temp)
+        is_pair = [Path(name).stem for name in names] == PAIR
+        bmp = all(Path(name).suffix.lower() == ".bmp" for name in names)
+        check(not args.png_copy or (not args.check_only and bmp), "--png-copy 仅适用于 BMP 原图")
+        if is_pair:
+            base = workspace_root(args.root, create=False)
+            if not quiet:
+                if not args.max_temp:
+                    args.max_temp = prompt("最大负荷原生结果目录，相对工作区", str)
+                if not args.min_temp:
+                    args.min_temp = prompt("最小负荷原生结果目录，相对工作区", str)
+            checks = inspect_pair(base, args.max_temp, args.min_temp)
             if args.check_only:
                 print(json.dumps(dict(event="checked", expected_cases=checks, units_verified=False,
                                       producer_verified=False, ready_for_delivery=False), ensure_ascii=False))
@@ -238,7 +239,7 @@ def main(argv=None):
             pair = (args.max_temp, args.min_temp, checks)
         else:
             check(not (args.max_temp or args.min_temp), "两套结果目录仅用于 flow-pair")
-        return collect(args.root, names, args.timeout, quiet, pair, args.png_copy)
+        return collect(args.root, names, args.timeout, quiet, pair, args.png_copy or (is_pair and bmp))
     except (KeyboardInterrupt, EOFError):
         error, status = "已取消收图，原文件不会删除。", 130
     except (OSError, ValueError, RuntimeError) as exc:

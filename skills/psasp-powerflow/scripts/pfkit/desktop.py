@@ -639,15 +639,19 @@ def _capture(api, state, action, opts, dest, origin):
     check(_within(state["client_rect"], [0, 0, state["width"], state["height"]]),
           "客户区坐标异常，请检查 DPI 及窗口状态")
     check(opts.get("hwnd") is not None or state["active"], "前台窗口已切换")
+    # 两种截图都会保存整窗，因此要核验整个客户区，避免只核对裁剪范围。
+    check(state["enabled"], "请先处理阻塞目标窗口的对话框")
+    full_client = api.view_rect(state, {})
     rect = None
+    specific_view = action == "capture_view" and ("region" in opts or "control" in opts)
     if action == "capture_view":
-        check(state["enabled"], "请先处理阻塞目标窗口的对话框")
-        rect = api.view_rect(state, opts)
+        rect = api.view_rect(state, opts) if specific_view else full_client
     raw, flag = api.capture(state)
     utc = datetime.now(timezone.utc).isoformat()
     after = api.inspect(state["hwnd"])
     check(after["token"] == state["token"] and after["active"] == state["active"]
-          and (rect is None or api.view_rect(after, opts) == rect),
+          and api.view_rect(after, {}) == full_client
+          and (not specific_view or api.view_rect(after, opts) == rect),
           "截图时焦点、窗口或控件发生变化，请重新读取")
     if "token" in opts:
         _verify_token(after, opts["token"])
@@ -656,7 +660,8 @@ def _capture(api, state, action, opts, dest, origin):
     record.update(origin, action=action, token=_token(state), utc=utc,
                   executable=api.path.name, method="Win32.PrintWindow", print_flags=flag,
                   coordinates="window_physical_pixels", control=opts.get("control"),
-                  occlusion_checked=rect is not None, verified_simulation=False)
+                  occlusion_checked=True, occlusion_scope="client",
+                  cursor_overlay_added=False, verified_simulation=False)
     return _save_capture(dest, record, raw, rect)
 
 

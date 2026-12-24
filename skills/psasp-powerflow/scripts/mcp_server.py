@@ -295,9 +295,13 @@ def server(root, *, profile=None, only=None):
                         options=dict(capture=capture, hwnd=hwnd, timeout=timeout))
 
     @tool(annotations=NEW)
-    def psasp_collect_drawings(files: list[str], timeout: int = 120) -> dict[str, Any]:
-        """Wait for new native drawings and preserve their bytes. No screen capture or redrawing."""
-        return svc.call("collect", options=dict(files=files, timeout=timeout))
+    def psasp_collect_drawings(files: list[str] | None = None, timeout: int = 120,
+                               max_temp: str | None = None, min_temp: str | None = None,
+                               check_only: bool = False) -> dict[str, Any]:
+        """Check two native flow jobs or receive new native drawings. Preserve original bytes."""
+        options = dict(files=files, timeout=timeout, max_temp=max_temp, min_temp=min_temp,
+                       check_only=check_only)
+        return svc.call("collect", options={k: v for k, v in options.items() if v is not None})
 
     @tool(annotations=NEW)
     def psasp_observe(hwnd: int | None = None, region: list[int] | None = None,

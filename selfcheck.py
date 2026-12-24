@@ -22,17 +22,28 @@ from pfkit.common import check, inside
 from pfkit.service import ACTIONS, Service
 
 
-async def smoke(root):
+async def smoke(root, profile="inspect"):
     settings = StdioServerParameters(
         command=sys.executable,
         args=[str(SCRIPTS / "mcp_server.py"), "--root", str(root)],
-        env={k: v for k, v in os.environ.items() if k.startswith("PSASP_")} | {"PYTHONUTF8": "1", "PSASP_MCP_PROFILE": "inspect", "PSASP_ALLOW_UI": "0"})
+        env={k: v for k, v in os.environ.items() if k.startswith("PSASP_")} | {
+            "PYTHONUTF8": "1", "PSASP_MCP_PROFILE": profile, "PSASP_ALLOW_UI": "0"})
     async with stdio_client(settings) as streams:
         async with ClientSession(*streams) as client:
             await client.initialize()
             names = {t.name for t in (await client.list_tools()).tools}
-            check(len(names) == 11 and "psasp_native" not in names and "psasp_read_page" in names and "psasp_demo" not in names,
-                  "MCP tool inventory differs")
+            if profile == "inspect":
+                check(len(names) == 11 and "psasp_native" not in names and "psasp_read_page" in names
+                      and "psasp_demo" not in names, "MCP 默认工具清单不一致")
+            else:
+                check(len(names) == 37 and {"psasp_native", "psasp_model", "psasp_collect_drawings",
+                                            "psasp_setting", "psasp_temp"} <= names
+                      and not {"psasp_act", "psasp_invoke", "psasp_operate"} & names,
+                      "MCP 完整工具组不一致")
+                route = await client.call_tool("psasp_route", {"request": "只需最大最小负荷潮流图，不操作电脑"})
+                check(not route.isError and route.structuredContent["native_export_required"]
+                      and route.structuredContent["drawing_cases"] == ["最大负荷", "最小负荷"]
+                      and not route.structuredContent["computer_use"], "MCP 双工况原图路由异常")
             guide = await client.read_resource("psasp://guide/sop")
             check("PSASP" in guide.contents[0].text, "MCP guide not found")
             result = await client.call_tool("psasp_doctor", {})
@@ -116,7 +127,17 @@ def run(args, report):
     check(cli["version"] == VERSION and tuple(cli["actions"]) == ACTIONS and not cli["python_solver"],
           "CLI version or command inventory differs")
     report.update(cli=len(ACTIONS), mcp=asyncio.run(asyncio.wait_for(smoke(svc.root), 90)),
+                  mcp_all=asyncio.run(asyncio.wait_for(smoke(svc.root, "all"), 90)),
                   capabilities=cli["capabilities"])
+    from organize_scripts import save_script, run_script
+
+    with TemporaryDirectory(dir=svc.resolve("."), prefix="helper-smoke-") as folder:
+        script = b"from pathlib import Path\nPath('probe.tmp').write_bytes(b'check')\n"
+        saved = save_script(folder, "自检脚本", "核对.py", script)
+        helper = run_script(folder, "自检脚本", "核对.py")
+        check(helper["ok"] and helper["cleanup"]["bytes_removed"] == 5
+              and Path(saved["file"]).read_bytes() == script, "辅助脚本与临时文件自检失败")
+        report["helper_cleanup"] = helper["cleanup"]
     def record(label, *params, **kwargs):
         data = svc.call(*params, **kwargs)
         report[label] = data["run"]

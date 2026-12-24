@@ -17,6 +17,7 @@ SVG = ROOT / "docs/media/ieee14-vl4.svg"
 sys.path.insert(0, str(SCRIPT.parent))
 sys.path.insert(0, str(ROOT))
 import collect_drawings as cli
+from pfkit import flowpair, native
 from pfkit.common import digest, load, verify
 from tools.package import validate
 
@@ -56,6 +57,42 @@ class CollectLauncher(unittest.TestCase):
         with self.assertRaises(ValueError):
             cli.inspect_pair(self.work, "高", "低")
         self.assertEqual(len(list(self.work.iterdir())), 2)
+
+    def test_flow_pair_load_records_include_all_active_loads(self):
+        from test_native import _cards
+        data = {name: body.encode("gb18030") for name, body in _cards().items()}
+        nodes, _ = native._topology(data, native._header(data))
+        flowpair._check_load_records(data, nodes)
+        data["LF.L6"] += b"1,2,2,0,.1,.02,1,0,\n"
+        with self.assertRaisesRegex(ValueError, "缺少投运负荷"):
+            flowpair._check_load_records(data, nodes)
+        data["LF.L6"] = data["LF.L6"].replace(b"1,2,2,0", b"0,2,2,0")
+        flowpair._check_load_records(data, nodes)
+        data["LF.LP6"] = b"2,1,.5,.12,\n2,2,.1,.02,\n"
+        with self.assertRaisesRegex(ValueError, "停运负荷"):
+            flowpair._check_load_records(data, nodes)
+
+    def test_flow_pair_interactive_selects_results_and_png(self):
+        from test_native import _cards, _write
+        for index, folder in enumerate(("高", "低")):
+            work = self.work / folder
+            work.mkdir(parents=True)
+            for name, body in _cards().items():
+                if index and name == "LF.L0":
+                    body = body.replace("冬季,方式", "春季,方式")
+                if index and name in ("LF.L6", "LF.LP6"):
+                    body = body.replace(".50", ".30")
+                _write(work, name, body)
+        with patch.dict(os.environ, {"PSASP_NONINTERACTIVE": "0"}), \
+                patch.object(sys.stdin, "isatty", return_value=True), \
+                patch("builtins.input", side_effect=["5", "png", "高", "低"]), \
+                patch.object(cli, "collect", return_value=0) as collect, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["--root", str(self.work), "--timeout", "5"]), 0)
+        args = collect.call_args.args
+        self.assertEqual(args[1], [f"{name}.bmp" for name in cli.PAIR])
+        self.assertEqual(args[4][:2], ("高", "低"))
+        self.assertTrue(args[5])
 
     def test_png_conversion_preserves_every_pixel_and_original_hash(self):
         from PIL import Image

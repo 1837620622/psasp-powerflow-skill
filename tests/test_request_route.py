@@ -53,7 +53,8 @@ class TaskRouting(unittest.TestCase):
         self.assertFalse(r["requires_confirmation"])
 
     def test_flow_pair_requires_native_exports(self):
-        for text in ("最大负荷和最小负荷的潮流分布图", "不需要电脑操作，先截图，再导出最大、最小负荷潮流图"):
+        for text in ("最大负荷和最小负荷的潮流分布图", "最大最小负荷潮流图",
+                     "不需要电脑操作，先截图，再导出最大、最小负荷潮流图"):
             result = self.ask(text)
             self.assertEqual(result["drawing_cases"], ["最大负荷", "最小负荷"])
             self.assertTrue(result["native_export_required"])
@@ -101,6 +102,8 @@ class TaskRouting(unittest.TestCase):
                 self.assertEqual(self.ask(text)["next_action"], expected)
 
     def test_ambiguous_jobs_never_infer_newest_or_follow_generated_copies(self):
+        self.cards(self.svc.root / "临时文件/Temp")
+        self.cards(self.svc.root / "__pycache__/Temp")
         self.cards(self.svc.root / "runs/old/Temp")
         self.assertEqual(self.ask("做潮流计算")["path"], "西安电网/Temp")
         self.cards(self.svc.root / "第二份/Temp")

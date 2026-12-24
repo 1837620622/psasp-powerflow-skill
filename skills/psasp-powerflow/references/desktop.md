@@ -42,7 +42,7 @@ Get-PsaspWindowEvidence @{ action = 'screenshot'; hwnd = $window }
 Get-PsaspWindowEvidence @{ action = 'capture_view'; hwnd = $window }
 ```
 
-`screenshot` 保留整个目标窗口，包括标题栏。对显式指定的后台窗口也使用目标窗口自己的 PrintWindow 输出。要按当前可见范围取图，请移开重叠窗口，保持图窗未最小化、已绘制且没有阻塞弹窗。窗口太大时可用 MCP 调用，也可在执行命令前给自己留出几秒把软件切到前台。
+`screenshot` 保留整个目标窗口，包括标题栏。`screenshot` 和 `capture_view` 在保存前后都检查目标窗口完整客户区的位置和遮挡，发现其他窗口重叠、阻塞弹窗或窗口状态变化时停止保存。显式指定的窗口也必须可见且没有遮挡。取图使用目标窗口自己的 PrintWindow 像素，工具不添加鼠标指针、点击标记或光晕。若目标窗口来自更高权限的进程且无法操作，请记录原因，由操作者切换到目标窗口后重新读取。
 
 ```powershell
 Start-Sleep -Seconds 4

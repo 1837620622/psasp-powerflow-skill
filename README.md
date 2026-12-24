@@ -10,31 +10,18 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**v2.5.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.0/psasp-powerflow-skill-v2.5.0.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.5.1 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.1/psasp-powerflow-skill-v2.5.1.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
 在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。v2.3 起支持电网建模、短路计算、继电保护整定、定值编制和工程校验。日常优先用 CLI，38 条 CLI 命令按次执行。显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
 
-<p align="center">
-  <a href="docs/media/ieee14-s1-s3.svg"><img width="900" src="docs/media/ieee14-s1-s3.svg" alt="PowSyBl 直接导出的 IEEE 14 节点网络 S1、S2、S3 变电站单线图，含潮流方向及读数"></a>
-  <br>
-  <strong>IEEE 14　·　S1 / S2 / S3　·　135 kV</strong><br>
-  <sub>OpenLoadFlow 交流潮流　/　PowSyBl 原生多站单线图　/　黑色为有功，蓝色为无功</sub>
-</p>
-
-<div align="center">
-
-[查看原始 SVG](docs/media/ieee14-s1-s3.svg)　·　[查看软件导出的图元数据](docs/media/ieee14-s1-s3.json)　·　[复核读数与箭头](tools/check_powsybl.py)
-
-</div>
-
-> 图例沿用先前由 PowSyBl 原生导出的独立算例。本版只做合成数据和接口验证。PSASP 计算只调用已授权的本机程序。没有可用引擎或本轮有效结果时，程序停止并记录原因。7.4.1 的实际安装、授权和图窗仍需现场验收。
+面向 PSASP 7.4.1 的普通交流潮流流程。本次在 Windows 的 PSASP 7 系列安装上完成两套作业求解、工程复开和软件直接导图验证，并用原生结果及导出文件验证解析、双工况校验和 PNG 转存。实测工程版本与文件版本见[实机核对记录](docs/compatibility.md#已完成的实机核对)。
 
 ## 把这段发给电脑上的 Codex 或 Claude Code
 
 ```text
-按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.5.0/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
+按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.5.1/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
 ```
 
 | 目前怎么使用 | 安装 | 以后怎么更新 |
@@ -76,7 +63,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.0/psasp-powerflow-skill-v2.5.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.1/psasp-powerflow-skill-v2.5.1.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.1/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 
@@ -210,7 +197,21 @@ $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 
 ## PowSyBl 原生潮流和出图
 
-需要这个接口时，在手动运行 `01-install.cmd` 或 `sh 01-install.sh` 前设置 `PSASP_WITH_POWSYBL=1`。自动安装器和更新器只处理基础依赖。下面使用 PowSyBl 自带的 IEEE 14 节点网络跑一次交流潮流，核对母线功率平衡、支路潮流和端点，导出页首三站合图、VL4 和 VL5 单线图、全网区域图及原生图元数据。沿用上面 PowerShell 中的 `$work`、`$py` 和 `$pf`。
+<p align="center">
+  <a href="docs/media/ieee14-s1-s3.svg"><img width="900" src="docs/media/ieee14-s1-s3.svg" alt="PowSyBl 直接导出的 IEEE 14 节点网络 S1、S2、S3 变电站单线图，含潮流方向及读数"></a>
+  <br>
+  <strong>IEEE 14　·　S1 / S2 / S3　·　135 kV</strong><br>
+  <sub>OpenLoadFlow 交流潮流　/　PowSyBl 原生多站单线图　/　黑色为有功，蓝色为无功</sub>
+</p>
+
+<div align="center">
+
+[查看原始 SVG](docs/media/ieee14-s1-s3.svg)　·　[查看软件导出的图元数据](docs/media/ieee14-s1-s3.json)　·　[复核读数与箭头](tools/check_powsybl.py)
+
+</div>
+
+
+需要这个接口时，在手动运行 `01-install.cmd` 或 `sh 01-install.sh` 前设置 `PSASP_WITH_POWSYBL=1`。自动安装器和更新器只处理基础依赖。下面使用 PowSyBl 自带的 IEEE 14 节点网络跑一次交流潮流，核对母线功率平衡、支路潮流和端点，导出本节三站合图、VL4 和 VL5 单线图、全网区域图及原生图元数据。沿用上面 PowerShell 中的 `$work`、`$py` 和 `$pf`。
 
 ```powershell
 @'
@@ -235,7 +236,7 @@ if ($LASTEXITCODE -ne 0) { throw '未获得本次计算许可' }
 
 在左侧原图上，无功显示为 <code>−0</code>。对应的原始结果是 <strong>−0.428 Mvar</strong>。图面取整后保留了流入方向。判断导出清零前，先核实显示精度和软件内的原始数值。
 
-这张图有 12 处功率读数，页首三站图有 26 处。单独运行 <code>tools/check_powsybl.py</code> 可用本机引擎逐项复核读数、箭头方向和图元编号。本版发布流程没有重跑该算例。
+这张图有 12 处功率读数，本节三站图有 26 处。单独运行 <code>tools/check_powsybl.py</code> 可用本机引擎逐项复核读数、箭头方向和图元编号。本版发布流程没有重跑该算例。
 
 [原始摘要](docs/media/ieee14-vl4.json) · [验证流程](docs/verification.md)
 
