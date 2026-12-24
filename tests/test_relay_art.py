@@ -7,6 +7,7 @@ from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "psasp-powerflow" / "scripts"))
 from pfkit.reporting import diagrams
+from pfkit.verification import selectivity
 
 
 def network():
@@ -120,3 +121,78 @@ def example_curves():
                             next=pid, next_line=line, next_length_km=km,
                             steps=[dict(stage="Ⅰ段", t_s=.001, reach=0), dict(stage="Ⅱ段", t_s=.002, reach=1.5)])
                        for pid, line, km in [("P2", "L2", 10), ("P3", "L3", 30)]]}
+
+
+class Criteria(dict):
+    def required(self, name):
+        return .15
+
+
+class SyntheticPath:
+    """A and B both energize the left branch. Only B energizes the right branch."""
+
+    def __init__(self):
+        self.prot = {pid: dict(id=pid, line=lid, at=a, far=b) for pid, lid, a, b in (
+            ("P1", "L1", "A", "B"), ("P2", "L2", "B", "C"), ("P3", "L3", "B", "D"))}
+        self.scan_step, self.k = .1, Criteria(dt=.5)
+        self.calls = []
+
+    def downstream(self, p):
+        return [self.prot["P2"], self.prot["P3"]] if p["id"] == "P1" else []
+
+    def length(self, p):
+        return {"L1": 10, "L2": 16, "L3": 20}[p["line"]]
+
+    def line_ohm(self, line):
+        return {"L1": [10j], "L2": [16j], "L3": [20j]}[line]
+
+    def modes_with(self, lines):
+        return ["乙"] if "L3" in lines else ["甲", "乙"]
+
+    def along(self, p, fraction):
+        return p["line"], fraction
+
+    def fault(self, mode, location, ftype):
+        return mode, *location, ftype
+
+    def through(self, p, result, quantity="imax_ka"):
+        mode, line, fraction, ftype = result
+        self.calls.append((p["id"], mode, line, ftype, quantity, fraction))
+        if quantity == "i3i0_ka":
+            return 0
+        if p["id"] == "P1":
+            if line == "L1":
+                return 2 if mode == "甲" or fraction <= .6 else 0
+            if line == "L2":
+                return 2 if mode == "乙" or fraction <= .37 else 0
+        return 2 if fraction <= .72 else 0
+
+
+def _stage(key, t=.5):
+    return dict(key=key, stage=key, iset_ka=1, iset_a=1000, t_s=t)
+
+
+class RelaySelectivity(unittest.TestCase):
+    def test_explicit_partner_stage_and_legacy_fallback(self):
+        ctx = SyntheticPath()
+        for kind, first, second in (("overcurrent", "I1", "I2"), ("zero_sequence", "I01", "I02"),
+                                    ("distance", "Z1", "Z2")):
+            with self.subTest(kind=kind):
+                stage = dict(_stage(second), partner_stage=second, partner="P2", basis="已复核")
+                rows = {"P1": {kind: dict(name=kind, stages=[stage])},
+                        "P2": {kind: dict(name=kind, stages=[dict(_stage(first, 0), range_min=.5, range_max=.6),
+                                                            _stage(second)])}}
+
+                def checked():
+                    return next(r["ok"] for r in selectivity.check(ctx, rows) if r["item"] == "Ⅱ段时间级差")
+
+                self.assertFalse(checked())
+                stage.update(line_stage=second, partner_stage="LV")
+                self.assertFalse(checked())
+                del stage["line_stage"]
+                stage.update(partner_stage=first, basis="改与下级Ⅱ段配合")
+                self.assertTrue(checked())
+                del stage["partner_stage"]
+                self.assertFalse(checked())
+                stage.update(basis="与下级 名称误含Ⅱ段配合 电流Ⅰ段配合")
+                self.assertTrue(checked())
