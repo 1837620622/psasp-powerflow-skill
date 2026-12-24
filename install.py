@@ -14,6 +14,9 @@ import tempfile
 import tomllib
 from uuid import uuid4
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 NAME = "psasp-powerflow"
 SOURCE = Path(__file__).resolve().parent / "skills" / NAME
 

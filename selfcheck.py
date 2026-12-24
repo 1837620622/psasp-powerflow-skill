@@ -8,6 +8,9 @@ import subprocess
 import sys
 import time
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 

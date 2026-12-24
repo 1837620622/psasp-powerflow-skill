@@ -1,14 +1,11 @@
 """本地检查 PSASP Powerflow 技能和运行环境，或按需添加 CC Switch 仓库。"""
-import sys
-
-sys.dont_write_bytecode = True
-
 import argparse
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 LINK = "ccswitch://v1/import?resource=skill&repo=1837620622/psasp-powerflow-skill&branch=main"
