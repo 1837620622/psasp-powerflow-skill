@@ -140,12 +140,6 @@ def run(model, options=None):
             results[pid]["directional"] = advanced.directional_need(ctx, p, results[pid])
         if p.get("line") and opt.get("adaptive") and "overcurrent" in p["types"]:
             results[pid]["adaptive"] = advanced.adaptive(ctx, p)
-    for entry in results.values():
-        for block in entry.values():
-            for st in (block.get("stages", []) if isinstance(block, dict) else []):
-                for key in ("t_s", "t2_s"):
-                    if isinstance(st.get(key), float):
-                        st[key] = round(st[key], 3)
     ordered = [results[pid] for pid in chosen]
     checks = sensitivity.summarize(ordered)
     coord = selectivity.check(ctx, results, selected=chosen)
