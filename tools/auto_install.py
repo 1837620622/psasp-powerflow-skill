@@ -156,7 +156,7 @@ def _unique(pairs):
     return result
 
 
-def local_state():
+def local_state(*, updating=False):
     """An older copy of this installer must respect the latest local install record."""
     record = default_root().parent / "install-check.json"
     if not os.path.lexists(record):
@@ -166,6 +166,7 @@ def local_state():
     info = json.loads(record.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique)
     require(isinstance(info, dict) and type(info.get("ok")) is bool
             and info.get("mode") in ("runtime-only", "installed"), "请核对本机 install-check.json")
+    require(not updating or info["ok"], "上次安装尚未完成，请检查 install-check.json，用同版 01-install 修复后再更新")
     # A failed check does not prove that an older installation is safe to overwrite.
     version = max(VERSION, info.get("version"), key=_version_key)
     return version, info["mode"] == "runtime-only"
@@ -279,7 +280,7 @@ def main(argv=None):
         version, digests = VERSION, {}
         if args.update or args.check_update:
             require(args.from_dir is None, "查询正式更新不能与 --from-dir 同用")
-            current, _ = local_state()
+            current, _ = local_state(updating=True)
             version, digests = latest_release()
             print(f"本地版本下限 {current}，GitHub 正式版 {version}", flush=True)
             if _version_key(version) <= _version_key(current):
