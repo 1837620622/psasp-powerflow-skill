@@ -1,6 +1,6 @@
 # Python 接口与跨软件结果比对
 
-在已安装的技能目录或发行包的 `skills/psasp-powerflow` 目录执行。`pfkit.service.Service` 与 CLI、MCP 共用同一组检查。传给 `Service` 的是本机工作区，后续文件路径均相对于它。软件只能从可信的本机安装位置启动。不要把外来工程加入 `sys.path`。
+在已安装的技能目录或发行包的 `skills/psasp-powerflow` 目录执行。`pfkit.service.Service` 与 CLI、MCP 共用同一组检查。传给 `Service` 的是技能目录以外的本机绝对工作区路径，后续文件路径均相对于它。下文默认使用 `$HOME/PSASP-Work`，自定义过 `PSASP_WORKSPACE` 时请同步替换。软件只能从可信的本机安装位置启动。不要把外来工程加入 `sys.path`。
 
 ```python
 from pathlib import Path
@@ -19,35 +19,83 @@ inspection = svc.call("detect", "Job")
 print(inspection["candidates"], inspection["warnings"], inspection["issues"])
 ```
 
+### 诊断、导出核对和结果分页
+
+`temp` 对应 `psasp_temp`，检查时效、收敛及卡片完整性。`diagnose` 对应 `psasp_diagnose`，排查孤岛、零阻抗和异常全零等问题。两个接口均接受 `max_age_hours`，默认 168。只读诊断会提示归档超期，其他检查继续。这个参数不放宽导入、校准和原生计算的时效要求。
+
+```python
+print(svc.call("temp", "Job/Temp", options={"max_age_hours": 168}))
+print(svc.call("diagnose", "Job/Temp"))
+```
+
+把下面的 `runs/BASE` 换成已核实单位、方向和作业的封存结果目录。示例假设 `export.csv` 有同名的母线编号、电压和功率列。使用 `psasp_audit_export(run, exported, mapping)` 时，`mapping` 与 Python 的 `options` 相同。
+
+```python
+mapping = {"table": "buses", "key": "id",
+           "columns": {k: k for k in ("vm", "pg", "qg", "pd", "qd")}}
+report = svc.call("audit", "runs/BASE", other="export.csv", options=mapping)
+print(report["status"], report["unchecked_columns"])
+```
+
+`columns` 必须明确填写，字段名对应实际表头。`MATCH` 仅适用于已映射字段。`unchecked_columns` 提示同名未核对的数值列，自定义表头请逐项确认。缺少基准值会标记 `REFERENCE_MISSING`，不能把缺失值填成 0。详见[导出表核对](audit.md)。
+
+对照两份 PSASP 结果时，`atol` 可按字段覆盖绝对容差。`vm` 默认 1e-9，其余字段默认 1e-6。返回值会列出实际使用的阈值。MCP 调用 `psasp_compare(left, right, atol={"vm": 1e-8})`，第三个位置参数留给跨引擎映射。
+
+```python
+diff = svc.call("diff", "runs/BASE", other="runs/NEXT", options={"atol": {"vm": 1e-8}})
+print(diff["changed"], diff["atol"])
+offset = 0
+while offset is not None:
+    page = svc.page(diff["run"], "differences", offset=offset, limit=50)
+    for row in page["rows"]:
+        print(row)
+    offset = page["next_offset"]
+```
+
+摘要列表超过 20 条时，查看 `truncated`、`truncated_tables` 和相应的 `*_total`。有 `run` 的结果可以用 `psasp_read_page(run, table, offset, limit)` 逐页读取。只接受通过校验的本版运行目录和 `summary.json` 或 `result.json` 内的顶层列表名。`offset` 从 0 开始，每页 1 至 100 条，返回 `next_offset=null` 时结束。
+
+### 本机计算的单次确认
+
+`native`、`batch`、`fieldtest` 和 `bridge` 都要求操作者在本机终端用 `scripts/approve.py` 复核输入和引擎。请按[单次确认](consent.md)使用同一个解释器、工作区、账户和选项。确认成功后 180 秒内调用一次，使用后失效。`confirm=True` 只表示调用意图，无法代替本机确认。下文 `python` 指当前虚拟环境的解释器。
+
 ### PSASP 7.4.1
 
 第一次在 Windows 上先按[实机步骤](field.md)绑定程序。`discover` 只读，不启动 EXE。`doctor` 中 `capabilities.engine.adjacent_dll_versions` 只列出程序同目录能识别的部分相关 DLL，不加载文件，也不据此认定缺少必需组件。安装版本与项目来源分别核实。若主程序和引擎的已知主、次或补丁版本相互冲突，先确认安装。版本第四段构建号可分别记录。
 
-经授权执行时，下面的函数只调用本机 PSASP。第一次可以省略 `profile` 保留原始单位，按[协议说明](protocol.md)完成校准后再传入工作区内的 `profile.json`。交互式窗口未准备好时可关闭截图，记录中会标出该选择。
+以下示例不截图，未传 `profile` 时保留原始单位。把 `{"capture":false,"timeout":180}` 保存到工作区里的 `field.json`。在技能目录由本人单独执行这条确认命令。
+
+```powershell
+python scripts/approve.py fieldtest Job/Temp --root "$HOME/PSASP-Work" --options field.json
+```
+
+确认通过后再调用以下代码。需要使用校准单位时，先按[协议说明](protocol.md)核实 `profile.json`，确认命令加 `--profile profile.json`，Python 调用同步传入 `profile="profile.json"`。
 
 ```python
-def run_psasp(job, *, authorized=False, profile=None, capture=True):
-    run = svc.call("fieldtest", job, profile=profile, confirm=authorized,
-                   options={"capture": capture, "timeout": 180})
-    print(run["run"], run["errors"])
-    if not run["ok"] or not run["native_tested"]:
-        raise RuntimeError(f"检查 {run['run']}/support.zip")
-    if not svc.call("verify", run["run"])["ok"]:
-        raise RuntimeError("现场记录有变化")
-    return run
+run = svc.call("fieldtest", "Job/Temp", confirm=True, options={"capture": False, "timeout": 180})
+if not run["ok"] or not run["native_tested"]:
+    raise RuntimeError(f"检查 {run['run']}/support.zip")
+if not svc.call("verify", run["run"])["ok"]:
+    raise RuntimeError("现场记录有变化")
 ```
 
 ### PowSyBl
 
-在运行 MCP 的同一个 Python 环境安装 `pypowsybl==1.16.1`。只有明确要运行 PowSyBl 时才调用此接口。用户指定网络时传入已核实的 XIIDM 文件，不能把 LF 输入当作 XIIDM。只有刻意选择内置 IEEE 14 进行独立测试时才省略文件名。
+在相同的 Python 环境安装 `pypowsybl==1.16.1`。明确选择 PowSyBl 后再调用。用户指定网络时传入已核实的 XIIDM 文件，不能把 LF 输入当作 XIIDM。只有明确选择内置 IEEE 14 独立测试时才省略文件名。
 
-```python
-def run_xiidm(network, *, authorized=False):
-    return svc.call("bridge", network, engine="powsybl", confirm=authorized,
-                    options={"method": "ac", "checks": True, "nad": True})
+将 `{"method":"ac","checks":true,"nad":true}` 保存到工作区的 `bridge.json`，由本人在技能目录确认。
+
+```bash
+python scripts/approve.py bridge grid.xiidm --engine powsybl --root "$HOME/PSASP-Work" --options bridge.json
 ```
 
-`validation.native_valid`、`converged`、越限数量和缺少限值的数量需分别查看。已收敛仍可存在数据异常。需要单线图时在选项里增加 `containers`，使用本次返回的 `voltage_level_ids` 或 `substation_ids`。详见[原生计算和出图](bridges.md)。
+确认通过后，用同一份输入和选项执行一次。
+
+```python
+result = svc.call("bridge", "grid.xiidm", engine="powsybl", confirm=True,
+                  options={"method": "ac", "checks": True, "nad": True})
+```
+
+`validation.native_valid`、`converged`、越限数量和缺少限值的数量需分别查看。已收敛仍可存在数据异常。需要单线图时，在选项里增加 `containers`，使用本次返回的 `voltage_level_ids` 或 `substation_ids`，再为新参数重新确认。详见[原生计算和出图](bridges.md)。
 
 ### 对照 PSASP 与 PowSyBl
 
@@ -69,4 +117,4 @@ def run_xiidm(network, *, authorized=False):
 python scripts/pf.py diff runs/PSASP_RUN --other runs/POWSYBL_RUN --options mapping.json --root "$HOME/PSASP-Work"
 ```
 
-MCP 调用 `psasp_compare(left, right, mapping)`，或 Python 调用 `svc.call("diff", left, other=right, options=mapping)`。不提供映射时仍按原方式比较两份 PSASP 结果。读取 `measurements.csv` 的两侧原值、差值、容差、端点交换标记和 `exceeds`。`changed` 是超出容差的字段数，`unmapped_psasp_buses` 和 `unmapped_psasp_branches` 表示未覆盖的范围。零差异仅适用于已比对的量，不能据此认定整个模型等价。
+MCP 调用 `psasp_compare(left, right, mapping)`，或 Python 调用 `svc.call("diff", left, other=right, options=mapping)`。跨引擎对照使用 `mapping.tolerance`，不能混用两份 PSASP 结果的 `atol`。读取 `measurements.csv` 的两侧原值、差值、容差、端点交换标记和 `exceeds`。`changed` 是超出容差的字段数，`unmapped_psasp_buses` 和 `unmapped_psasp_branches` 表示未覆盖的范围。零差异仅适用于已比对的量，不能据此认定整个模型等价。

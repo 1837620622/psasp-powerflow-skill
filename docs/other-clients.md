@@ -4,6 +4,12 @@ Windows 完整解压后双击 `01-install.cmd`，Linux 在解压目录执行 `sh
 
 本地 MCP 通过标准输入输出（stdio）连接。解释器、`mcp_server.py` 和工作区都要在启动服务的电脑上存在。打开所选客户端的原配置，只合并 `psasp-powerflow` 这一项，保留其他服务、权限、环境变量和注释。若已有同名服务，请先对比解释器、脚本和工作区，避免把其他项目指向这份数据。每台电脑都应单独生成配置。
 
+## 临时查一次还是接入工具列表
+
+偶尔查看潮流日志时，可直接按[单次调用示例](clients.md)运行 `mcp_once.py`。它只在当前 Python 进程内调用指定的 FastMCP 工具，完成后退出。客户端无需注册服务。`mcp_once.py` 不能替代模板里通过 stdio 持续通信的 `mcp_server.py`。
+
+需要在对话中连续调用时，再合并下表的模板。默认注册 `inspect` 组，可在服务环境中指定 `PSASP_MCP_PROFILE=audit`。如果客户端不传递环境变量，在原启动数组最后追加 `"--profile", "audit"`，保留 `--root` 及工作区参数。也可用 `"--tool", "psasp_temp"` 只暴露一个工具。重启对应服务后检查工具列表，勿同时加载多个重复条目。服务的驻留时间由客户端控制。
+
 ## 接入方式
 
 | 客户端 | 兼容范围 | 在本机怎么接 |
@@ -17,7 +23,7 @@ Windows 完整解压后双击 `01-install.cmd`，Linux 在解压目录执行 `sh
 | [VS Code](https://code.visualstudio.com/docs/agent-customization/mcp-servers) | 本地 stdio 配置 | 从 `vscode-mcp.json` 取 `servers` 条目合入 `.vscode/mcp.json` |
 | 其他客户端 | 按格式手动接入 | 明确支持 `mcpServers`、`command` 和 `args` 时用 `mcpServers.json`。只有远程 HTTP 接口的客户端不能直接填本机脚本地址 |
 
-表中的配置按各家官方格式生成。已逐项解析本包导出的 9 份 JSON、JSONC 和 YAML 文件，核对其中的 MCP 解释器、脚本及工作区参数与 Linux 上 Codex CLI 实际读回的启动参数一致。尚未在表中每款客户端里完成连接验收。接入后请先调用 `psasp_doctor`，再用 `psasp_scan` 核对 `Job` 目录。能看到工具列表无法证明软件授权或作业已经核实。
+表中列出的是本包生成的配置格式。客户端版本、权限和部署环境不同，仍需分别验收。接入后先调用 `psasp_doctor`，再在 `inspect` 组用 `psasp_scan` 核对 `Job` 目录。工具可见只说明服务已连接。启动计算还需要本机软件许可和[单次确认](../skills/psasp-powerflow/references/consent.md)。
 
 如果希望客户端也能读取操作说明，可把已安装的整个 `psasp-powerflow` 技能目录放在受信任项目的 `.agents/skills/` 下，保留脚本和参考资料，已有同名目录先核对。官方技能说明见 [Cursor](https://cursor.com/docs/context/skills)、[Devin](https://docs.devin.ai/desktop/devin-local/customizations)、[Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)、[OpenCode](https://opencode.ai/docs/skills/) 和 [DSH](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md)。按授权范围使用，避免将本机路径、凭据或工程随仓库公开。
 

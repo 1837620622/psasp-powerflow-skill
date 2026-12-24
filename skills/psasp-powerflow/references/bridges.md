@@ -1,16 +1,26 @@
-# 调用 MATPOWER 和 EPRI OpenDSS
+# 调用 MATPOWER、EPRI OpenDSS 和 PowSyBl
 
-先看 `doctor`。这里的 `configured` 只说明找到了本机所需的文件或注册信息，检查时不会启动软件。首次接入要用相同版本、相同参数的已知算例对照。运行前确认用户有权使用对应软件，`--confirm` 会启动本机程序。软件缺失、许可失败、超时或结果文件不完整时停下，保留 `engine.log` 和错误说明。有明确的 `converged=false` 时只报告未收敛，不能沿用别的作业数值。
+先看 `doctor`。`configured` 只说明找到了本机文件或注册信息，检查时不会启动求解器。首次接入要用相同版本、相同参数的已知算例对照。只有明确指定外部引擎时才运行，交付时注明引擎、版本、输入摘要、收敛标志和实际输出文件。不能把外部结果当作 PSASP 作业。
 
-两种输入都限 16 MB 以内的单个文本文件，优先 UTF-8，兼容 GB18030。可在工作区另放 `timeout.json`，内容为 `{"timeout":300}`，命令后加 `--options timeout.json`。超时默认 120 秒，允许 1 至 3600 的整数。程序、命令和脚本均不能通过选项指定。工作区只放数据副本，使用独立的受信任软件安装目录。结果目录由命令返回，交付时记录原生软件名称、版本、输入摘要、收敛标志和实际输出文件。不能把这两个引擎的运行当作 PSASP 的作业。
+下文从技能目录执行，`python` 指安装依赖的虚拟环境解释器。示例使用默认工作区，自定义过工作区时请把两条命令中的 `--root` 同时换成本机绝对路径。输入文件只用工程副本，软件安装目录须独立可信。
+
+每次运行先由操作者在本机交互终端执行 `approve.py`，核实输入、引擎、选项和软件使用许可。按[单次确认说明](consent.md)手动完成确认，成功后在 180 秒内按相同参数执行 `pf.py`。取消、过期或输入变化时停止。`--confirm` 只表达执行意图，不能签发许可。MCP 入口 `psasp_bridge` 和 Python 接口共用同一次许可，任选一个执行入口。
+
+MATPOWER 和 OpenDSS 的输入限 16 MB 以内的单个文本文件，优先 UTF-8，兼容 GB18030。超时默认 120 秒，允许 1 至 3600 的整数。自定义时在工作区保存 `timeout.json`，内容如 `{"timeout":300}`，确认和执行两条命令都加上 `--options timeout.json`。软件缺失、许可失败、超时或结果文件不完整时停止，保留存在的 `engine.log` 和错误说明。出现 `converged=false` 时只报告未收敛，不沿用别的作业数值。
 
 ## MATPOWER 交流潮流
 
 本机配置 `PSASP_MATPOWER_EXE` 为 MATLAB、Octave 或 octave-cli 可执行文件的绝对路径，`PSASP_MATPOWER_ROOT` 为完整 MATPOWER 发行目录的绝对路径。以 8.1 为例，目录应包含 `lib/runpf.m`、`mptest/lib`、`mips/lib` 和 `mp-opt-model/lib`。MATLAB 需支持 `-batch`。请使用可信的本机启动环境，确保 MATLAB 的个人启动文件及默认路径不指向工程。命令仅在本次进程加入所需库路径。
 
-把发行包的 `data/case9.m` 复制到工作区 `work` 后运行。
+把 MATPOWER 发行包的 `data/case9.m` 复制到工作区。先确认本次计算。
 
-```text
+```bash
+python scripts/approve.py bridge case9.m --root "$HOME/PSASP-Work" --engine matpower
+```
+
+确认通过后执行。
+
+```bash
 python scripts/pf.py bridge case9.m --root "$HOME/PSASP-Work" --engine matpower --confirm
 ```
 
@@ -20,7 +30,7 @@ python scripts/pf.py bridge case9.m --root "$HOME/PSASP-Work" --engine matpower 
 
 ## EPRI OpenDSS 三相快照
 
-需要 Windows、已注册的官方 `OpenDSSEngine.DSS` COM 组件和当前 Python 环境的 `pywin32`。用独立进程建立单电源、三相对称参数线路和三相星接负荷，调用 [OpenDSS 快照潮流](https://opendss.epri.com/Workflow.html)。不加载工程里的 DSS 命令文件。以下仅为字段示例，计算前换成现场数据，保存为 `work/feeder.json`。
+需要 Windows、已注册的官方 `OpenDSSEngine.DSS` COM 组件和当前 Python 环境的 `pywin32`。用独立进程建立单电源、三相对称参数线路和三相星接负荷，调用 [OpenDSS 快照潮流](https://opendss.epri.com/Workflow.html)。不加载工程里的 DSS 命令文件。以下仅为字段示例，计算前换成现场数据，保存为工作区里的 `feeder.json`。
 
 ```json
 {
@@ -36,7 +46,13 @@ python scripts/pf.py bridge case9.m --root "$HOME/PSASP-Work" --engine matpower 
 
 母线和设备编号用 1 至 48 位英文字母、数字或下划线，不区分大小写。所有数值都用 JSON 数字。电源与负荷 `kv` 均为线电压 kV，电源初相角固定为 0 度，`hz` 取 50 或 60，仅设置[本次电路的基频](https://opendss.epri.com/BaseFrequency.html)。电源的正序、零序 R 和 X 用 Ω，线路用 Ω/km，线路正序、零序 C 用 nF/km，长度用 km。负荷有功、无功是三相合计 kW 和 kvar，使用原生 Load Model 1 及其默认电压范围。请勿把变压器、调节器、不平衡单相支线或分布式电源省略后当原工程引用。
 
-```text
+```powershell
+python scripts/approve.py bridge feeder.json --root "$HOME/PSASP-Work" --engine opendss
+```
+
+确认通过后执行。
+
+```powershell
 python scripts/pf.py bridge feeder.json --root "$HOME/PSASP-Work" --engine opendss --confirm
 ```
 
@@ -44,10 +60,29 @@ python scripts/pf.py bridge feeder.json --root "$HOME/PSASP-Work" --engine opend
 
 ## PowSyBl 与 OpenLoadFlow
 
-单独安装 `python -m pip install pypowsybl==1.16.1`。选择此引擎时，Python 负责向 PowSyBl 的原生库传递数据和收集结果，实际求解由 OpenLoadFlow 完成。省略文件名会明确选择内置 IEEE 14 节点网络并导出 VL4，不能拿它替代用户工程。传入单个 UTF-8 XIIDM 网络时默认只计算。要导出指定电压等级或变电站，准备 work/diagram.json，写入 `{"method":"ac","container":"实际设备标识"}`。method 也可选 dc。
+单独安装 `python -m pip install pypowsybl==1.16.1`。选择此引擎时，Python 负责向 PowSyBl 的原生库传递数据和收集结果，实际求解由 OpenLoadFlow 完成。省略文件名会明确选择内置 IEEE 14 节点网络并导出 VL4，不能拿它替代用户工程。传入单个 UTF-8 XIIDM 网络时默认只计算。要导出指定电压等级或变电站，在工作区准备 `diagram.json`，写入 `{"method":"ac","container":"实际设备标识"}`。method 也可选 dc。
 
-```powershell
+仅测试内置 IEEE 14 时，确认本次独立算例。
+
+```bash
+python scripts/approve.py bridge --root "$HOME/PSASP-Work" --engine powsybl
+```
+
+确认通过后执行。
+
+```bash
 python scripts/pf.py bridge --root "$HOME/PSASP-Work" --engine powsybl --confirm
+```
+
+处理自己的 XIIDM 网络时，直接选用下面这组命令，确认输入为 `grid.xiidm` 和指定的出图参数。
+
+```bash
+python scripts/approve.py bridge grid.xiidm --root "$HOME/PSASP-Work" --engine powsybl --options diagram.json
+```
+
+确认通过后执行。
+
+```bash
 python scripts/pf.py bridge grid.xiidm --root "$HOME/PSASP-Work" --engine powsybl --options diagram.json --confirm
 ```
 
@@ -55,7 +90,7 @@ python scripts/pf.py bridge grid.xiidm --root "$HOME/PSASP-Work" --engine powsyb
 
 ### 先查编号，再批量导图
 
-第一次处理 XIIDM 时，可以用 `{"method":"ac","container":null}`。在 `voltage-levels.csv` 和 `substations.csv` 查原始编号，电压等级表也给出标称电压与工程中已设置的电压上下限。选择所需编号后，把下列内容保存到工作区的 `diagram.json`，按上面的命令再运行。VL4、VL5 只是 IEEE 14 的示例编号。
+第一次处理 XIIDM 时，可以用 `{"method":"ac","container":null}`。在 `voltage-levels.csv` 和 `substations.csv` 查原始编号，电压等级表也给出标称电压与工程中已设置的电压上下限。选择所需编号后，把下列内容保存到工作区的 `diagram.json`，为改动后的选项重新确认，再执行计算。VL4、VL5 只是 IEEE 14 的示例编号。
 
 ```json
 {"method":"ac","checks":true,"validation_threshold":0.01,"containers":["VL4","VL5"],"nad":true}
