@@ -58,6 +58,48 @@ def _stage_example(svc, folder, name, record):
     return run_example
 
 
+def _review(svc, name, result, *, expected):
+    """Require both controls to be discriminating, including skipped stages and cut points."""
+    values = (result["checked_count"], result["failed_count"], result["finding_count"],
+              len(result["skipped_stages"]), len(result["cut_points"]))
+    check(values == expected and result["ok"] is (expected[1] == 0),
+          f"{name} 整定结果与基准不符，实际 {values}，期望 {expected}")
+    check(not result["skipped"] and not result["hand_problems"], f"{name} 有未整定保护或手算复核问题")
+    check(all(c["origin"] == "default" for c in svc.page(result["run"], "coefficients", limit=100)["rows"]),
+          f"{name} 使用了非默认系数")
+    warning = []
+    offset = 0
+    while offset is not None:
+        page = svc.page(result["run"], "checks", offset, 100)
+        warning.extend(f"{r['protection']}/{r['key']}" for r in page["rows"] if r.get("margin") == 0)
+        offset = page["next_offset"]
+    return dict(example=name, setting_ok=result["ok"], checked=values[0], failed=values[1], findings=values[2],
+                duplicates=result["duplicate_count"], skipped_stages=values[3], cut_points=values[4],
+                zero_margin=warning, skipped_locations=result["sc_skipped"])
+
+
+def _passing_studies(svc, folder, record):
+    for name, suffix, count, lines in (("grid-pass", "_pass", 74, 3),
+                                       ("grid-mutual-3w-pass", "_mutual_3w_pass", 138, 4)):
+        case = _stage_example(svc, folder, name + ".json", record)
+        model = case("model" + suffix, "model")
+        check(model["ok"], f"{name} 模型检查未通过")
+        result = case("setting" + suffix, "setting")
+        review = _review(svc, name, result, expected=(count, 0, 0, 0, 0))
+        # Exercise near-terminal faults as well as the midpoint, both permanent and transient.
+        events = [dict(location=f"L{n}@{pos}%", type=kind, permanent=permanent)
+                  for n in range(1, lines + 1) for pos in (0.1, 50, 99.9)
+                  for kind in ("1ph", "2ph", "2phg", "3ph") for permanent in (False, True)]
+        sim = case("simulate" + suffix, "simulate", options={"events": events})
+        page = svc.page(sim["run"], "events", limit=100)
+        check(sim["ok"] and len(events) == page["total"] == len(page["rows"]), f"{name} 动作或覆盖检查失败")
+        for event, actual in zip(events, page["rows"], strict=True):
+            check(actual["isolated"] and actual["selective"] and actual["tripped"] == [event["location"].split("@")[0]]
+                  and all(actual[key] == val for key, val in event.items()), f"{name} 事件 {event} 切除结果不符")
+        review["selective_events"] = len(events)
+        yield review
+
+
 def run(args, report):
     svc = Service(args.root)
     process = subprocess.run([sys.executable, "-X", "utf8", str(SCRIPTS / "pf.py"), "doctor",
@@ -93,16 +135,14 @@ def run(args, report):
                   "互感与三绕组示例模型检查未通过")
             setting2 = mutual("setting_mutual_3w", "setting")
             check(setting2["cut_points"] and setting2["setting_rows"], "双回线示例未打开配合环路或没有定值")
-            # A working verification pipeline may correctly reject a setting.
             report["protection_review"] = [
-                dict(example=name, setting_ok=data["ok"], failed=data["failed_count"],
-                     findings=data["finding_count"], duplicates=data["duplicate_count"],
-                     skipped_stages=len(data["skipped_stages"]), cut_points=len(data["cut_points"]))
-                for name, data in (("grid-example", setting), ("grid-mutual-3w-example", setting2))
+                _review(svc, "grid-example", setting, expected=(74, 6, 4, 0, 0)),
+                _review(svc, "grid-mutual-3w-example", setting2, expected=(113, 12, 11, 2, 2)),
             ]
             sim2 = mutual("simulate_mutual_3w", "simulate",
                           options={"events": [{"location": "L1@30%", "type": "2phg"}, {"location": "C10", "type": "3ph"}]})
             check(sim2["ok"], "双回线示例保护动作仿真无选择性")
+            report["protection_review"].extend(_passing_studies(svc, Path(folder), record))
     if args.capture:
         print("请在 5 秒内切回已核对的 PSASP 窗口。", file=sys.stderr, flush=True)
         time.sleep(5)
@@ -127,7 +167,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=os.getenv("PSASP_WORKSPACE") or Path.home() / "PSASP-Work")
     parser.add_argument("--capture", action="store_true")
-    parser.add_argument("--protection", action="store_true", help="run the synthetic protection-setting smoke test")
+    parser.add_argument("--protection", action="store_true", help="check two rejected and two accepted synthetic protection studies")
     parser.add_argument("--live", metavar="TEMP")
     parser.add_argument("--profile")
     parser.add_argument("--confirm", action="store_true")
