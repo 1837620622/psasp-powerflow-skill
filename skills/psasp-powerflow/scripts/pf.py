@@ -9,13 +9,13 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-from pfkit import VERSION
+from pfkit import AUTHOR, VERSION
 from pfkit.common import load, unique
 from pfkit.service import ACTIONS, Service
 
 
 def main(argv=None):
-    cli = argparse.ArgumentParser(description="PSASP Powerflow · 传康Kk")
+    cli = argparse.ArgumentParser(description=f"PSASP Powerflow · {AUTHOR}")
     cli.add_argument("action", choices=ACTIONS)
     cli.add_argument("path", nargs="?", help="relative path under --root")
     cli.add_argument("--root", default=os.environ.get("PSASP_WORKSPACE") or Path.home() / "PSASP-Work")
@@ -32,16 +32,20 @@ def main(argv=None):
     args = cli.parse_args(argv)
     try:
         service = Service(args.root)
-        opt = (load(service.resolve(args.options)) if args.options else
-               json.loads(args.json or "{}", object_pairs_hook=unique))
         if args.request is not None:
             if args.action != "route":
                 raise ValueError("--request 仅用于 route")
             opt = {"request": sys.stdin.read(12001) if args.request == "-" else args.request}
-        if args.max_age_hours is not None:
+        elif args.max_age_hours is not None:
             if args.action not in ("temp", "diagnose"):
                 raise ValueError("--max-age-hours 仅用于 temp 和 diagnose")
             opt = {"max_age_hours": args.max_age_hours}
+        elif args.options is not None:
+            opt = load(service.resolve(args.options))
+        elif args.json is not None:
+            opt = json.loads(args.json, object_pairs_hook=unique)
+        else:
+            opt = {}
         answer = service.call(args.action, args.path, options=opt, profile=args.profile,
                               other=args.other, engine=args.engine, confirm=args.confirm)
         print(json.dumps(answer, ensure_ascii=False, allow_nan=False, indent=2))
