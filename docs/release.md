@@ -1,11 +1,17 @@
-## PSASP Powerflow 1.1.0
+## PSASP Powerflow v2.0.0
 
-请下载资产中的 `psasp-powerflow-skill-v1.1.0.zip`，核对 `SHA256SUMS.txt` 后完整解压。
+已获授权的用户请下载 `psasp-powerflow-skill-v2.0.0.zip`，对照 `SHA256SUMS.txt` 核验后完整解压。保留原来的作业副本和旧版封存记录。
 
-Windows 双击 `01-install.cmd`，再把已授权 PSASP 作业的 Temp 副本拖到 `02-test.cmd`。核对版本、程序和作业，输入 Y 后切回已打开的目标图窗。需要电气接线图、地理接线图或潮流分布图时，运行 `03-collect.cmd` 并在原软件按提示另存。出现问题先看 `检查结果.txt`，分享前核查 `support.zip` 的内容。
+### 升级前请注意
 
-Linux 运行 `sh 01-install.sh`。需要独立使用 PowSyBl 时，在运行安装器前设置 `PSASP_WITH_POWSYBL=1`。本版新增原生交流校验、多站合图、批量导图和 PSASP 对照接口，支持 31 条 CLI 命令与 32 个 MCP 工具。详见[版本记录](https://github.com/1837620622/psasp-powerflow-skill/blob/v1.1.0/CHANGELOG.md)和[客户端配置](https://github.com/1837620622/psasp-powerflow-skill/blob/v1.1.0/docs/clients.md)。
+- 原来的 `psasp_diagnose` 改用 `psasp_temp` 查时效和收敛，原来的 `psasp_inspect_faults` 改用 `psasp_diagnose` 查异常全零、孤岛等问题。
+- `audit` 要求明确列出 `columns`，`unchecked_columns` 提示还没核对的同名数值列。长表用 `psasp_read_page` 分页核验。
+- 批量能识别有明确证据的不收敛和解列，遇到未知故障会停批并列出未执行项。旧归档可继续诊断，按卡片小数精度核对负损耗。
+- 安装时默认不注册 MCP。需要时才启用 `PSASP_REGISTER_MCP=1`。保留已有客户端设置，旧连接需在客户端自行关闭。日常使用 CLI 或 `mcp_once.py`，单次调用结束即退出。
+- 求解器调用须在本机单次确认，180 秒内有效。单独填写 `confirm=true` 不允许执行。[授权操作](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.0.0/skills/psasp-powerflow/references/consent.md)
 
-Windows 和 Ubuntu 验证安装、路径、MCP、PowSyBl 交流求解与导图。Ubuntu 另测 MATPOWER 8.1 和 Octave、直流潮流及带限值的 XIIDM。PSASP 7.4.1 的授权、引擎、同版卡片和实际图窗请按[实机步骤](https://github.com/1837620622/psasp-powerflow-skill/blob/v1.1.0/docs/verification.md)核验。未附带厂商程序、客户作业或授权。
+Windows 使用 `01-install.cmd`，先执行 `.\02-test.cmd --check-only`，再把作业副本拖给 `02-test.cmd` 并核对本轮摘要。正式图纸用 `03-collect.cmd` 接收软件原生另存。Linux 使用 `sh 01-install.sh`。
 
-作者传康Kk。非开源，仅供参考。个人学习或使用须事先取得作者书面授权。禁止商业用途和未经许可的自动抓取。详见包内 LICENSE。
+本版自动检查只使用合成数据、CLI、MCP、安装与打包流程。未启动厂商程序，尚未通过真实 PSASP 7.4.1 求解、截图和原生导图验收。反馈前请剔除工程、许可和个人信息。
+
+[版本记录](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.0.0/CHANGELOG.md) · [实机步骤](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.0.0/docs/verification.md) · [客户端配置](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.0.0/docs/clients.md)

@@ -4,6 +4,21 @@
 
 破坏性变更。原 `psasp_diagnose` 改名为 `psasp_temp`，对应 CLI `temp`。原 `psasp_inspect_faults` 改名为 `psasp_diagnose`，对应 CLI `diagnose`。请更新保存的调用脚本，旧名称不作为别名保留。
 
+### 诊断与核对
+
+- 导出核对强制填写 columns，缺失时列出可选字段。unchecked_columns 标出未核对的同名数值列。对照两份本机结果支持逐字段绝对容差，实机基准复用相同默认值。
+- temp、diagnose 增加 max_age_hours，归档时效改为警告，继续查跨母线全零。仍拒绝混用作业，导入、校准和计算的检查保持独立。
+- 有功损耗按两端印出的十进制精度与容量基准判断负值，舍入范围内保留数值并警告。整数字段和超出范围的负损耗仍拒绝。
+- 批量遇到有明确证据的 NOT_CONVERGED、ISLANDED 记入工况后继续，未知情况、许可、启动、超时和输入变化停批。增加 status_counts 及 unexecuted。
+- 每份长列表摘要标记 truncated 和 truncated_tables。psasp_read_page 校验本版封存目录后读取 summary.json 或 result.json 的顶层列表。
+
+### 运行边界与升级
+
+- 安装默认只生成配置，PSASP_REGISTER_MCP=1 才尝试注册。mcp_once.py 单次调用后退出。stdio 默认 inspect 组，另有 audit、solve、draw、all，支持 --tool 单项注册。PSASP_ALLOW_UI=1 才可在相应组注册写窗口的工具。
+- native、batch、fieldtest、bridge 均需本机限时单次确认，绑定引擎、配置、参数和输入摘要。Windows 拖放入口核对本轮快照，--confirm 只能消费已有许可。
+- 工作区不得置于安装目录内。示例使用绝对工作区，原生配置模板明确要求 expected_input_hash。保留旧封存记录，使用原生卡片在新版复核并重新导入。
+- CLI 与 MCP 共用按命令分派的处理函数。增加帮助文档、接口、窗口开关、并发授权和数值边界回归，CI 增加 Ruff F、B、E9。自动验证限于合成数据、安装、通信与打包。PSASP 7.4.1 和外部引擎需另行现场验收。
+
 ## 1.1.0
 
 ### 现场计算与出图
