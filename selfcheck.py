@@ -93,6 +93,13 @@ def run(args, report):
                   "互感与三绕组示例模型检查未通过")
             setting2 = mutual("setting_mutual_3w", "setting")
             check(setting2["cut_points"] and setting2["setting_rows"], "双回线示例未打开配合环路或没有定值")
+            # A working verification pipeline may correctly reject a setting.
+            report["protection_review"] = [
+                dict(example=name, setting_ok=data["ok"], failed=data["failed_count"],
+                     findings=data["finding_count"], duplicates=data["duplicate_count"],
+                     skipped_stages=len(data["skipped_stages"]), cut_points=len(data["cut_points"]))
+                for name, data in (("grid-example", setting), ("grid-mutual-3w-example", setting2))
+            ]
             sim2 = mutual("simulate_mutual_3w", "simulate",
                           options={"events": [{"location": "L1@30%", "type": "2phg"}, {"location": "C10", "type": "3ph"}]})
             check(sim2["ok"], "双回线示例保护动作仿真无选择性")
