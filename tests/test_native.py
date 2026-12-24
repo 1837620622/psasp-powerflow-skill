@@ -107,6 +107,16 @@ class TestNative(unittest.TestCase):
                 (self.src / k).unlink()
                 self.set_cards(_cards())
 
+    def test_cross_bus_guard_is_shared_by_both_readers(self):
+        for line, power, error in (
+                (_cards()["LF.L2"], "1,2,1,0,0,0,0,\n", "跨节点支路功率全部为零"),
+                ("1,1,1,1,0.01,0.035,0.005,0,0,0,0,0,0,0.5,\n",
+                 "1,1,1,0.01,0.1,0,0,\n", "无在运跨母线支路")):
+            self.set_cards({"LF.L2": line, "LF.LP2": power})
+            for reader in (self.read, lambda: native.read_raw(self.src)):
+                with self.subTest(line=line, reader=reader), self.assertRaisesRegex(Problem, error):
+                    reader()
+
     def test_negative_star_and_shunt(self):
         self.set_cards({"LF.L0": _cards()["LF.L0"].replace("2,1,0,", "2,2,1,", 1),
                         "LF.L2": _cards()["LF.L2"] + "1,2,2,1,0,0.05,0,\n",

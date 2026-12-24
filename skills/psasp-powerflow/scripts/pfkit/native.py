@@ -551,7 +551,6 @@ def _read_result(data, files, profile):
         if (row["load_pct"] or 0) > 100.00001:
             notes.append(f"支路 {key} 过载")
         edges.append(row)
-    check(edges, "未识别到跨母线交流支路")
     check(any(any(e[f] for f in ("pi", "qi", "pj", "qj")) for e in edges),
           "跨母线功率全部为零，请核对作业与空载状态")
     if shunts:
@@ -622,7 +621,6 @@ def _read_raw(data, files):
     check(state["ok"], " | ".join(state["issues"]))
     check(state["trace"], "没有可识别的 LFCAL.LIS 迭代记录")
     nodes, voltages, lines = _parse_rows(data, state["case"])
-    check(any(any(v) for _, (i, j, _), v, _ in lines if i != j), "跨母线功率全部为零")
     buses = [dict(id=i, name=nodes[i][0], voltage_raw=v, angle_raw=a)
              for i, (v, a) in voltages.items()]
     branches = [dict(card=f"LF.LP{k}", i=i, j=j, circuit=n,
@@ -746,10 +744,6 @@ def _execute(folder, dest, profile, timeout, expected_hash):
     finally:
         log["ended_utc"] = datetime.now(timezone.utc).isoformat()
         save(details, log)
-
-
-def _change(blob, name, target, field, before, after):
-    return _change_with_original(blob, name, target, field, before, after)[0]
 
 
 def _change_with_original(blob, name, target, field, before, after):
