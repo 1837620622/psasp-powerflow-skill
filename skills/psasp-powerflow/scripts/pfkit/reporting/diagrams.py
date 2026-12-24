@@ -295,55 +295,99 @@ def protection_map(model, path, faults=()):
     _draw_network(model, path, title, desc, {}, locations, model["protections"])
 
 
+def _extent(reach, length, following):
+    """The integer part of reach counts lines, not kilometres or multiples of the first length."""
+    if reach is None:
+        return None, "范围未给出"
+    if reach <= 0:
+        return 0, "无连续动作区段"
+    if reach > 1 and not following:
+        return None, "缺下级长度"
+    km = length * min(1, reach) + (following or 0) * max(0, reach - 1)
+    return km, f"{km:g} km"
+
+
 def coordination_curves(setting, path):
+    """One distance axis per ordered pair, including forks and legacy single-next data."""
     curves = [c for c in setting["curves"] if c["steps"]]
-    kinds = sorted({c["kind"] for c in curves})
-    panel_h, width = 260, 860
-    height = 60 + panel_h * max(len(kinds), 1)
+    by_id = {c["protection"]: c for c in curves}
+    by_kind = {(c["protection"], c["kind"]): c for c in curves}
     body = []
-    for n, kind in enumerate(kinds):
-        top = 50 + n * panel_h
-        group = [c for c in curves if c["kind"] == kind]
-        span = max(sum(c["length_km"] for c in group), 1.0)
-        tmax = max(max(s["t_s"] for s in c["steps"]) for c in group) * 1.15 + 0.1
-        x0, y0, pw, ph = 70, top + 200, width - 120, 170
-
-        def X(km, x0=x0, pw=pw, span=span):
-            return x0 + km / span * pw
-
-        def Y(t, y0=y0, ph=ph, tmax=tmax):
-            return y0 - t / tmax * ph
-        body.append(f'<text x="{x0}" y="{top + 10}" font-size="14" {FONT}>{escape(kind)} 阶梯时限特性</text>')
-        body.append(f'<line x1="{x0}" y1="{y0}" x2="{x0 + pw}" y2="{y0}" stroke="#000"/>')
-        body.append(f'<line x1="{x0}" y1="{y0}" x2="{x0}" y2="{y0 - ph}" stroke="#000"/>')
-        body.append(f'<text x="{x0 - 8}" y="{y0 - ph}" font-size="11" text-anchor="end" {FONT}>t/s</text>')
-        body.append(f'<text x="{x0 + pw}" y="{y0 + 30}" font-size="11" text-anchor="end" {FONT}>距离/km</text>')
-        start, lengths = {}, {}
-        offset = 0.0
-        for c in group:
-            start[c["protection"]] = offset
-            lengths[c["protection"]] = c["length_km"]
-            body.append(f'<text x="{X(offset)}" y="{y0 + 16}" font-size="11" {FONT}>{escape(c["at"])}</text>')
-            offset += c["length_km"]
-        for t in sorted({round(s["t_s"], 2) for c in group for s in c["steps"]}):
-            body.append(f'<text x="{x0 - 6}" y="{Y(t) + 4}" font-size="10" text-anchor="end" {FONT}>{t:g}</text>')
-        dashes = ["", ' stroke-dasharray="6 3"', ' stroke-dasharray="2 3"']
-        for i, c in enumerate(group):
-            s0 = start[c["protection"]]
-            nxt = lengths.get(c["next"], 0.0) if c.get("next") else 0.0
-            for s in c["steps"]:
-                reach = s["reach"] if s["reach"] is not None else 1.0
-                end = s0 + min(reach, 1.0) * c["length_km"] + max(reach - 1.0, 0.0) * nxt
-                body.append(f'<line x1="{X(s0)}" y1="{Y(s["t_s"])}" x2="{X(end)}" y2="{Y(s["t_s"])}" stroke="#000" '
-                            f'stroke-width="2"{dashes[i % 3]}/>')
-                body.append(f'<line x1="{X(end)}" y1="{Y(s["t_s"]) - 4}" x2="{X(end)}" y2="{Y(s["t_s"]) + 4}" stroke="#000"/>')
-                body.append(f'<text x="{X(s0) + 3}" y="{Y(s["t_s"]) - 4}" font-size="10" {FONT}>'
-                            f'{escape(c["protection"])} {escape(s["stage"])}</text>')
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(_svg(width, height, body, "保护配合曲线"))
-def _svg(width, height, body, title):
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-            f'viewBox="0 0 {width} {height}"><rect width="100%" height="100%" fill="#fff"/>'
-            f'<text x="20" y="28" font-size="18" {FONT}>{escape(title)}</text>{"".join(body)}</svg>\n')
-
-
+    top, width = 127, 1180
+    colors = (TEAL, BLUE, "#a95012", "#70439b")
+    if not curves:
+        body.append(_text(32, top + 20, "没有可绘制的已整定段。", 16, SLATE, "start"))
+        top += 60
+    for index, c in enumerate(curves, 1):
+        nxt = c.get("next")
+        other = by_id.get(nxt, {})
+        length = c["length_km"]
+        downstream = c.get("next_length_km") or other.get("length_km")
+        span = length + (downstream or 0)
+        heading = f'{index:02}    {c["kind"]}    /    {c["protection"]}    ·    {c["line"]}    {length:g} km'
+        if nxt:
+            heading += f'    →    {nxt}    ·    {c.get("next_line") or other.get("line") or "下级线路"}'
+            if downstream:
+                heading += f"    {downstream:g} km"
+        route = f'起点  {c["at"]}'
+        if c.get("far") or other.get("at"):
+            route += f'    /    本线末端  {c.get("far") or other["at"]}    {length:g} km'
+        width = max(width, 70 + _width(heading, 18), 70 + _width(route))
+        if index > 1:
+            body.append(_line(30, top - 28, width - 30, top - 28, PALE, 1))
+        body.extend([_text(32, top, heading, 18, INK, "start", True),
+                     _text(32, top + 26, route, 14, SLATE, "start")])
+        rows = [(s, False) for s in c["steps"]]
+        peer = by_kind.get((nxt, c["kind"]))
+        if peer and downstream:
+            rows += [(s, True) for s in peer["steps"]]
+        tmax = max(s["t_s"] for s, _ in rows) or 1
+        ph = max(178, 28 * len(rows))
+        x0, pw, y0 = 108, 603, top + 83 + ph
+        for i in range(5):
+            y = y0 - ph * i / 4
+            body.append(_line(x0, y, x0 + pw, y, PALE, 1))
+            body.append(_text(x0 - 12, y + 5, f"{tmax * i / 4:.6g}", 13, SLATE, "end"))
+        for i in range(6):
+            x = x0 + pw * i / 5
+            body.append(_line(x, y0, x, y0 + 6, SLATE, 1))
+            body.append(_text(x, y0 + 23, f"{span * i / 5:.6g}", 13, SLATE))
+        body.extend([_text(x0 - 12, top + 60, "时限 / s", 14, SLATE, "end"),
+                     _line(x0, y0, x0 + pw, y0, SLATE, 1), _line(x0, y0, x0, y0 - ph, SLATE, 1),
+                     _text(x0 + pw, y0 + 48, "距起点 / km", 14, SLATE, "end")])
+        if downstream:
+            x = x0 + pw * length / span
+            body.append(_line(x, y0, x, y0 - ph - 9, SLATE, 1.5, ' stroke-dasharray="4 4"'))
+            body.append(_text(x, top + 62, "本线末端", 13, SLATE))
+        legend = 762
+        time_x = max(963, legend + 97 + max(_width(s["stage"]) for s, _ in rows))
+        width = max(width, time_x + 214)
+        body.extend([_text(legend, top + 66, "保护段", 14, SLATE, "start"),
+                     _text(time_x, top + 66, "时限", 14, SLATE, "end"),
+                     _text(time_x + 36, top + 66, "终点距起点", 14, SLATE, "start"),
+                     _line(legend, top + 77, width - 32, top + 77, PALE, 1)])
+        for j, (s, lower) in enumerate(rows):
+            color = colors[j % len(colors)]
+            dash = ' stroke-dasharray="8 4"' if lower else ""
+            start, reach = (length, s["reach"]) if lower else (0, s["reach"])
+            if lower and reach is not None and reach > 0:
+                km = start + min(reach, 1) * downstream
+                label = ("≥ " if reach > 1 else "") + f"{km:g} km"
+            else:
+                km, label = _extent(reach, length, downstream)
+                if lower and km == 0:
+                    km = start
+            if km is not None:
+                x1, x2 = x0 + pw * start / span, x0 + pw * km / span
+                y = y0 - ph * s["t_s"] / tmax
+                attrs = f' data-distance-km="{km}"' + dash
+                body.append(_line(x1, y, x2, y, color, 3, attrs))
+                body.append(_circle(x2, y, 4, color, color if reach else "white"))
+            y = top + 100 + 28 * j
+            body.extend([_line(legend, y - 5, legend + 25, y - 5, color, 3, dash),
+                         _text(legend + 36, y, ("下级 " if lower else "本级 ") + s["stage"], 14, color, "start", True),
+                         _text(time_x, y, f'{s["t_s"]:g} s', 14, INK, "end"),
+                         _text(time_x + 36, y, label, 14, INK, "start")])
+        top = y0 + 99
+    _save(path, width, top + 22, "保护配合曲线", "按支路绘制各段连续动作范围    /    横轴从本级保护安装处起算", body,
+          "实线为本级，虚线为下级。下级只绘至相邻线路末端，空心点表示无连续动作区段。")

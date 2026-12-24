@@ -64,3 +64,27 @@ class RelayArt(unittest.TestCase):
         self.assertNotIn("0.456", txt)
         for name in ("L3", "T-L"):
             self.assertIsNotNone(root.find(f".//*[@data-branch='{name}'][@stroke-dasharray]"))
+
+    def test_branch_curves_keep_both_distances_and_zero_reach(self):
+        diagrams.coordination_curves(example_curves(), self.path)
+        root = self.read()
+        txt = "".join(root.itertext())
+        for label in ("L2", "L3", "0.001", "0.002", "15 km", "25 km", "无连续动作区段"):
+            self.assertIn(label, txt)
+        segments = root.findall(".//*[@data-distance-km]")
+        self.assertEqual([float(e.get("data-distance-km")) for e in segments], [0, 15, 0, 25])
+        self.assertTrue(all(float(e.get("x1")) == float(e.get("x2")) for e in segments[::2]))
+        self.assertLess(float(segments[3].get("x2")), float(segments[1].get("x2")))
+
+    def test_no_numeric_extent_if_downstream_length_is_missing(self):
+        cases = example_curves()
+        del cases["curves"][0]["next_length_km"]
+        diagrams.coordination_curves(cases, self.path)
+        self.assertIn("缺下级长度", "".join(self.read().itertext()))
+
+
+def example_curves():
+    return {"curves": [dict(kind="电流保护", protection="P1", line="L1", at="A", far="B", length_km=10,
+                            next=pid, next_line=line, next_length_km=km,
+                            steps=[dict(stage="Ⅰ段", t_s=.001, reach=0), dict(stage="Ⅱ段", t_s=.002, reach=1.5)])
+                       for pid, line, km in [("P2", "L2", 10), ("P3", "L3", 30)]]}
