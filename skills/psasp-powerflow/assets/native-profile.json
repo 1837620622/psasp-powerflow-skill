@@ -1,4 +1,5 @@
 {
+  "expected_input_hash": "REPLACE_WITH_VERIFIED_TEMP_INPUT_HASH",
   "base_mva": 100.0,
   "voltage": "pu",
   "angle": "deg",

@@ -8,12 +8,13 @@
 
 ```bash
 python scripts/pf.py temp Temp --root work
-python scripts/pf.py import Temp --root work --profile native-profile.json
+# 确认并保存下文所述 profile.json 后再导入
+python scripts/pf.py import Temp --root work --profile profile.json
 ```
 
 先看 temp 返回的 issues、warnings、case、trace、input_hash。ready_to_run 只代表通过输入结构初筛，缺少结果仍可为真。ok 通过也只说明已知的结构和时效检查通过。卡片存在且正常、导出表为零时，再用 audit 查导出列、作业、单位与匹配关系。若卡片缺失、时间冲突或求解失败，需要从保留的输入重新计算。工具不能还原已经被覆盖的数值。停运、空载、孤立母线也可能出现零，先在界面确认。
 
-从 assets/native-profile.json 复制配置到 work 并逐项校准。示例只代表一种布局。建议用一条明显有损的支路，核对两端有功、无功和损耗，再核对一条母线的相角、电压与发电机功率。
+先运行上面的 `temp`，记录同一副本的 `input_hash`。按[单位校准步骤](protocol.md)用现场参考值运行 `calibrate`。核对输出目录里的 `profile.json` 草案，确认 `expected_input_hash` 与刚才的 64 位输入摘要完全相同，单位、基准容量、角度和 J 端方向也全部正确，再复制到工作区根目录。然后执行 `import`。若按厂商资料手工核对，可复制 `assets/native-profile.json` 为工作区的 `profile.json`，逐项确认，并把占位符替换为已核实的输入摘要。占位符不能用于计算。输入发生变化后必须重新复核，不可仅替换摘要。示例只代表一种布局。建议用一条明显有损的支路，核对两端有功、无功和损耗，再核对一条母线的相角、电压与发电机功率。
 
 | 配置项 | 与界面或厂商资料核对的内容 |
 | --- | --- |
@@ -50,7 +51,7 @@ python scripts/pf.py import Temp --root work --profile native-profile.json
 ```powershell
 $env:PSASP_LF_EXE = 'D:\Apps\PSASP7\WMLFRTMsg.exe'
 python scripts/pf.py doctor
-python scripts/pf.py native Temp --root work --profile native-profile.json --confirm
+python scripts/pf.py native Temp --root work --profile profile.json --confirm
 ```
 
 只把 LF.L0 至 LF.L7、LF.NL4、LF.ML4 白名单输入复制到新建的 native-temp 子目录。非空的直流卡不受支持。命令不经 shell，不加参数，不继承旧结果文件。退出码为零后仍检查新生成的文件、时间、状态标志、输入指纹和数值。默认 120 秒，options 文件中可设 timeout 为 1 至 1800 的整数。保留 native-run.json、标准输出和错误日志。工作目录分离不能约束厂商进程访问其他文件。若安装需要界面、特定路径、额外参数或许可证对话框，请改用已授权界面计算并导入该次 Temp 结果。
