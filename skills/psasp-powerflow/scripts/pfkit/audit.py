@@ -130,9 +130,9 @@ def sheet_rows(path, sheet=None, *, encoding=None, metadata=None):
     check(sheet is None, "只有 XLSX 可指定 sheet")
     check(path.suffix.lower() in (".csv", ".tsv", ".txt"), "输入须为 CSV / TSV / XLSX")
     blob = path.read_bytes()
-    text, _ = textcodec.decode(blob, encoding)
+    text, info = textcodec.decode_with_info(blob, encoding)
     if metadata is not None:
-        metadata.update(textcodec.describe(blob, encoding))
+        metadata.update(info)
     check("\x00" not in text, "文本编码或格式不支持")
     # Ignore delimiters within quoted text, particularly names containing commas.
     sample = list(islice(io.StringIO(text, newline=""), 80))

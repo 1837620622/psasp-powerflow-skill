@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" /
                        "psasp-powerflow" / "scripts"))
@@ -118,7 +119,9 @@ class EncodingTests(unittest.TestCase):
         mapping = dict(key="name", id_column="名称", columns={"vm": "电压"}, encoding="cp936")
         info = {}
         self.assertEqual(audit.sheet_rows(path, encoding="cp936", metadata=info)[1], ["漏", "1.01"])
-        report = audit.audit_export(path, result, mapping)
+        with patch.object(textcodec, "decode", wraps=textcodec.decode) as decode:
+            report = audit.audit_export(path, result, mapping)
+            self.assertEqual(decode.call_count, 1)
         self.assertEqual(info, report["text_format"])
         self.assertTrue(report["ok"])
         self.assertEqual(report["text_format"]["encoding"], "gbk")

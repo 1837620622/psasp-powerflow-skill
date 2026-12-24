@@ -59,6 +59,10 @@ def decode(blob: bytes, encoding=None) -> tuple[str, str]:
 
 
 def describe(blob: bytes, encoding=None) -> dict:
+    return decode_with_info(blob, encoding)[1]
+
+
+def decode_with_info(blob: bytes, encoding=None) -> tuple[str, dict]:
     """Record the chosen decoder and distinguish ambiguous, unmarked UTF-8."""
     text, name = decode(blob, encoding)
     ambiguous = False
@@ -70,9 +74,9 @@ def describe(blob: bytes, encoding=None) -> dict:
     crlf = text.count("\r\n")
     styles = [label for label, n in (("CRLF", crlf), ("LF", text.count("\n") - crlf),
               ("CR", text.count("\r") - crlf)) if n]
-    return dict(encoding=name, bom=any(blob.startswith(bom) for bom, _ in _BOMS),
-                newline="mixed" if len(styles) > 1 else next(iter(styles), "none"),
-                ambiguous=ambiguous)
+    return text, dict(encoding=name, bom=any(blob.startswith(bom) for bom, _ in _BOMS),
+                      newline="mixed" if len(styles) > 1 else next(iter(styles), "none"),
+                      ambiguous=ambiguous)
 
 
 def replace_number(blob, text, codec, start, old, new):
