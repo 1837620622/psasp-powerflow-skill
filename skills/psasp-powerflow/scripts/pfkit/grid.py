@@ -1,7 +1,7 @@
 """Service handlers for modeling, short circuit, protection setting, verification and deliverables."""
 from __future__ import annotations
 
-from .common import check, load, save
+from .common import check, fingerprint, load, save
 
 
 def _model(req):
@@ -48,6 +48,8 @@ def shortcircuit(req):
     diagrams.short_circuit_map(m, result, req.dest / "短路电流分布图.svg")
     result["files"] = ["短路电流计算表.xlsx", "短路电流分布图.svg", "model.json"]
     result["fault_count"] = len(result["faults"])
+    result["model_hash"] = fingerprint(m)
+    result["include_charging"] = opt.get("include_charging", False)
     return result
 
 
@@ -72,7 +74,12 @@ def sccompare(req):
     sealed(req.second, "scimport")
     theory = load(req.src / "summary.json")
     native = load(req.second / "summary.json")
-    return comparison.compare(theory, native, tolerance=req.opt.get("tolerance", 0.05), mode=req.opt.get("mode"))
+    model_hash = fingerprint(load(req.src / "model.json"))
+    check(theory.get("model_hash") == model_hash, "短路计算与封存模型不一致")
+    report = comparison.compare(theory, native, tolerance=req.opt.get("tolerance", 0.05), mode=req.opt.get("mode"))
+    report.update(model_hash=model_hash, native_file_sha256=native["file_sha256"],
+                  prefault_v=theory["prefault_v"], include_charging=theory["include_charging"])
+    return report
 
 
 SETTING_KEYS = {"coefficients", "criteria", "modes", "scan_step", "protections", "adaptive", "directional"}
@@ -87,6 +94,19 @@ def setting(req):
     check(set(req.opt) <= SETTING_KEYS | extra, f"setting 只接受 {sorted(SETTING_KEYS | extra)}")
     m = _model(req)
     result = coordination.run(m, _take(req.opt, SETTING_KEYS))
+    result["model_hash"] = fingerprint(m)
+    comparison = None
+    if req.opt.get("compare_run"):
+        from .service import sealed
+        run = req.service.resolve(req.opt["compare_run"])
+        sealed(run, "sccompare")
+        comparison = load(run / "summary.json")
+        check(comparison.get("model_hash") == result["model_hash"], "复核报告与当前电网模型不一致")
+        check(comparison["prefault_v"] == result_prefault(result) and not comparison["include_charging"]
+              and all(r["mode"] in result["modes"] for r in comparison["rows"]),
+              "复核报告与当前整定的运行方式、故障前电压或充电设置不一致")
+        result["comparison_ok"] = comparison["ok"]
+        result["ok"] = result["ok"] and comparison["ok"]
     sc_opt = dict(req.opt.get("short_circuit") or {})
     sc_opt.setdefault("voltages", False)
     sc = batch.run(m, sc_opt)
@@ -108,12 +128,6 @@ def setting(req):
                 hand.append(theoretical.hand_calc(m, mode, bus, prefault_v=result_prefault(result)))
             except ValueError as exc:
                 hand.append(dict(mode=mode, bus=bus, steps=[f"无法手算：{exc}"], currents=[], path_check=None))
-    comparison = None
-    if req.opt.get("compare_run"):
-        from .service import sealed
-        run = req.service.resolve(req.opt["compare_run"])
-        sealed(run, "sccompare")
-        comparison = load(run / "summary.json")
     calculation_book.verification_report(m, hand, comparison, d / "计算复核报告.docx")
     files = ["继电保护整定计算.xlsx", "保护定值单.xlsx", "灵敏度及配合校验.xlsx", "整定计算书.docx", "定值编制说明.docx",
              "计算复核报告.docx", "电网原始参数表.xlsx", "短路电流计算表.xlsx", "保护配合曲线.svg", "保护配置图.svg"]
