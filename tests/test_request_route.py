@@ -155,3 +155,15 @@ class TaskRouting(unittest.TestCase):
         self.assertFalse(self.ask("用 OpenDSS 跑潮流", "bad.dss")["steps"])
         self.assertEqual(self.ask("LF.L1 文件有乱码")["steps"][0]["arguments"]["path"], "西安电网/Temp/LF.L1")
         self.assertFalse(self.ask("帮忙检查PSASP潮流计算", "西安电网/Temp/LF.L1")["requires_confirmation"])
+
+    def test_mixed_software_and_conflicting_case_require_selection(self):
+        (self.folder.parent / "other.pwb").write_text("placeholder")
+        r = self.ask("帮我做潮流计算", "西安电网")
+        self.assertIsNone(r["next_action"])
+        self.assertTrue(r["needs"])
+
+    def test_unsupported_or_ambiguous_n_minus_one_request_does_not_expand_outages(self):
+        for request in ("这次不要做N-1，只检查作业", "不做线路开断，只查一下潮流", "先别做批量，只导出接线图"):
+            with self.subTest(request=request):
+                result = self.ask(request)
+                self.assertFalse(any(step["action"] in ("prepare", "batch") for step in result["steps"]))
