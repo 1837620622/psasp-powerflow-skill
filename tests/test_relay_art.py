@@ -53,6 +53,21 @@ class RelayArt(unittest.TestCase):
         self.assertLess(float(a.get("cx")), float(b.get("cx")))
         self.assertNotEqual(a.get("cy"), b.get("cy"))
 
+    def test_dense_positions_are_ordered_without_changing_fractions(self):
+        locs = [f"L2@{n}%" for n in (100, 99, 90, 60, 40, 5, 4, 0)]
+        diagrams.protection_map(network(), self.path, locs)
+        root = self.read()
+        txt = "".join(root.itertext())
+        self.assertIn("沿图从左向右", txt)
+        self.assertEqual(sorted(locs, key=txt.index), locs)
+        left, right = (float(root.find(f".//*[@data-location='{loc}']").get("cx")) for loc in (locs[0], locs[-1]))
+        x = float(root.find(".//*[@data-location='L2@99%']").get("cx"))
+        self.assertAlmostEqual(x, left + (right-left) * .01)
+        dots = root.findall(".//*[@data-location]")
+        for i, a in enumerate(dots):
+            for b in dots[:i]:
+                self.assertGreaterEqual(sum((float(a.get(k)) - float(b.get(k)))**2 for k in ("cx", "cy")), 12**2)
+
     def test_distribution_applies_mode_outages_and_shows_one_explicit_case(self):
         rows = [dict(mode="检修", location=loc, type="1ph", zf_ohm=z, fault_ka=k)
                 for loc, z, k in [("A", 2, 1.125), ("L2@25%", 2, 1.234), ("A", 5, 0.456)]]
