@@ -1,91 +1,100 @@
-"""Import native short-circuit results from an exported table with an explicit column mapping."""
+"""Read literal short-circuit magnitudes under an explicit column and unit contract."""
 from __future__ import annotations
 
-import csv
-import io
 import math
 from pathlib import Path
 
-from .. import textcodec
-from ..common import check, number
+from ..audit import _blank, _formula, _recorded, sheet_rows
+from ..common import check, digest, number
 from . import fault as F
 
 FIELDS = ("mode", "location", "type", "fault_ka", "ia_ka", "ib_ka", "ic_ka", "i1_ka", "i2_ka", "i0_ka",
           "i3i0_ka", "sk_mva", "kv_base")
+_PHASES = ("ia_ka", "ib_ka", "ic_ka")
 
 
-def _rows(path, sheet):
-    path = Path(path)
-    if path.suffix.lower() in (".xlsx", ".xlsm"):
-        from openpyxl import load_workbook
-        book = load_workbook(path, read_only=True, data_only=True)
-        try:
-            ws = book[sheet] if sheet else book.worksheets[0]
-            return [list(r) for r in ws.iter_rows(values_only=True)]
-        finally:
-            book.close()
-    check(path.stat().st_size <= 48 * 1024**2, "导入文件过大")
-    text = textcodec.decode(path.read_bytes())[0]
-    dialect = "excel-tab" if text.count("\t") > text.count(",") else "excel"
-    return [r for r in csv.reader(io.StringIO(text), dialect=dialect)]
+def _indexes(rows, cols, start):
+    check(type(start) is int and 0 <= start < len(rows), "header_row 须为非负整数，且表头后应有数据")
+    header = ["" if _blank(c) or _formula(c) else str(c).strip() for c in rows[start - 1]] if start else []
+    width = len(header) if start else max(map(len, rows))
+    index = {}
+    for field, col in cols.items():
+        if type(col) is int:
+            check(0 <= col < width, f"{field} 的列号超出表格范围")
+            index[field] = col
+        else:
+            check(isinstance(col, str) and col.strip() and header.count(col.strip()) == 1,
+                  f"表头 {col!r} 不存在或重复")
+            index[field] = header.index(col.strip())
+    check(len(set(index.values())) == len(index), "不同字段不能映射到同一列")
+    return index
+
+
+def _item(row, index, n, loc_map, type_map, mode, cur, base):
+    values = {}
+    for field, i in index.items():
+        check(i < len(row) and not _blank(row[i]) and not _formula(row[i]), f"{field} 为空或含公式")
+        values[field] = str(row[i]).strip()
+    loc, kind = values["location"], values["type"]
+    item = dict(row=n, location=loc_map.get(loc, loc), type=type_map.get(kind) or F.kind(kind),
+                mode=values.get("mode", mode))
+    check(item["location"], "位置映射为空")
+    if "kv_base" in values:
+        item["kv_base"] = number(values["kv_base"])
+        check(item["kv_base"] > 0, "基准电压须为正")
+    scale = 0.001 if cur == "A" else 1.0
+    if cur == "pu":
+        scale = base / (math.sqrt(3) * item["kv_base"])
+        check(math.isfinite(scale) and scale > 0, "基准电流超出范围")
+    for field in FIELDS[3:-1]:
+        if field in values:
+            value = float(_recorded(values[field]))
+            converted = value * scale if field.endswith("_ka") else value
+            check(value >= 0 and math.isfinite(converted) and (converted or not value), f"{field} 幅值超出范围")
+            item[field] = converted
+    if "fault_ka" not in item:
+        item["fault_ka"] = max(item[k] for k in _PHASES)
+    return item
 
 
 def read(path, mapping):
-    """mapping: {columns: {field: header or 0-based index}, header_row, sheet, units, type_map, mode}."""
     check(isinstance(mapping, dict) and isinstance(mapping.get("columns"), dict), "需要 mapping.columns")
-    allowed = {"columns", "header_row", "sheet", "units", "type_map", "mode", "location_map"}
+    allowed = {"columns", "header_row", "sheet", "units", "type_map", "mode", "location_map", "encoding"}
     check(set(mapping) <= allowed, f"mapping 只接受 {sorted(allowed)}")
     cols = mapping["columns"]
     check(set(cols) <= set(FIELDS), f"columns 字段只接受 {FIELDS}")
-    check("location" in cols and "type" in cols and ("fault_ka" in cols or "ia_ka" in cols),
-          "至少映射 location、type 和 fault_ka（或 ia_ka）")
-    rows = _rows(path, mapping.get("sheet"))
-    header_row = int(mapping.get("header_row", 1))
-    check(0 <= header_row <= len(rows), "header_row 超出表格行数")
-    header = [str(c).strip() if c is not None else "" for c in rows[header_row - 1]] if header_row else []
-    index = {}
-    for field, col in cols.items():
-        if isinstance(col, int) and not isinstance(col, bool):
-            index[field] = col
-        else:
-            check(str(col) in header, f"表头中没有 {col!r}")
-            check(header.count(str(col)) == 1, f"表头 {col!r} 重复")
-            index[field] = header.index(str(col))
-    units = mapping.get("units") or {}
-    cur = str(units.get("current", "kA"))
+    check({"location", "type"} <= cols.keys() and ("fault_ka" in cols or set(_PHASES) <= cols.keys()),
+          "至少映射 location、type 和 fault_ka，或用完整的 ia_ka、ib_ka、ic_ka 取最大相电流")
+    units = mapping.get("units")
+    check(isinstance(units, dict) and set(units) <= {"current", "base_mva"}, "请明确单位 units.current")
+    cur = units.get("current")
     check(cur in ("kA", "A", "pu"), "units.current 只接受 kA、A 或 pu")
-    scale = 0.001 if cur == "A" else 1.0
-    base_mva = number(units.get("base_mva", 100))
-    type_map = {str(k).strip(): F.kind(v) for k, v in (mapping.get("type_map") or {}).items()}
-    loc_map = {str(k).strip(): str(v) for k, v in (mapping.get("location_map") or {}).items()}
+    base = number(units.get("base_mva", 0))
+    if cur == "pu":
+        check(base > 0 and "kv_base" in cols, "标幺电流需要正数 units.base_mva 和 kv_base 列")
+    mode = mapping.get("mode")
+    check(mode is None or ("mode" not in cols and isinstance(mode, str) and mode.strip()),
+          "运行方式只能选用 mode 列或固定的非空 mode")
+    for key in ("type_map", "location_map"):
+        check(isinstance(mapping.get(key, {}), dict), f"{key} 须为映射表")
+    type_map = {str(k).strip(): F.kind(v) for k, v in mapping.get("type_map", {}).items()}
+    loc_map = {str(k).strip(): str(v).strip() if v is not None else ""
+               for k, v in mapping.get("location_map", {}).items()}
+    path = Path(path)
+    check(path.stat().st_size < 32_000_000, "导入文件过大")
+    before = digest(path)
+    rows = sheet_rows(path, mapping.get("sheet"), encoding=mapping.get("encoding"), allow_xlsm=True)
+    check(before == digest(path), "短路表在读取过程中发生变化")
+    start = mapping.get("header_row", 1)
+    index = _indexes(rows, cols, start)
     out, problems = [], []
-    for n, row in enumerate(rows[header_row:], header_row + 1):
-        if not any(c not in (None, "") for c in row):
+    for n, row in enumerate(rows[start:], start + 1):
+        if all(_blank(c) for c in row):
             continue
         try:
-            def get(field, row=row):
-                i = index[field]
-                return row[i] if i < len(row) else None
-            raw_type = str(get("type")).strip()
-            item = dict(row=n, location=loc_map.get(str(get("location")).strip(), str(get("location")).strip()),
-                        type=type_map.get(raw_type) or F.kind(raw_type),
-                        mode=str(get("mode")).strip() if "mode" in index else mapping.get("mode"))
-            if "kv_base" in index and get("kv_base") not in (None, ""):
-                item["kv_base"] = number(get("kv_base"))
-            for field in FIELDS[3:-1]:
-                if field in index and get(field) not in (None, ""):
-                    v = number(get(field))
-                    if field.endswith("_ka") and cur == "pu":
-                        check(item.get("kv_base"), "电流单位为 pu 时需要映射 kv_base")
-                        v = v * base_mva / (math.sqrt(3) * item["kv_base"])
-                    elif field.endswith("_ka"):
-                        v *= scale
-                    item[field] = v
-            if "fault_ka" not in item:
-                item["fault_ka"] = max(item.get(k, 0.0) for k in ("ia_ka", "ib_ka", "ic_ka"))
-            out.append(item)
+            out.append(_item(row, index, n, loc_map, type_map, mode.strip() if mode else None, cur, base))
         except ValueError as exc:
             problems.append(f"第 {n} 行 {exc}")
-    check(out, "没有导入任何短路结果行")
-    return dict(source="psasp-sc-import", file=Path(path).name, faults=out, problems=problems,
-                units=cur, verified=False, note="导入值按映射换算，需对照原软件界面抽查")
+    check(out, "没有导入任何短路结果行。" + "；".join(problems[:3]))
+    return dict(source="psasp-sc-import", file=path.name, file_sha256=before, faults=out, problems=problems,
+                ok=not problems, units=cur, verified=False, note="导入值按映射换算，需对照原软件界面抽查")

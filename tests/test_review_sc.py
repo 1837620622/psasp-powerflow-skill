@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "psasp-p
 
 from pfkit.common import Problem, digest, load, verify
 from pfkit.service import Service
-from pfkit.short_circuit import native_sc
+from pfkit.short_circuit import native_sc, parser
 
 
 class RawEvidence(unittest.TestCase):
@@ -77,3 +77,50 @@ class RawEvidence(unittest.TestCase):
         (self.src / "LF.LP1").write_bytes(b"result")
         with self.assertRaises(Problem):
             native_sc.plan(self.src, {"inputs": ["LF.LP1"]})
+
+
+class ImportRows(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "短路.csv"
+        self.columns = dict(location="位置", type="类型", fault_ka="电流")
+        self.mapping = dict(columns=self.columns, units={"current": "kA"})
+        self.file.write_text("位置,类型,电流\nA,3ph,1\n", "gbk")
+
+    def test_explicit_column_and_unit_contract(self):
+        for bad in (dict(columns=self.columns), dict(columns=dict(self.columns, fault_ka=-1)),
+                    dict(columns=dict(self.columns, i3i0_ka=2)), dict(header_row=True),
+                    dict(units={"current": "pu", "base_mva": 0}, columns=dict(self.columns, kv_base=3))):
+            with self.subTest(bad=bad), self.assertRaises(Problem):
+                parser.read(self.file, bad if bad == {"columns": self.columns} else self.mapping | bad)
+
+    def test_empty_mapped_cell_does_not_turn_into_zero(self):
+        self.file.write_text("位置,类型,电流\nA,3ph,0\nB,2ph,\n,3ph,1\nD,3ph,-1\nE,3ph,=0\n", "gbk")
+        result = parser.read(self.file, self.mapping)
+        self.assertEqual([row["fault_ka"] for row in result["faults"]], [0])
+        self.assertFalse(result["ok"])
+        self.assertEqual(len(result["problems"]), 4)
+
+    def test_three_phase_max_requires_all_three_magnitudes(self):
+        self.file.write_text("位置,类型,A,B,C\n甲,2ph,0,5,6\n", "utf-8")
+        cols = dict(location="位置", type="类型", ia_ka="A")
+        with self.assertRaises(Problem):
+            parser.read(self.file, dict(self.mapping, columns=cols))
+        row = parser.read(self.file, dict(self.mapping, columns=dict(cols, ib_ka="B", ic_ka="C")))["faults"][0]
+        self.assertEqual(row["fault_ka"], 6)
+
+    def test_sheet_selection_and_literal_values_only(self):
+        from openpyxl import Workbook
+        file = self.file.with_suffix(".xlsx")
+        book = Workbook()
+        book.active.append(["位置", "类型", "电流"])
+        book.active.append(["B", "1ph", "=1"])
+        book.active.append(["A", "3ph", 2])
+        book.create_sheet("备注")
+        book.save(file)
+        with self.assertRaisesRegex(Problem, "sheet"):
+            parser.read(file, self.mapping)
+        rows = parser.read(file, dict(self.mapping, sheet=book.active.title))
+        self.assertFalse(rows["ok"])
+        self.assertEqual([r["location"] for r in rows["faults"]], ["A"])

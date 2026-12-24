@@ -96,11 +96,11 @@ def _bounded_rows(rows):
     return result
 
 
-def sheet_rows(path, sheet=None, *, encoding=None, metadata=None):
+def sheet_rows(path, sheet=None, *, encoding=None, metadata=None, allow_xlsm=False):
     """Read literal values only. Never treat an Excel formula cache as evidence."""
     check(path.is_file() and not path.is_symlink() and path.stat().st_size < 32_000_000,
           "拒绝链接或超过 32 MB 的导出表")
-    if path.suffix.lower() == ".xlsx":
+    if path.suffix.lower() == ".xlsx" or (allow_xlsm and path.suffix.lower() == ".xlsm"):
         check(encoding is None, "XLSX 不能指定文本编码")
         from openpyxl import load_workbook
         from xml.etree.ElementTree import ParseError
