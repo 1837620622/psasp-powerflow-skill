@@ -36,4 +36,4 @@
 
 ## 字符集
 
-用 `python scripts/pf.py encoding Job/Temp/LF.L1 --root work` 或 `psasp_encoding` 读取编码、BOM、换行和歧义标记。支持 ASCII、UTF-8 含或不含 BOM、GBK（CP936）、GB18030、UTF-16 LE/BE。无 BOM 的 UTF-16 须有足够的字节序证据。`ambiguous=true` 时，拿软件内可辨认的中文名称核对。可在文本表格映射文件中指定 `"encoding":"cp936"` 再查。XLSX 不使用该字段。遇到字节截断或 BOM 冲突先保留原文件。改数值仅写新副本，按原编码核对可逆性和目标字节，不批量转码。
+用 `python scripts/pf.py encoding Job/Temp/LF.L1 --root "$HOME/PSASP-Work"` 或 `psasp_encoding` 读取编码、BOM、换行和歧义标记。支持 ASCII、UTF-8 含或不含 BOM、GBK（CP936）、GB18030、UTF-16 LE/BE。无 BOM 的 UTF-16 须有足够的字节序证据。`ambiguous=true` 时，拿软件内可辨认的中文名称核对。可在文本表格映射文件中指定 `"encoding":"cp936"` 再查。XLSX 不使用该字段。遇到字节截断或 BOM 冲突先保留原文件。改数值仅写新副本，按原编码核对可逆性和目标字节，不批量转码。

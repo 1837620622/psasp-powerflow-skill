@@ -16,7 +16,7 @@ description: "用于 PSASP 安装识别、原生实机测试、批量工况、�
 ## 接手工程
 
 1. 先确认软件、作业、基准容量、目标工况和交付图种。若用户说导出后清零，界面仍有数时立刻保存真实窗口和作业名。避免切换、清空、覆盖或重新计算。
-2. 仅在独立工作区读工程副本。通过 MCP 调用 `psasp_doctor`，再用 `psasp_route` 判断软件和接口。没有 MCP 时在本目录运行 `python scripts/pf.py doctor --root work` 以及 `python scripts/pf.py route Job --root work`。下文命令都用相同的 `--root work`，其他路径相对于该目录。禁止执行外来工程内的脚本。
+2. 仅在独立工作区读工程副本。通过 MCP 调用 `psasp_doctor`，再用 `psasp_route` 判断软件和接口。没有 MCP 时在本目录运行 `python scripts/pf.py doctor --root "$HOME/PSASP-Work"` 以及 `python scripts/pf.py route Job --root "$HOME/PSASP-Work"`。下文命令都用相同的 `--root "$HOME/PSASP-Work"`，其他路径相对于该目录。禁止执行外来工程内的脚本。
 3. `scan Job` 定位工程，`detect Job` 检查文件家族和安装证据。只用同一次作业的 Temp。多个软件或版本线索冲突时，请用户指出目标工程，不做自动跨软件转换。7.41 只是版本线索，不能当作 7.4.1 验收结果。详见[版本与单位](references/protocol.md)。
 4. `snapshot Job/Temp` 留存 LF 卡片。`temp Job/Temp` 检查输入、状态、结果和文件时间，`diagnose Job/Temp` 检查失配、孤岛、零阻抗和异常全零。MCP 分别对应 `psasp_snapshot`、`psasp_temp` 和 `psasp_diagnose`。先读 issues 和 warnings，区分正常零值、无结果和结果错配。
 

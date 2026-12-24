@@ -127,6 +127,8 @@ def workspace_root(root, *, create=True):
     if info is not None:
         check(stat.S_ISDIR(info.st_mode), "工作区必须是实体目录")
     folder = folder.resolve(strict=not create)
+    check(not folder.is_relative_to(Path(__file__).resolve().parents[2]),
+          "工作区不能放在技能安装目录内，请使用独立的绝对路径")
     check(folder.parent != folder, "请勿把整个磁盘作为工作区")
     if create:
         folder.mkdir(exist_ok=True, parents=True)

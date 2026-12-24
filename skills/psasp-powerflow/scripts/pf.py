@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 from pfkit import VERSION
@@ -14,7 +15,7 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description="PSASP Powerflow · 传康Kk")
     cli.add_argument("action", choices=ACTIONS)
     cli.add_argument("path", nargs="?", help="relative path under --root")
-    cli.add_argument("--root", default=os.environ.get("PSASP_WORKSPACE", "."))
+    cli.add_argument("--root", default=os.environ.get("PSASP_WORKSPACE") or Path.home() / "PSASP-Work")
     cli.add_argument("--profile", help="explicit native calibration JSON file")
     cli.add_argument("--other", help="second path for audit/diff")
     cli.add_argument("--engine", choices=("matpower", "opendss", "powsybl"))

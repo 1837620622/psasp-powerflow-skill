@@ -11,7 +11,7 @@
 把发行包的 `data/case9.m` 复制到工作区 `work` 后运行。
 
 ```text
-python scripts/pf.py bridge case9.m --root work --engine matpower --confirm
+python scripts/pf.py bridge case9.m --root "$HOME/PSASP-Work" --engine matpower --confirm
 ```
 
 输入按数据读取。允许可选的 `function mpc = 名称` 声明和单行百分号注释，需明确给出 `mpc.version = '2';`、正的 `baseMVA`、13 列 `bus`、10 或 21 列 `gen`、13 列 `branch` 和可选的静态 `gencost`。每项赋值以分号结束。只支持母线类型 1、2、3，设备状态 0 或 1。不要传已求解且附加结果列的文件、公式、回调、索引修改、续行、直流支路及其他扩展字段。直接保留每台机组和每条并联支路，不做合并。仅把经检查的数值矩阵写入独立临时目录，传给官方 [runpf](https://matpower.org/doc/ref-manual/legacy/functions/runpf.html) 的结构体。不会执行输入文件。使用其默认交流潮流参数，不做最优潮流，默认不强制无功限值。
@@ -37,7 +37,7 @@ python scripts/pf.py bridge case9.m --root work --engine matpower --confirm
 母线和设备编号用 1 至 48 位英文字母、数字或下划线，不区分大小写。所有数值都用 JSON 数字。电源与负荷 `kv` 均为线电压 kV，电源初相角固定为 0 度，`hz` 取 50 或 60，仅设置[本次电路的基频](https://opendss.epri.com/BaseFrequency.html)。电源的正序、零序 R 和 X 用 Ω，线路用 Ω/km，线路正序、零序 C 用 nF/km，长度用 km。负荷有功、无功是三相合计 kW 和 kvar，使用原生 Load Model 1 及其默认电压范围。请勿把变压器、调节器、不平衡单相支线或分布式电源省略后当原工程引用。
 
 ```text
-python scripts/pf.py bridge feeder.json --root work --engine opendss --confirm
+python scripts/pf.py bridge feeder.json --root "$HOME/PSASP-Work" --engine opendss --confirm
 ```
 
 `submitted.json` 保存实际提交的固定建模指令，`native-output.json` 原样记录 COM 读取的状态和结果。核对 [Converged](https://opendss.epri.com/Converged.html) 和频率后再看 `nodes.csv` 的[节点电压](https://opendss.epri.com/AllBusVolts.html)实部与虚部，单位为 V。`line-powers.csv` 按线路、端号、相别给出[流入该端的有功和无功](https://opendss.epri.com/Powers.html)，单位为 kW、kvar。
@@ -47,8 +47,8 @@ python scripts/pf.py bridge feeder.json --root work --engine opendss --confirm
 单独安装 `python -m pip install pypowsybl==1.16.1`。选择此引擎时，Python 负责向 PowSyBl 的原生库传递数据和收集结果，实际求解由 OpenLoadFlow 完成。省略文件名会明确选择内置 IEEE 14 节点网络并导出 VL4，不能拿它替代用户工程。传入单个 UTF-8 XIIDM 网络时默认只计算。要导出指定电压等级或变电站，准备 work/diagram.json，写入 `{"method":"ac","container":"实际设备标识"}`。method 也可选 dc。
 
 ```powershell
-python scripts/pf.py bridge --root work --engine powsybl --confirm
-python scripts/pf.py bridge grid.xiidm --root work --engine powsybl --options diagram.json --confirm
+python scripts/pf.py bridge --root "$HOME/PSASP-Work" --engine powsybl --confirm
+python scripts/pf.py bridge grid.xiidm --root "$HOME/PSASP-Work" --engine powsybl --options diagram.json --confirm
 ```
 
 核对 powsybl.json 中所有分区的收敛状态、设备数和网络来源。原生单线图由 PowSyBl 的单线图接口输出到 single-line.svg。它只画指定局部，不能代表全网地理布置。

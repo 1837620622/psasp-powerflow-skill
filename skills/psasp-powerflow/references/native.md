@@ -7,9 +7,9 @@
 若界面还有数值，先保存作业名、系统基准、结果截图、导出文件，等写盘完成后把该作业的整个 Temp 复制到工作区并保留文件时间。切换作业、再次计算、点清空之前先做这一份。把示例中的 work、Temp 换成自己的目录，在技能根目录执行。
 
 ```bash
-python scripts/pf.py temp Temp --root work
+python scripts/pf.py temp Temp --root "$HOME/PSASP-Work"
 # 确认并保存下文所述 profile.json 后再导入
-python scripts/pf.py import Temp --root work --profile profile.json
+python scripts/pf.py import Temp --root "$HOME/PSASP-Work" --profile profile.json
 ```
 
 先看 temp 返回的 issues、warnings、case、trace、input_hash。ready_to_run 只代表通过输入结构初筛，缺少结果仍可为真。ok 通过也只说明已知的结构和时效检查通过。卡片存在且正常、导出表为零时，再用 audit 查导出列、作业、单位与匹配关系。若卡片缺失、时间冲突或求解失败，需要从保留的输入重新计算。工具不能还原已经被覆盖的数值。停运、空载、孤立母线也可能出现零，先在界面确认。
@@ -51,14 +51,14 @@ python scripts/pf.py import Temp --root work --profile profile.json
 ```powershell
 $env:PSASP_LF_EXE = 'D:\Apps\PSASP7\WMLFRTMsg.exe'
 python scripts/pf.py doctor
-python scripts/pf.py native Temp --root work --profile profile.json --confirm
+python scripts/pf.py native Temp --root "$HOME/PSASP-Work" --profile profile.json --confirm
 ```
 
 只把 LF.L0 至 LF.L7、LF.NL4、LF.ML4 白名单输入复制到新建的 native-temp 子目录。非空的直流卡不受支持。命令不经 shell，不加参数，不继承旧结果文件。退出码为零后仍检查新生成的文件、时间、状态标志、输入指纹和数值。默认 120 秒，options 文件中可设 timeout 为 1 至 1800 的整数。保留 native-run.json、标准输出和错误日志。工作目录分离不能约束厂商进程访问其他文件。若安装需要界面、特定路径、额外参数或许可证对话框，请改用已授权界面计算并导入该次 Temp 结果。
 
 ## 只改副本
 
-将下面的示例写成工作区内的 patch-options.json，核对当前行、字段和原值。执行 `python scripts/pf.py patch Temp --root work --options patch-options.json`。
+将下面的示例写成工作区内的 patch-options.json，核对当前行、字段和原值。执行 `python scripts/pf.py patch Temp --root "$HOME/PSASP-Work" --options patch-options.json`。
 
 ```json
 {"patches":[{"file":"LF.L6","row":1,"field":"pl","expected":"0.50","value":"0.45"}]}
@@ -79,13 +79,13 @@ row 从 1 开始计非空记录。停运线路仅允许按记录恢复投运状�
 ```
 
 ```powershell
-python scripts/pf.py prepare Temp --root work --options prepare.json
+python scripts/pf.py prepare Temp --root "$HOME/PSASP-Work" --options prepare.json
 ```
 
 检查返回的 plan_hash、plan.json 和 case-*/inputs。确认无误后把摘要写进 work/batch.json，格式为 `{"plan_hash":"本次返回的摘要"}`。替换 PREPARED 为真实的目录名。
 
 ```powershell
-python scripts/pf.py batch Temp --root work --profile profile.json --other runs/PREPARED --options batch.json --confirm
+python scripts/pf.py batch Temp --root "$HOME/PSASP-Work" --profile profile.json --other runs/PREPARED --options batch.json --confirm
 ```
 
-原始指纹、计划或某个工况指纹变化会阻止启动。启动后遇到失败即停止，检查 rows.csv 中的 status、requested 与 completed，以及现场目录。completed 包含已记录的失败项，不是收敛数。只有逐项核实过的结果才能纳入比较。单次 patch 要还原，用 `restore runs/PATCH --root work`，查看 byte_identical 区分数值恢复与字节完全一致。
+原始指纹、计划或某个工况指纹变化会阻止启动。启动后遇到失败即停止，检查 rows.csv 中的 status、requested 与 completed，以及现场目录。completed 包含已记录的失败项，不是收敛数。只有逐项核实过的结果才能纳入比较。单次 patch 要还原，用 `restore runs/PATCH --root "$HOME/PSASP-Work"`，查看 byte_identical 区分数值恢复与字节完全一致。
