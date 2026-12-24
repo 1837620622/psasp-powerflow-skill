@@ -32,9 +32,12 @@ def sheet(book, title, header, rows, *, widths=None):
     return ws
 
 
-def finish(ws, widths=None):
+def finish(ws, widths=None, *, formula_columns=()):
     for r, row in enumerate(ws.iter_rows(), 1):
         for c in row:
+            # openpyxl auto-detects formulas and Excel errors even in labels and identifiers.
+            if c.data_type == "e" or (c.data_type == "f" and (r == 1 or c.column_letter not in formula_columns)):
+                c.data_type = "s"
             c.border = BOX
             c.font = HEAD if r == 1 else BODY
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)

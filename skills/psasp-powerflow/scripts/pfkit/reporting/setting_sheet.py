@@ -58,7 +58,7 @@ def calculation_book(setting, path):
                 ws.append([e["id"], e.get("line"), s["stage"], d, ein, note, f"=D{r}*E{r}", s["iset_ka"],
                            f"=ABS(G{r}-H{r})/MAX(ABS(H{r}),1E-9)", ratio, f"=G{r}*1000/J{r}" if ratio else None,
                            s["t_s"], basis])
-        finish(ws, {13: 46})
+        finish(ws, {13: 46}, formula_columns=("D", "E", "G", "I", "K"))
 
     ws = book.create_sheet("距离保护")
     ws.append(["保护", "线路", "段别", "系数", "线路阻抗 Ω", "分支系数", "配合阻抗 Ω", "一次定值 Ω", "程序计算 Ω",
@@ -90,7 +90,7 @@ def calculation_book(setting, path):
             ws.append([e["id"], e.get("line"), s["stage"], *row, s["zset_ohm"],
                        f"=ABS(H{r}-I{r})/MAX(ABS(I{r}),1E-9)",
                        f"=H{r}*{sec / s['zset_ohm']:.9g}" if sec else None, s["t_s"], basis])
-    finish(ws, {13: 46})
+    finish(ws, {13: 46}, formula_columns=("D", "F", "G", "H", "J", "K"))
 
     ws = book.create_sheet("变压器保护")
     ws.append(["保护", "变压器", "保护项", "系数", "额定电流 kA", "一次定值 kA", "程序计算 kA", "相对偏差", "动作时间 s",
@@ -108,7 +108,7 @@ def calculation_book(setting, path):
             ws.append([e["id"], e.get("transformer_id"), s["stage"], d, ie, f"=D{r}*E{r}", s["iset_ka"],
                        f"=ABS(F{r}-G{r})/MAX(ABS(G{r}),1E-9)", s.get("t_s"), s.get("basis") or s.get("formula")])
             r += 1
-    finish(ws, {10: 46})
+    finish(ws, {10: 46}, formula_columns=("D", "F", "H"))
     book.save(path)
 
 
