@@ -36,7 +36,7 @@ def setting(ctx, p, results):
         t_need = t_far + k["t_breaker"] - (k["t_i1"] + k["t_breaker"]) + k["t_deion"] + k["t_margin"]
         t_arc = max(t_arc, t_need)
         basis = "双侧电源：t ≥ t对侧Ⅱ段 + t对侧跳闸 − t本侧Ⅰ段 − t本侧跳闸 + t去游离 + t裕度"
-    stage = dict(stage="三相一次重合闸", key="ARC", t_s=round(t_arc, 2), double_fed=double, basis=basis,
+    stage = dict(stage="三相一次重合闸", key="ARC", t_s=t_arc, double_fed=double, basis=basis,
                  accel="后加速", t_accel_s=k["t_accel"],
                  formula="见依据", checks=[judge("重合闸时间", t_arc, t_min, basis="不小于去游离与裕度时间之和")])
     if double:

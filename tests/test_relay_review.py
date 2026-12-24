@@ -212,3 +212,16 @@ class RelaySubsets(unittest.TestCase):
         model = normalize(example("grid-mutual-3w-example"))
         subset = coordination.run(model, {"protections": ["P1"]})
         self.assertAlmostEqual(subset["settings"][0]["recloser"]["stages"][0]["t_s"], 1.60)
+
+
+class RelayTiming(unittest.TestCase):
+    def test_non_integral_millisecond_is_not_rounded_before_grading(self):
+        change = 0.3004
+        result = coordination.run(normalize(example()), {"coefficients": {"dt": change}})
+        self.assertFalse([r for r in result["failed"] if "时间级差" in r.get("item", "")])
+        self.assertEqual(result["settings"][1]["overcurrent"]["stages"][1]["t_s"], change)
+
+    def test_reclosing_retains_its_computed_minimum(self):
+        result = settings(example(), coefficients={"t_arc_min": 1.004})
+        stage = result["P1"]["recloser"]["stages"][0]
+        self.assertEqual(stage["t_s"], 1.004)
