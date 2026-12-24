@@ -15,7 +15,7 @@ import subprocess
 import time
 from collections import Counter
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
 from . import textcodec
@@ -294,7 +294,7 @@ def inspect_temp(folder: Path, max_age_hours=168) -> dict:
         return dict(ok=False, ready_to_run=False, issues=[str(exc)], warnings=[], files={})
 
 
-def _parse_rows(data, case):
+def _parse_rows(data, case, *, power_tokens=None):
     nodes, elements = _topology(data, case)
     voltages = {}
     for row in _rows(data, "LF.LP1"):
@@ -318,6 +318,9 @@ def _parse_rows(data, case):
             if key not in active:
                 check(not any(flow), f"{filename} 已停运支路存在非零潮流 {key}")
                 continue
+            if power_tokens is not None:
+                # Keep trailing zeroes and exponents only for calibrated loss checks.
+                power_tokens.append((row[3], row[5]))
             lines.append((k, key, flow, by_key[key][1]))
         check(active.issubset(seen), f"{filename} 缺少在运支路结果")
     check(bool(lines), "无在运支路")
@@ -386,6 +389,34 @@ def _source_rows(data, indexed, pscale):
                 indexed[n][fld] = number((indexed[n][fld] or 0.0) + value * pscale)
 
 
+def _card_loss(tokens, j_sign, pscale, key):
+    """Sum the printed values before float conversion can erase a difference."""
+    message = f"{key} 有功损耗为负，请核对两端符号、单位、作业"
+    try:
+        pi, pj = (Decimal(s.upper().replace("D", "E")) for s in tokens)
+    except InvalidOperation as exc:
+        raise Problem(f"{key} 无法读取端点有功") from exc
+    if j_sign == -1:
+        pj = pj.copy_negate()
+    if pi == pj.copy_negate():
+        return 0.0, None
+    exponents = (pi.as_tuple().exponent, pj.as_tuple().exponent)
+    check(all(-323 <= e <= 308 for e in exponents), f"{key} 端点有功精度超出范围")
+    with localcontext() as ctx:
+        ctx.prec = max(ctx.prec, max(pi.adjusted(), pj.adjusted(), 0) - min(exponents) + 2)
+        loss = pi + pj
+        scale = Decimal(str(pscale))
+        mw = number(loss * scale)
+        check(mw != 0, f"{key} 有功损耗精度超出范围")
+        if loss > 0:
+            return mw, None
+        # Never grant a full unit of rounding tolerance for integer cards.
+        check(all(e < 0 for e in exponents), message)
+        limit = sum(Decimal(1).scaleb(e) for e in exponents) / 2
+        check(loss >= -limit, message)
+        return mw, number(limit * scale)
+
+
 def read_result(folder: Path, profile: dict) -> dict:
     """Parse a consistent snapshot. Never assume missing records are zero."""
     _check_profile(profile)
@@ -394,7 +425,8 @@ def read_result(folder: Path, profile: dict) -> dict:
     check(state["ok"], " | ".join(state["issues"]))
     case = state["case"]
     _identity(case, files, profile)
-    nodes, voltages, lines = _parse_rows(data, case)
+    power_tokens = []
+    nodes, voltages, lines = _parse_rows(data, case, power_tokens=power_tokens)
     notes, trace = state["warnings"], state["trace"]
     check(trace or not profile.get("require_trace"), "要求迭代记录，但无法核验 LFCAL.LIS")
     if "expected_case" not in profile and "expected_input_hash" not in profile:
@@ -420,12 +452,13 @@ def read_result(folder: Path, profile: dict) -> dict:
     indexed = {b["id"]: b for b in buses}
     _source_rows(data, indexed, pscale)
     edges, shunts = [], []
-    for k, (i, j, cid), flow, raw in lines:
+    for (k, (i, j, cid), flow, raw), tokens in zip(lines, power_tokens, strict=True):
         pi, qi, pj, qj = [number(v * pscale) for v in flow]
         pj, qj = j_sign * pj, j_sign * qj
         key = f"{'L' if k == 2 else 'T'}{i}_{j}_{cid}"
-        loss = number(pi + pj)
-        check(loss >= -1e-5, f"{key} 有功损耗为负，请核对两端符号、单位、作业")
+        loss, limit = _card_loss(tokens, j_sign, pscale, key)
+        if limit is not None:
+            notes.append(f"{key} 有功损耗 {loss:g} MW 为负，在两端卡片舍入容差 {limit:g} MW 内")
         kind = "line" if k == 2 else ("3W" if min(i, j) < 0 else "2W")
         row = dict(id=key, i=str(i), j=str(j), kind=kind, pi=pi, qi=qi, pj=pj, qj=qj,
                    loss=loss, circuit=cid)
