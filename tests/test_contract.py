@@ -95,3 +95,12 @@ class Contract(unittest.TestCase):
         guide = (SKILL / "references/native.md").read_text("utf-8")
         for term in ("NOT_CONVERGED", "ISLANDED", "status_counts", "unexecuted", "approve.py", "舍入"):
             self.assertIn(term, guide)
+
+    def test_powershell_stops_after_unsuccessful_approval(self):
+        base = SKILL.parents[1]
+        for path in (base / "README.md", base / "docs/verification.md", SKILL / "references/native.md"):
+            blocks = re.findall(r"```powershell\n(.*?)```", path.read_text("utf-8"), re.S)
+            for block in blocks:
+                if "approve.py" in block and "--confirm" in block:
+                    chain = block.split("approve.py", 1)[1].split("--confirm", 1)[0]
+                    self.assertRegex(chain, r"\$LASTEXITCODE -ne 0\) \{ throw", path)

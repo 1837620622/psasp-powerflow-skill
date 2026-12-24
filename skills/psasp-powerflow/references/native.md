@@ -52,6 +52,7 @@ python scripts/pf.py import Temp --root "$HOME/PSASP-Work" --profile profile.jso
 $env:PSASP_LF_EXE = 'D:\Apps\PSASP7\WMLFRTMsg.exe'
 python scripts/pf.py doctor --root "$HOME/PSASP-Work"
 python scripts/approve.py native Temp --root "$HOME/PSASP-Work" --profile profile.json
+if ($LASTEXITCODE -ne 0) { throw '本次操作已取消' }
 python scripts/pf.py native Temp --root "$HOME/PSASP-Work" --profile profile.json --confirm
 ```
 
@@ -93,6 +94,7 @@ python scripts/pf.py prepare Temp --root "$HOME/PSASP-Work" --options prepare.js
 
 ```powershell
 python scripts/approve.py batch Temp --root "$HOME/PSASP-Work" --profile profile.json --other runs/PREPARED --options batch.json
+if ($LASTEXITCODE -ne 0) { throw '本次操作已取消' }
 python scripts/pf.py batch Temp --root "$HOME/PSASP-Work" --profile profile.json --other runs/PREPARED --options batch.json --confirm
 ```
 

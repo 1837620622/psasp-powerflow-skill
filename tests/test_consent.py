@@ -95,6 +95,31 @@ class LocalApproval(unittest.TestCase):
             self.grant()
         self.deny()
 
+    def test_cancelled_repeat_review_disarms_only_the_matching_grant(self):
+        self.grant()
+        pending, = self.store.glob("*.json")
+        old = pending.read_bytes()
+        self.grant(options={"timeout": 90})
+        with patch("builtins.input", return_value=""), self.assertRaises(Problem):
+            self.grant()
+        self.deny()
+        # Restoring only the old receipt must not bring the cancelled grant back.
+        pending.write_bytes(old)
+        pending.chmod(0o600)
+        self.deny()
+        consent.consume(self.svc, **self.request, options={"timeout": 90})
+        self.assertFalse(list(self.store.glob("*.armed")))
+
+    def test_fresh_review_retires_old_receipt_before_prompt(self):
+        self.grant()
+        def review(_):
+            self.deny()
+            return "a223f598"
+        with patch("builtins.input", side_effect=review):
+            self.grant()
+        consent.consume(self.svc, **self.request)
+        self.assertFalse(list(self.store.glob("*.armed")))
+
     def test_cli_approval_uses_matching_defaults(self):
         with redirect_stdout(self.output):
             result = approve.main(["native", "工程/Temp", "--root", str(self.svc.root),

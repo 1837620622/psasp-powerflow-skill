@@ -17,6 +17,7 @@
 
 ```powershell
 & $py .\skills\psasp-powerflow\scripts\approve.py native Job/Temp --root $work --profile profile.json
+if ($LASTEXITCODE -ne 0) { throw '本次操作已取消' }
 & $py selfcheck.py --root $work --live Job/Temp --profile profile.json --confirm
 ```
 
