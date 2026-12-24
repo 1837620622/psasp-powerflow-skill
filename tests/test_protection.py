@@ -280,6 +280,14 @@ class Settings(unittest.TestCase):
         upstream = [c for c in r["coordination"] if c["upstream"] == "P1" and c["item"] == "Ⅱ段定值配合"]
         self.assertTrue(upstream and all(c["ok"] for c in upstream))
 
+    def test_reclosing_detects_sources_on_both_sides(self):
+        raw = demo()
+        raw["generators"] = [{"id": "G", "bus": "B", "sn_mva": 50, "xd2": 0.2}]
+        r = coordination.run(normalize(raw), {"protections": ["P1", "P2"]})
+        by = {s["id"]: s["recloser"]["stages"][0] for s in r["settings"]}
+        self.assertTrue(by["P1"]["double_fed"])
+        self.assertFalse(by["P2"]["double_fed"])
+
     def test_simulation_trips_selectively_and_recloses(self):
         out = simulate(self.m, self.r, [{"location": "L1@50%", "type": "3ph"},
                                         {"location": "L2@80%", "type": "1ph", "permanent": False},
