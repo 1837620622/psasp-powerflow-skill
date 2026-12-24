@@ -396,6 +396,7 @@ def diff(left, right, atol=None):
     limits = _diff_limits(atol)
     thresholds = {key: Decimal(str(value)) for key, value in limits.items()}
     changes, reversed_branches = [], []
+    compared = 0
     other_end = {"pi": "pj", "pj": "pi", "qi": "qj", "qj": "qi"}
     for name, cols in _DIFF_COLUMNS.items():
         a, b = [_index(r.get(name, []), "id") for r in (left, right)]
@@ -423,17 +424,21 @@ def diff(left, right, atol=None):
                 x, y = a[k].get(f), b[k].get(g)
                 before = None if x is None else _recorded(x)
                 after = None if y is None else _recorded(y)
-                if before == after:
+                if before is None and after is None:
                     continue
                 delta = None
                 if before is not None and after is not None:
+                    compared += 1
+                    if before == after:
+                        continue
                     gap = _gap(after, before)
                     if gap.copy_abs() <= thresholds[f]:
                         continue
                     delta = number(gap)
                 changes.append(dict(table=name, id=k, field=f, before=x, after=y, delta=delta))
+    check(compared or changes, "两份结果没有可比的数值，请检查母线和支路数据")
     return dict(changed=len(changes), differences=changes, reversed_branches=reversed_branches,
-                atol=limits)
+                compared=compared, atol=limits)
 
 
 def workbook(folder, result):
