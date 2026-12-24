@@ -13,6 +13,8 @@ from pfkit.common import save, seal
 
 
 class Inputs(unittest.TestCase):
+    PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -41,8 +43,7 @@ class Inputs(unittest.TestCase):
         folder = self.root / "runs/fieldtest"
         folder.mkdir(parents=True)
         (folder / "after").mkdir()
-        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
-        (folder / "after/view.png").write_bytes(png)
+        (folder / "after/view.png").write_bytes(self.PNG)
         save(folder / "support.json", {"screenshot": False})
         seal(folder, "fieldtest", "psasp-field")
         with self.assertRaisesRegex(Exception, "截图"):
@@ -50,4 +51,27 @@ class Inputs(unittest.TestCase):
         save(folder / "support.json", {"screenshot": True})
         seal(folder, "fieldtest", "psasp-field")
         response = asyncio.run(self.app.call_tool("psasp_figure", {"run": "runs/fieldtest"}))
-        self.assertEqual(base64.b64decode(response[0].data), png)
+        self.assertEqual(base64.b64decode(response[0].data), self.PNG)
+
+    def test_figure_uses_only_files_produced_by_the_sealed_action(self):
+        for action, source, wrong, expected in (
+                ("fieldtest", "psasp-field", "after/export.png", "after/screenshot.png"),
+                ("capture", "PSASP_WINDOW", "export.png", "screenshot.png"),
+                ("export", "observed-export", "view.png", "export.png")):
+            with self.subTest(action=action):
+                run = "runs/" + action
+                folder = self.root / run
+                (folder / wrong).parent.mkdir(parents=True)
+                if action == "fieldtest":
+                    save(folder / "support.json", {"screenshot": True})
+                (folder / wrong).write_bytes(self.PNG)
+                seal(folder, action, source)
+                with self.assertRaisesRegex(Exception, "PNG"):
+                    asyncio.run(self.app.call_tool("psasp_figure", {"run": run}))
+                (folder / expected).write_bytes(self.PNG)
+                seal(folder, action, source)
+                response = asyncio.run(self.app.call_tool("psasp_figure", {"run": run}))
+                self.assertEqual(base64.b64decode(response[0].data), self.PNG)
+                if action == "export":
+                    with self.assertRaisesRegex(Exception, "PNG"):
+                        asyncio.run(self.app.call_tool("psasp_figure", {"run": run, "view": False}))
