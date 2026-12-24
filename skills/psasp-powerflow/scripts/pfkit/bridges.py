@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 from . import _dss_worker, textcodec
+from .scratch import child_environment
 from .common import Problem, check, digest, load, number, save, table, unique
 
 _EXE = "PSASP_MATPOWER_EXE"
@@ -187,9 +188,10 @@ fclose(fid);
 def _launch(args, folder, dest, timeout, env, data=None):
     with (dest / "engine.log").open("xb") as log:
         try:
-            done = subprocess.run(args, cwd=folder, timeout=timeout, env=env, shell=False,
-                                  input=data, stdin=subprocess.DEVNULL if data is None else None,
-                                  stdout=log, stderr=subprocess.STDOUT)
+            with child_environment(dest, env=env) as child:
+                done = subprocess.run(args, cwd=folder, timeout=timeout, env=child, shell=False,
+                                      input=data, stdin=subprocess.DEVNULL if data is None else None,
+                                      stdout=log, stderr=subprocess.STDOUT)
         except subprocess.TimeoutExpired as exc:
             raise Problem("原生引擎超时，本次没有可引用的结果，检查 engine.log") from exc
     check(done.returncode == 0, f"原生引擎退出码 {done.returncode}，检查 engine.log")

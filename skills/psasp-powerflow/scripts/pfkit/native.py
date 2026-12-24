@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import textcodec
 from .probe import ENGINES
+from .scratch import child_environment
 from .common import Problem, check, digest, fingerprint, number, save
 
 # Only data files. Never take executables, libraries, batch files or previous
@@ -715,9 +716,10 @@ def _execute(folder, dest, profile, timeout, expected_hash):
     try:
         started_ns = time.time_ns()
         with (work / "stdout.log").open("x+b") as out, (work / "stderr.log").open("x+b") as err:
-            proc = subprocess.run([str(exe)], cwd=work, stdin=subprocess.DEVNULL,
-                                  stdout=out, stderr=err, timeout=timeout, check=False,
-                                  shell=False)
+            with child_environment(dest, report=log.setdefault("cleanup", {})) as env:
+                proc = subprocess.run([str(exe)], cwd=work, stdin=subprocess.DEVNULL,
+                                      stdout=out, stderr=err, timeout=timeout, check=False,
+                                      shell=False, env=env)
             log["exit_code"] = proc.returncode
             log["exit_hex"] = f"0x{proc.returncode & 0xFFFFFFFF:08X}"
             check(proc.returncode == 0, f"原生程序返回 {proc.returncode}，请核查工作目录日志")
