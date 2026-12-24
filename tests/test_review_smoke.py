@@ -1,0 +1,122 @@
+"""Use generated workspaces and the two packaged protection examples only."""
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import selfcheck
+from pfkit.common import Problem, verify
+
+EXAMPLES = ("grid-example.json", "grid-mutual-3w-example.json")
+
+
+class ProtectionSmokeTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("pfkit.binding.restore", return_value="unbound"))
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        self.root = self.home / "自检 工作区"
+        self.root.mkdir()
+        self.legacy = self.root / "protection-smoke"
+
+    def run_examples(self, service):
+        args = SimpleNamespace(root=self.root, protection=True, capture=False, live=None)
+        report = {}
+        cli = dict(version=selfcheck.VERSION, actions=selfcheck.ACTIONS, python_solver=False, capabilities={})
+        with (patch.object(selfcheck, "Service", return_value=service),
+              patch.object(selfcheck.subprocess, "run", return_value=SimpleNamespace(stdout=json.dumps(cli))),
+              patch.object(selfcheck, "smoke", return_value=11)):
+            selfcheck.run(args, report)
+        return report
+
+    def test_old_examples_are_ignored_and_only_sealed_runs_remain(self):
+        self.legacy.mkdir()
+        for name in EXAMPLES:
+            (self.legacy / name).write_bytes(b'{"name": "unrelated fixture"}')
+        service = selfcheck.Service(self.root)
+        call = service.call
+        inputs = []
+
+        def inspect(command, path, **options):
+            if command != "verify":
+                source = service.resolve(path)
+                self.assertNotEqual(source.parent, self.legacy)
+                self.assertIn(source.name, EXAMPLES)
+                self.assertEqual(source.read_bytes(), (selfcheck.SCRIPTS.parent / "assets/options" / source.name).read_bytes())
+                inputs.append(source)
+            return call(command, path, **options)
+
+        with patch.object(service, "call", side_effect=inspect):
+            report = self.run_examples(service)
+        self.assertTrue(report["ok"])
+        self.assertEqual([p.name for p in inputs], [EXAMPLES[0]] * 4 + [EXAMPLES[1]] * 3)
+        self.assertEqual(len(set(inputs)), 2)
+        self.assertEqual(set(self.root.iterdir()), {self.legacy, self.root / "runs"})
+        for name in EXAMPLES:
+            self.assertEqual((self.legacy / name).read_bytes(), b'{"name": "unrelated fixture"}')
+        for key in ("model", "shortcircuit", "setting", "simulate", "model_mutual_3w",
+                    "setting_mutual_3w", "simulate_mutual_3w"):
+            self.assertTrue(verify(service.resolve(report[key]))["ok"])
+
+    def test_linked_legacy_folder_is_untouched_even_on_failure(self):
+        outside = self.home / "outside"
+        outside.mkdir()
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(self.legacy))
+            self.addCleanup(self.legacy.rmdir)
+        else:
+            self.legacy.symlink_to(outside, target_is_directory=True)
+        service = selfcheck.Service(self.root)
+        with patch.object(service, "call", side_effect=Problem("stop")) as call:
+            for _ in range(2):
+                with self.assertRaisesRegex(Problem, "stop"):
+                    self.run_examples(service)
+                self.assertEqual(list(outside.iterdir()), [])
+                self.assertEqual(list(self.root.iterdir()), [self.legacy])
+            self.assertNotEqual(call.call_args_list[0].args[1], call.call_args_list[1].args[1])
+
+    def test_input_changed_between_commands_stops_before_reuse(self):
+        service = selfcheck.Service(self.root)
+        call = service.call
+
+        def replace_input(command, path, **options):
+            self.assertIn(command, ("model", "verify"))
+            result = call(command, path, **options)
+            if command == "model":
+                service.resolve(path).write_bytes(b"{}")
+            return result
+
+        with (patch.object(service, "call", side_effect=replace_input),
+              self.assertRaisesRegex(Problem, "示例文件发生变化")):
+            self.run_examples(service)
+        self.assertEqual(list(self.root.iterdir()), [self.root / "runs"])
+        run, = (self.root / "runs").iterdir()
+        self.assertTrue(verify(run)["ok"])
+
+    def test_reparse_check_precedes_any_input_write(self):
+        service = selfcheck.Service(self.root)
+        original = Path.lstat
+        original_open = Path.open
+
+        def watch_open(path, *args, **kwargs):
+            if path.name in EXAMPLES and path.is_relative_to(self.root):
+                self.fail("Input opened before checking the directory")
+            return original_open(path, *args, **kwargs)
+
+        def reparse(path):
+            if path.parent == self.root and path.name.startswith("protection-smoke"):
+                return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x410)
+            return original(path)
+
+        with (patch.object(Path, "lstat", reparse), patch.object(Path, "open", watch_open),
+              self.assertRaisesRegex(Problem, "重解析点")):
+            self.run_examples(service)
+        self.assertEqual(list(self.root.iterdir()), [])
