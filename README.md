@@ -10,7 +10,7 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**v2.3.1 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.1/psasp-powerflow-skill-v2.3.1.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.3.2 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.2/psasp-powerflow-skill-v2.3.2.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
@@ -72,7 +72,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.1/psasp-powerflow-skill-v2.3.1.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.1/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.2/psasp-powerflow-skill-v2.3.2.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.2/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 
@@ -142,6 +142,19 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 | 保护动作仿真 | `simulate` | 动作时序、切除时间、选择性判断、故障位置图 |
 
 参数表格式、整定系数、校验规则、交付文件和原生短路对比流程见[建模、短路与整定](skills/psasp-powerflow/references/protection.md)。独立计算与 PSASP 原生结果分开保存，原生短路程序的接口仍需 7.4.1 现场验收。
+
+### 继电保护自检里的 6 条和 12 条
+
+两套合成电网使用原始参数和原判据。工具自检通过代表命令、文件和校验流程可用。整定是否满足要求请看 `protection_review` 中各自的 `setting_ok`。
+
+| 合成算例 | 原始未通过 | 合并同一范围的重复提示后 | 优先复核 |
+|---|---:|---:|---|
+| 辐射网 | 6 | 4 | P2、P3 线首电流，P2 变压器对侧短路，P1 零序分流 |
+| 双回线与三绕组 | 12 | 11 | 双回分流、相继动作、零序方向、三绕组中压侧 |
+
+[逐项查看故障点、计算式和未核实条件](docs/relay-audit.md) · [核对运行目录与实机结果](docs/verification.md)
+
+打开灵敏度及配合校验.xlsx 的异常定位页，按原记录序号追溯。方向复核页中的候选值不替换定值。保护配置图保留安装侧，配合曲线按分支给出距离、时限和运行方式。独立计算图与软件原生图分开交付。
 
 ### 短路结果怎样算核对通过
 
