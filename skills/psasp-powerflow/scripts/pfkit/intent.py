@@ -25,8 +25,13 @@ _DRAWINGS = {
 _DYNAMIC = {"ST.CAL", "STANA.DAT", "SST.CAL", "SST.EG1"}
 _CARDS = native.INPUTS | native.RESULTS | _DYNAMIC
 _ENGINES = {"powsybl", "opendss", "matpower"}
-_NO_RUN = (r"(?:不要|别|不许|禁止|暂不|无需|不需要|不做|不再|先不|只查|仅检查|只看).{0,10}"
-           r"(?:算|跑|仿真|求解|运行|执行|实机)|do not (?:run|solve|execute)|don't run|只读")
+_NO_RUN = (
+    r"(?:不要|不用|不想|别|不许|禁止|暂不|无需|不需要|不做|不再|先不|只查|仅检查|只看)"
+    r"(?!\s*(?:截图|截屏|截取)\s*[,。;]).{0,16}(?:算|跑|仿真|求解|运行|执行|实机|启动)|"
+    r"(?:do\s+not|don['’]t|never)\s+(?:re[- ]?)?(?:run|solve|execute|start|calculate)|"
+    r"只读|read[ -]only|不(?:重算|运行|求解|仿真|执行)")
+_REVIEW = (r"(?:只|仅)(?:检查|查看|查|看|核对|确认).{0,15}(?:n\s*-\s*1|开断|工况|批量)|"
+           r"(?:看|查|核对|确认).{0,20}(?:潮流计算结果|潮流结果|计算报告|计算日志)")
 _NO_CAPTURE = r"(?:不要|别|禁止|无需|不需要|不用).{0,4}(?:截图|截屏)|no screenshots?"
 _TOOLS = {
     "snapshot": ("inspect", "psasp_snapshot"), "diagnose": ("inspect", "psasp_diagnose"),
@@ -77,11 +82,13 @@ def _intent(text):
         return "import"
     if has(r"(?:不(?:要|用|做)|别|禁止|无需).{0,7}(?:n\s*-\s*1|开断|批量)"):
         return "export" if has(r"(?:导出|另存).{0,12}图") else "diagnose"
+    if has(_REVIEW):
+        return "diagnose"
     if has(r"n\s*-\s*1(?!\d)|开断|批量|负荷倍率|批处理|contingenc|outages?|batch"):
         return "batch"
     if not has(_NO_CAPTURE) and has(r"截图|截屏|截取.{0,8}画面|screenshot|screen capture"):
         return "capture"
-    if has(_NO_RUN) and has(r"(?:导出|获取|另存|出图).{0,12}图"):
+    if has(_NO_RUN) and has(r"(?:导出|获取|另存|保存).{0,12}图|图.{0,8}(?:保存|另存|导出)|出图"):
         return "export"
     if has(_NO_RUN):
         return "diagnose"
@@ -170,6 +177,9 @@ def _choose(root, path, text, result, named):
     if task == "encoding" and path and path.is_file():
         return [_step("encoding", path=path.relative_to(root).as_posix())]
     if app in _ENGINES:
+        if re.search(_NO_RUN, text):
+            needs.append("已要求不运行求解器，请提供已有结果或原生导出文件")
+            return []
         if not named:
             needs.append("请明确指定外部求解器")
             return []
