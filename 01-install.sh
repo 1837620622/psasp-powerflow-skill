@@ -49,5 +49,11 @@ if [ "${PSASP_WITH_POWSYBL:-0}" = 1 ]; then
 fi
 "$py" -I -m pip check
 "$py" "$src/selfcheck.py" --root "$work"
-"$py" "$src/install.py" --workspace "$work" --client all --auto-register --upgrade
+set -- "$src/install.py" --workspace "$work" --client all --upgrade
+if [ "${PSASP_REGISTER_MCP:-0}" = 1 ]; then
+    set -- "$@" --auto-register
+else
+    echo 'MCP client settings unchanged. Set PSASP_REGISTER_MCP=1 to register.'
+fi
+"$py" "$@"
 printf 'Python: %s\nWorkspace: %s\n' "$py" "$work"

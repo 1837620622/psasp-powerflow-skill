@@ -29,11 +29,13 @@ def main():
             path.mkdir(parents=True, exist_ok=True)
         target = home / ".gemini/config/mcp_config.json"
         target.write_text('{"mcpServers":{"other":{"command":"untouched"}}}', encoding="utf-8")
+        original = target.read_bytes()
         shutil.copytree(ROOT, src, ignore=shutil.ignore_patterns(".git", ".venv*", "out", "dist", "runs"))
         env = dict(os.environ, PSASP_NONINTERACTIVE="1", PSASP_WORKSPACE=str(work),
                    HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(local),
                    CODEX_HOME=str(home / ".codex"), CLAUDE_CONFIG_DIR=str(home / ".claude"),
                    PYTHONUTF8="1", PYTHONIOENCODING="ascii")
+        env.pop("PSASP_REGISTER_MCP", None)
         app = local / "PSASP-Powerflow"
 
         def launch(entry, *args, expected=0):
@@ -47,7 +49,15 @@ def main():
 
         launch("02-test.cmd", expected=3)
         launch("01-install.cmd")
+        check(target.read_bytes() == original, "default installation changed the MCP configuration")
+        check(not list(target.parent.glob("*.bak")), "default installation touched client backups")
+        check(not (home / ".codex/config.toml").exists(), "unexpected Codex registration")
+        check(not (home / ".claude/.claude.json").exists(), "unexpected Claude registration")
+        check((work / "client-configs/mcpServers.json").is_file(), "missing default MCP templates")
+        env["PSASP_REGISTER_MCP"] = "1"
         launch("01-install.cmd")
+        backups = list(target.parent.glob("*.bak"))
+        check(len(backups) == 1 and backups[0].read_bytes() == original, "missing original config")
         check(len(list((app / "logs").glob("install-*.log"))) == 2, "installation logs")
         check((app / "venv/Scripts/python.exe").is_file(), "no virtual environment")
         for dest in (".agents/skills", ".claude/skills", ".gemini/config/skills"):
@@ -82,7 +92,7 @@ def main():
                 report = json.loads(z.read("support.json"))
                 check(not report["native_tested"] and not report["ok"], "false solver pass")
                 check(report["errors"][0]["stage"] == "discovery", "unexpected failure stage")
-        print("PASS: Unicode and spaces, clean install, repeated upgrade, no-PSASP diagnostics")
+        print("PASS: Unicode and spaces, default install, explicit MCP registration, no-PSASP diagnostics")
 
 
 if __name__ == "__main__":
