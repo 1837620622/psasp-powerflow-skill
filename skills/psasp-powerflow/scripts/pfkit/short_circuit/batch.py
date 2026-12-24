@@ -61,7 +61,7 @@ class Study:
         return self._active_lines[mode_name]
 
     def network(self, mode_name, line=None, frac=None):
-        key = (mode_name, line, round(frac, 6) if frac else None)
+        key = (mode_name, line, frac)
         if key not in self._nets:
             model, node = self.model, None
             if line is not None and frac is not None:

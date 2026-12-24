@@ -45,7 +45,7 @@ class Context:
             return line["from"]
         if f >= 1 - 1e-9:
             return line["to"]
-        return f"{line['id']}@{f * 100:g}%"
+        return f"{line['id']}@{f * 100:.12g}%"
 
     def _online_ids(self, name):
         if name not in self._online:

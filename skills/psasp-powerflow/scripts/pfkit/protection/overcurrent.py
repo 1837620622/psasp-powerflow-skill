@@ -1,6 +1,8 @@
 """Three-stage phase overcurrent protection for lines."""
 from __future__ import annotations
 
+import math
+
 from ..verification.sensitivity import judge
 from .context import NoAvailableFault
 
@@ -13,28 +15,43 @@ def _a(ka):
 WEAK_KA = 1e-3
 
 
+def _continuous(current, pickup, step):
+    """Follow pickup from just inside the line to its first sampled gap.
+
+    Check the far terminal exactly once. A later pickup cannot bridge a gap.
+    Refine a bracket to one millionth of the line, keeping the picked-up end.
+    """
+    low = 0.001
+    if current(low) < pickup:
+        return 0.0
+    for i in range(1, math.ceil(1 / step) + 1):
+        high = min(1.0, round(i * step, 12))
+        if current(high) >= pickup:
+            low = high
+            continue
+        while high - low > 1e-6:
+            mid = (low + high) / 2
+            if current(mid) >= pickup:
+                low = mid
+            else:
+                high = mid
+        return low
+    return low
+
+
+def reach_in_mode(ctx, relay, line, mode, iset_ka, ftype, quantity):
+    def current(fraction):
+        fault = ctx.fault(mode, ctx.along(line, fraction), ftype)
+        return ctx.through(relay, fault, quantity)
+    return _continuous(current, iset_ka, ctx.scan_step)
+
+
 def scan_reach(ctx, p, iset_ka, ftype, kind, quantity="imax_ka"):
-    """Fraction of the line where the measured current still exceeds iset (min or max over modes)."""
-    step = ctx.scan_step
-    # Start just inside the line: a fault on the relay's own bus is behind the line, not in it.
-    fracs = [0.001] + [round(i * step, 6) for i in range(1, int(round(1 / step)) + 1)]
-    best = None
-    for mode in ctx.modes_with([p["line"]]):
-        values = [ctx.through(p, ctx.fault(mode, ctx.along(p, f), ftype), quantity) for f in fracs]
-        reach = 0.0
-        if values[0] < iset_ka:
-            reach = 0.0
-        elif values[-1] >= iset_ka:
-            reach = 1.0
-        else:
-            for k in range(1, len(fracs)):
-                if values[k] < iset_ka:
-                    a, b = values[k - 1], values[k]
-                    reach = fracs[k - 1] + (a - iset_ka) / (a - b) * (fracs[k] - fracs[k - 1]) if a != b else fracs[k - 1]
-                    break
-        if best is None or (reach < best[0] if kind == "min" else reach > best[0]):
-            best = (reach, mode)
-    return best if best else (0.0, None)
+    """Extreme continuous reach over the operating modes of this relay."""
+    candidates = ((reach_in_mode(ctx, p, p, mode, iset_ka, ftype, quantity), mode)
+                  for mode in ctx.modes_with([p["line"]]))
+    choose = min if kind == "min" else max
+    return choose(candidates, key=lambda pair: pair[0], default=(0.0, None))
 
 
 def _sec(ctx, p, ka):
