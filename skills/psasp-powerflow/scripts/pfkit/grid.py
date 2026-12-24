@@ -107,23 +107,32 @@ def setting(req):
               "复核报告与当前整定的运行方式、故障前电压或充电设置不一致")
         result["comparison_ok"] = comparison["ok"]
         result["ok"] = result["ok"] and comparison["ok"]
-    sc_opt = dict(req.opt.get("short_circuit") or {})
+    check(isinstance(req.opt.get("short_circuit", {}), dict), "short_circuit 须为整定短路汇总表选项")
+    sc_opt = dict(req.opt.get("short_circuit", {}))
+    check(sc_opt.setdefault("modes", result["modes"]) == result["modes"]
+          and sc_opt.setdefault("prefault_v", result_prefault(result)) == result_prefault(result)
+          and sc_opt.get("include_charging", False) is False,
+          "短路汇总与整定须使用相同的运行方式、故障前电压及充电设置")
     sc_opt.setdefault("voltages", False)
     sc = batch.run(m, sc_opt)
     d = req.dest
     save(d / "model.json", m)
     excel.model_book(m, d / "电网原始参数表.xlsx")
     excel.short_circuit_book(sc, d / "短路电流计算表.xlsx")
+    by_name = {x["name"]: x for x in m["modes"]}
+    scope = dict(m, modes=[by_name[name] for name in sc["modes"]])
     setting_sheet.calculation_book(result, d / "继电保护整定计算.xlsx")
     setting_sheet.setting_sheet(result, d / "保护定值单.xlsx")
     excel.checks_book(result, d / "灵敏度及配合校验.xlsx")
-    calculation_book.setting_book(m, result, d / "整定计算书.docx",
+    calculation_book.setting_book(scope, result, d / "整定计算书.docx",
                                   [r for r in sc["faults"] if r["location"] in {b["id"] for b in m["buses"]}])
-    calculation_book.explanation(m, result, d / "定值编制说明.docx")
+    calculation_book.explanation(scope, result, d / "定值编制说明.docx")
     hand_buses = req.opt.get("hand_buses") or [p.get("far") or p.get("at") for p in m["protections"] if p.get("line")][:3]
     hand = []
+    check(isinstance(hand_buses, list) and all(isinstance(x, str) for x in hand_buses),
+          "hand_buses 须为母线编号列表")
     for bus in hand_buses:
-        for mode in [x["name"] for x in m["modes"]][:2]:
+        for mode in sc["modes"][:2]:
             try:
                 hand.append(theoretical.hand_calc(m, mode, bus, prefault_v=result_prefault(result)))
             except ValueError as exc:
@@ -138,7 +147,8 @@ def setting(req):
         files.append("潮流计算结果.xlsx")
     diagrams.coordination_curves(result, d / "保护配合曲线.svg")
     diagrams.protection_map(m, d / "保护配置图.svg")
-    result.update(files=files, hand=hand, sc_fault_count=len(sc["faults"]),
+    result.update(files=files, hand=hand, sc_fault_count=len(sc["faults"]), sc_prefault_v=sc["prefault_v"],
+                  sc_skipped=sc["skipped"],
                   setting_rows=setting_sheet.setting_rows(result),
                   failed_count=len(result["failed"]))
     return result
