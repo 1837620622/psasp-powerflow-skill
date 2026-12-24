@@ -56,6 +56,8 @@ class ProtectionSmokeTests(unittest.TestCase):
         with patch.object(service, "call", side_effect=inspect):
             report = self.run_examples(service)
         self.assertTrue(report["ok"])
+        self.assertEqual([(r["setting_ok"], r["failed"], r["findings"]) for r in report["protection_review"]],
+                         [(False, 6, 4), (False, 12, 11)])
         self.assertEqual([p.name for p in inputs], [EXAMPLES[0]] * 4 + [EXAMPLES[1]] * 3)
         self.assertEqual(len(set(inputs)), 2)
         self.assertEqual(set(self.root.iterdir()), {self.legacy, self.root / "runs"})
