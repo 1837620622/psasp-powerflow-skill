@@ -80,6 +80,7 @@ class Network:
     """Three sequence Z-bus matrices for one model, mode and source level."""
 
     def __init__(self, model, mode, *, include_charging=False):
+        check(isinstance(include_charging, bool), "include_charging 必须为布尔值")
         self.model, self.mode = model, mode
         base = model["base_mva"]
         self.base = base

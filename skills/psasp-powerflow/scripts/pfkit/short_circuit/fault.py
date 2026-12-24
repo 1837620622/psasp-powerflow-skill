@@ -4,7 +4,7 @@ from __future__ import annotations
 import cmath
 import math
 
-from ..common import check
+from ..common import Problem, check, number
 from ..modeling.equipment import i_base_ka
 
 A = cmath.exp(2j * math.pi / 3)
@@ -20,6 +20,24 @@ def kind(value):
     text = ALIASES.get(text, text)
     check(text in TYPES, f"故障类型应为 {sorted(TYPES)}")
     return text
+
+
+def prefault_voltage(value):
+    try:
+        v = number(value)
+    except ValueError as exc:
+        raise Problem("prefault_v 必须是有限数值") from exc
+    check(v > 0, "prefault_v 必须为正")
+    return v
+
+
+def fault_resistance(value):
+    try:
+        zf = number(value)
+    except ValueError as exc:
+        raise Problem("zf_ohm 必须是有限数值") from exc
+    check(zf >= 0, "zf_ohm 不能为负")
+    return zf
 
 
 def phases(i0, i1, i2):
@@ -62,6 +80,9 @@ def _polar(c):
 def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_complex=False):
     """Fault at bus. observe: branch ids whose currents are reported (all when None)."""
     ftype = kind(ftype)
+    check(isinstance(keep_complex, bool), "keep_complex 必须为布尔值")
+    prefault_v = prefault_voltage(prefault_v)
+    zf_ohm = fault_resistance(zf_ohm)
     check(bus in net.index, f"母线 {bus} 在当前运行方式下不带电或不存在")
     kv = net.buses[bus]["kv"]
     zf = complex(zf_ohm, 0) / (kv * kv / net.base)
