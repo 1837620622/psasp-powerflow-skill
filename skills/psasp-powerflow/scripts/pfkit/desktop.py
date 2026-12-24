@@ -248,7 +248,7 @@ class _Win:
             fn = getattr(lib, name)
             fn.argtypes, fn.restype = args, ret
             setattr(self, name, fn)
-        self.dpi = getattr(self, "SetThreadDpiAwarenessContext", lambda ctx: None)
+        self.dpi = getattr(self, "SetThreadDpiAwarenessContext", lambda _ctx: None)
 
     def _pid(self, target):
         pid = w.DWORD()
