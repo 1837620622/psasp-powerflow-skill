@@ -6,6 +6,7 @@ import math
 
 from ..common import Problem, check, number
 from ..modeling.equipment import i_base_ka
+from .sequence import EPS
 
 A = cmath.exp(2j * math.pi / 3)
 TYPES = {
@@ -78,7 +79,10 @@ def _polar(c):
 
 
 def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_complex=False):
-    """Fault at bus. observe: branch ids whose currents are reported (all when None)."""
+    """Fault at bus. observe: branch ids whose currents are reported (all when None).
+
+    direction_i_to_j is None when the positive-sequence current projection cannot resolve a sign.
+    """
     ftype = kind(ftype)
     check(isinstance(keep_complex, bool), "keep_complex 必须为布尔值")
     prefault_v = prefault_voltage(prefault_v)
@@ -153,12 +157,14 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
                 extra["neutral_side"] = side
             extra.update(j_ia_ka=abs(ja) * base_j, j_ib_ka=abs(jb) * base_j, j_ic_ka=abs(jc) * base_j,
                          j_imax_ka=max(abs(ja), abs(jb), abs(jc)) * base_j, j_base_ka=base_j)
+        projection = (c1 * rot(br["i"]).conjugate()).real
+        direction = projection > 0 if abs(projection) > EPS * max(1.0, abs(c1)) else None
         branches.append(dict(id=br["id"], kind=br["kind"], i=br["i"], j=br["j"],
                              i1_ka=abs(c1) * base_i, i2_ka=abs(c2) * base_i, i0_ka=abs(c0) * base_i,
                              ia_ka=abs(pa) * base_i, ib_ka=abs(pb) * base_i, ic_ka=abs(pc) * base_i,
                              i3i0_ka=3 * abs(c0) * base_i,
                              imax_ka=max(abs(pa), abs(pb), abs(pc)) * base_i,
-                             direction_i_to_j=(c1 * rot(br["i"]).conjugate()).real >= 0,
+                             direction_i_to_j=direction,
                              base_ka=base_i, **extra))
     if keep_complex:
         complex_i = {}

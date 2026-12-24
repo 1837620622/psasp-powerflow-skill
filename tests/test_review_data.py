@@ -108,3 +108,43 @@ class FaultLocations(unittest.TestCase):
         self.assertEqual([r["location"] for r in result["faults"]], ["L@0%", "L@100%"])
         self.assertEqual([r["location"] for r in result["skipped"]], ["L@0%", "L@100%"])
         self.assertTrue(all("停运" in r["reason"] for r in result["skipped"]))
+
+
+class BranchDirection(unittest.TestCase):
+    def test_zero_or_unresolved_projection_has_no_direction(self):
+        for reverse in (False, True):
+            raw = radial()
+            line = raw["lines"][0]
+            if reverse:
+                line["from"], line["to"] = line["to"], line["from"]
+            for resistance in (0, 0.1):
+                line["r1_ohm_km"] = resistance
+                result = batch.run(normalize(raw), {"buses": ["A", "B"], "types": ["3ph"]})
+                near, far = result["branch_currents"]
+                with self.subTest(reverse=reverse, resistance=resistance):
+                    self.assertAlmostEqual(near["i1_ka"], 0)
+                    self.assertIsNone(near["i_to_j"])
+                    self.assertGreater(far["i1_ka"], 0)
+                    self.assertIs(far["i_to_j"], (not reverse) if resistance else None)
+                    self.assertTrue(any("方向" in text and "留空" in text for text in result["assumptions"]))
+
+    def test_direction_export_distinguishes_unknown_from_reverse(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        from pfkit.reporting.excel import short_circuit_book
+
+        raw = radial()
+        raw["lines"][0].update({"from": "B", "to": "A", "r1_ohm_km": 0.1})
+        result = batch.run(normalize(raw), {"buses": ["A", "B"], "types": ["3ph"]})
+        with BytesIO() as content:
+            short_circuit_book(result, content)
+            book = load_workbook(content, data_only=True)
+            try:
+                rows = list(book["支路电流"].values)
+                col = rows[0].index("I→J")
+                self.assertIsNone(rows[1][col])
+                self.assertEqual(rows[2][col], "否")
+            finally:
+                book.close()
