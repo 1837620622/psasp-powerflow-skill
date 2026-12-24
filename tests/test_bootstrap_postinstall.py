@@ -162,3 +162,44 @@ class DeploymentChecks(unittest.TestCase):
         self.assertEqual(report["mode"], "runtime-only")
         self.assertFalse(report["runtime"]["cli"])
         self.assertFalse(report["runtime"]["mcp"])
+
+    def test_managed_and_secondary_sources_stop_before_any_deployment(self):
+        for relative in (".cc-switch/skills", ".codex/skills"):
+            with self.subTest(relative=relative):
+                owner = self.home / relative / install.NAME
+                owner.mkdir(parents=True)
+                source = owner / "SKILL.md"
+                source.write_bytes(b"preserve me")
+                env = dict(self.env, PYTHONIOENCODING="utf-8")
+                result = subprocess.run([sys.executable, *self.arguments], cwd=self.home, env=env,
+                                        capture_output=True, timeout=45)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"PSASP_RUNTIME_ONLY=1", result.stderr)
+                self.assertIn(b"CC Switch", result.stderr)
+                self.assertFalse((self.work / "client-configs").exists())
+                self.assertFalse((self.home / ".agents").exists())
+                self.assertFalse((self.home / ".claude").exists())
+                self.assertEqual(source.read_bytes(), b"preserve me")
+                source.unlink()
+                owner.rmdir()
+
+    def test_managed_link_preflight_protects_every_client(self):
+        target = self.home / ".claude/skills" / install.NAME
+        with patch.dict(os.environ, self.env), patch.object(sys, "argv", self.arguments), \
+                patch.object(install, "_linked_destination", side_effect=lambda p: p == target), \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()) as messages, \
+                self.assertRaises(SystemExit):
+            install.main()
+        self.assertIn("PSASP_RUNTIME_ONLY=1", messages.getvalue())
+        self.assertIn("CC Switch", messages.getvalue())
+        self.assertFalse((self.home / ".agents").exists())
+
+    def test_nonmanaged_codex_source_does_not_block_unrelated_manual_claude(self):
+        original = self.home / ".codex/skills" / install.NAME
+        original.mkdir(parents=True)
+        self.arguments[self.arguments.index("both")] = "claude"
+        result = subprocess.run([sys.executable, *self.arguments], cwd=self.home, env=self.env,
+                                capture_output=True, timeout=45)
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue((self.home / ".claude/skills" / install.NAME / "SKILL.md").is_file())
+        self.assertEqual(list(original.iterdir()), [])

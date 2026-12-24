@@ -257,6 +257,15 @@ def _skill_bases(home):
             "antigravity": home / ".gemini" / "config" / "skills"}
 
 
+def _managed_paths(home):
+    return home / ".cc-switch/skills" / NAME, home / ".codex/skills" / NAME
+
+
+def _managed_warning(target):
+    return ValueError(f"已保留可能受管理的技能目录 {target}。如由 CC Switch 管理，"
+                      "请从 CC Switch 更新技能，并设置 PSASP_RUNTIME_ONLY=1 仅安装运行环境。")
+
+
 def install(args):
     home = Path.home().resolve()
     workspace = args.workspace.expanduser()
@@ -268,6 +277,11 @@ def install(args):
     bases = _skill_bases(home)
     clients = (list(bases) if args.client == "all" else
                ["codex", "claude"] if args.client == "both" else [args.client])
+    managed, secondary = _managed_paths(home)
+    if _link(managed) or (managed / "SKILL.md").is_file():
+        raise _managed_warning(managed)
+    if "codex" in clients and (_link(secondary) or secondary.exists()):
+        raise _managed_warning(secondary)
     detected = False
     if "antigravity" in clients:
         detected = any((home / ".gemini" / name).is_dir() for name in ("config", "antigravity"))
@@ -281,7 +295,9 @@ def install(args):
         if client == "antigravity" and skip_agy:
             continue
         target = bases[client] / NAME
-        if _linked_destination(target) or work.is_relative_to(target.resolve()):
+        if _linked_destination(target):
+            raise _managed_warning(target)
+        if work.is_relative_to(target.resolve()):
             raise ValueError(f"Check {target} and choose a separate workspace.")
         if target.exists() and not args.upgrade and _contents(target) != _contents(SOURCE):
             raise ValueError(f"Check {target}. To back up an existing directory pass --upgrade.")
@@ -335,6 +351,7 @@ def _receipt_path(workspace):
     data = data.resolve()
     protected = [workspace.expanduser().resolve(), SOURCE]
     protected.extend((base / NAME).resolve() for base in _skill_bases(Path.home()).values())
+    protected.extend(folder.resolve() for folder in _managed_paths(Path.home()))
     if any(data.is_relative_to(folder) for folder in protected):
         raise ValueError("Keep installation checks outside the workspace and skill directories.")
     data.mkdir(mode=0o700, exist_ok=True, parents=True)
