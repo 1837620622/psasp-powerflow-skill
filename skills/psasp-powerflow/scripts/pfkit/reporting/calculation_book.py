@@ -51,6 +51,7 @@ def setting_book(model, setting, path, sc_summary=None):
               [[c["key"], c["name"], _f(c["value"], 3), f"{c['low']:g}～{c['high']:g}",
                 "用户指定" if c["origin"] == "user" else "默认"] for c in setting["coefficients"]])
     doc.heading("五、各保护整定计算", 1)
+    skipped = 0
     for e in setting["settings"]:
         where = e.get("line") or e.get("transformer_id") or e.get("bus")
         doc.heading(f"{e['id']}（{where}{'，安装于 ' + e['at'] if e.get('at') else ''}）", 2)
@@ -61,10 +62,12 @@ def setting_book(model, setting, path, sc_summary=None):
                 continue
             doc.heading(block["name"], 3)
             if block.get("skipped"):
+                skipped += 1
                 doc.bullets(block.get("suggestions", []))
                 continue
             for s in block["stages"]:
                 if s.get("skipped"):
+                    skipped += 1
                     doc.paragraph(f"{s['stage']}：{s.get('reason', '未整定')}")
                     continue
                 value = (f"Zset = {_f(s['zset_ohm'])} Ω（二次 {_f(s.get('zset_sec_ohm'))} Ω）" if "zset_ohm" in s else
@@ -104,10 +107,17 @@ def setting_book(model, setting, path, sc_summary=None):
         doc.table(["校验项", "运行方式", "故障位置", "类型"],
                   [[x["item"], x["mode"], x["location"], x["type"]] for x in setting["sequential"][:60]])
     doc.heading("七、结论", 1)
+    # Reference values and recorded non-coordination points are informational.
+    checked = sum(c["required"] != "参考" for c in setting.get("checks", []))
+    checked += sum(r["item"] != "不配合点" for r in setting["coordination"])
     if setting["failed"]:
         doc.paragraph(f"共有 {len(setting['failed'])} 项校验未通过，已保留不通过结论，处理建议见各保护说明。")
+    elif checked:
+        doc.paragraph(f"已完成的 {checked} 项校验通过。")
     else:
-        doc.paragraph("全部灵敏度与配合校验通过。")
+        doc.paragraph("本次无可判定的校验结果。")
+    if skipped:
+        doc.paragraph(f"本次跳过 {skipped} 项保护或段别，未计入通过项，原因见各保护说明。")
     doc.paragraph(setting["notice"])
     return doc.save(path)
 

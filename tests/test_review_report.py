@@ -1,14 +1,17 @@
 """Synthetic round-trip checks for protection deliverables."""
 import sys
 import unittest
+import zipfile
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 from openpyxl import load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "psasp-powerflow" / "scripts"))
 
-from pfkit.reporting import excel, setting_sheet
+from pfkit.reporting import calculation_book, excel, setting_sheet
 
 
 def current_setting():
@@ -55,3 +58,46 @@ class WorkbookTests(unittest.TestCase):
                 ws = load_workbook(output)["电流保护"]
                 self.assertEqual(ws["J2"].value, expected)
                 self.assertEqual(ws["K2"].value, "=G2*1000/J2" if expected else None)
+
+
+def document_text(writer, *args):
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "report.docx"
+        writer(*args, path)
+        with zipfile.ZipFile(path) as doc:
+            return "".join(ElementTree.fromstring(doc.read("word/document.xml")).itertext())
+
+
+class WordTests(unittest.TestCase):
+    def test_skipped_protections_and_empty_checks_do_not_claim_full_pass(self):
+        model = dict(name="示例", base_mva=100, modes=[])
+        setting = current_setting()
+        entry = setting["settings"][0]
+        entry["zero_sequence"] = dict(name="零序保护", stages=[], skipped=True, suggestions=["无零序通路"])
+        stage = entry["overcurrent"]["stages"].pop()
+        entry["overcurrent"]["stages"].append(dict(stage="Ⅲ段", skipped=True, reason="缺少最大负荷电流"))
+        setting.update(coordination=[], checks=[], failed=[], notice="示例")
+        text = document_text(calculation_book.setting_book, model, setting)
+        self.assertNotIn("全部灵敏度与配合校验通过", text)
+        self.assertIn("无可判定的校验结果", text)
+        self.assertIn("跳过 2 项", text)
+
+        setting["coordination"] = [dict(upstream="P", downstream="Q", kind="上下级关系", item="不配合点",
+                                        ok=True, detail="环网")]
+        text = document_text(calculation_book.setting_book, model, setting)
+        self.assertIn("无可判定的校验结果", text)
+
+        check = dict(name="最小保护范围", value=0.2, required=">=0.15", ok=True)
+        stage["checks"] = [check]
+        entry["overcurrent"]["stages"].insert(0, stage)
+        setting["checks"] = [check]
+        text = document_text(calculation_book.setting_book, model, setting)
+        self.assertNotIn("全部灵敏度与配合校验通过", text)
+        self.assertIn("已完成的 1 项校验通过", text)
+        self.assertIn("跳过 2 项", text)
+
+        check.update(ok=False, value=0.1)
+        setting["failed"] = [check]
+        text = document_text(calculation_book.setting_book, model, setting)
+        self.assertIn("1 项校验未通过", text)
+        self.assertIn("跳过 2 项", text)
