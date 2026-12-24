@@ -5,8 +5,8 @@
 | PSASP 7.4.1 | 注册表与进程探测、版本资源、LF 卡片、候选引擎、窗口取图和原图收取 | 具体补丁、授权模块、单位、参数、运行目录和原生结果 |
 | PSASP 7.x、6.x | 工程、DAT 文件头和版本家族提示，按实测布局选择 LF 接口 | 没有通过对应安装的全版本验收。7.41 不推定为 7.4.1 |
 | ST、SST、候选 MYD | 只读已识别的输出与离线固定行表 | 不执行动态求解或写入服务中的数据库 |
-| MATPOWER 8.1 | Octave 或 MATLAB 调用 runpf，读取静态 v2 矩阵 | CI 使用 Octave，MATLAB 需现场验证 |
-| PowSyBl | OpenLoadFlow 交流或直流，XIIDM、内置 IEEE 14、批量单线图、网络区域图、潮流与限值核对 | CI 覆盖交流、直流、原生 SVG 和有明确限值的 XIIDM 教程作业 |
+| MATPOWER 8.1 | Octave 或 MATLAB 调用 runpf，读取静态 v2 矩阵 | 本次未实算，需本机验证 Octave 或 MATLAB |
+| PowSyBl | OpenLoadFlow 交流或直流，XIIDM、内置 IEEE 14、批量单线图、网络区域图、潮流与限值核对 | 本次仅测接口与合成数据，真实交流、直流、SVG、XIIDM 需另行核验 |
 | OpenDSS | 已注册的 EPRI Windows COM 三相快照、窗口只读 | 需要官方软件和 pywin32，现场核验 |
 | PowerFactory、PSS/E、PowerWorld | 经进程校验的真实 Windows 窗口读取与截图 | 没有集成这些软件的求解接口 |
 

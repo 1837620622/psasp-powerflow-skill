@@ -60,3 +60,38 @@ class Contract(unittest.TestCase):
         self.assertEqual(set(service.HANDLERS), set(service.ACTIONS))
         self.assertEqual(len(service.HANDLERS), len(service.ACTIONS))
         self.assertTrue(all(callable(f) for f in service.HANDLERS.values()))
+
+    def test_operator_guide_matches_current_commands_and_schema(self):
+        from pfkit.service import ACTIONS
+        guide = (SKILL / "SKILL.md").read_text("utf-8")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", PSASP_ALLOW_UI="1"):
+            app = server(tmp, profile="all")
+            tools = {t.name: t for t in asyncio.run(app.list_tools())}
+        self.assertEqual(set(re.findall(r"\bpsasp_[a-z_]+\b", guide)), set(tools))
+        self.assertEqual(set(ACTIONS) - set(re.findall(r"`([a-z]+)`", guide)), set())
+        for tool, keys in {
+            "psasp_temp": {"folder", "max_age_hours"},
+            "psasp_diagnose": {"folder", "max_age_hours"},
+            "psasp_read_page": {"run", "table", "offset", "limit"},
+            "psasp_batch": {"folder", "plan_run", "plan_hash", "profile", "confirm", "timeout"},
+            "psasp_audit_export": {"run", "exported", "mapping"},
+            "psasp_compare": {"left", "right", "mapping", "atol"},
+        }.items():
+            self.assertEqual(set(tools[tool].inputSchema["properties"]), keys)
+            for name in keys:
+                self.assertIn(f"`{name}`", guide)
+        for term in ("LF.L2", "变压器", "LF.L6", "同母线多机", "不调整发电",
+                     "unchecked_columns", "truncated", "unexecuted", "approve.py"):
+            self.assertIn(term, guide)
+
+    def test_install_and_release_guides_have_current_boundaries(self):
+        from pfkit import VERSION
+        base = SKILL.parents[1]
+        for path in (base / "README.md", base / "docs/release.md"):
+            text = path.read_text("utf-8")
+            self.assertIn("v" + VERSION, text)
+            self.assertNotIn("输入 Y", text)
+            self.assertIn("PSASP_REGISTER_MCP", text)
+        guide = (SKILL / "references/native.md").read_text("utf-8")
+        for term in ("NOT_CONVERGED", "ISLANDED", "status_counts", "unexecuted", "approve.py", "舍入"):
+            self.assertIn(term, guide)

@@ -4,7 +4,7 @@
 
 ## 先保住现场
 
-若界面还有数值，先保存作业名、系统基准、结果截图、导出文件，等写盘完成后把该作业的整个 Temp 复制到工作区并保留文件时间。切换作业、再次计算、点清空之前先做这一份。把示例中的 work、Temp 换成自己的目录，在技能根目录执行。
+若界面还有数值，先保存作业名、系统基准、结果截图、导出文件，等写盘完成后把该作业的整个 Temp 复制到工作区并保留文件时间。切换作业、再次计算、点清空之前先做这一份。在技能目录执行脚本，工作区用独立的绝对路径。示例中 Temp 放在用户主目录的 PSASP-Work 里。
 
 ```bash
 python scripts/pf.py temp Temp --root "$HOME/PSASP-Work"
@@ -42,7 +42,7 @@ python scripts/pf.py import Temp --root "$HOME/PSASP-Work" --profile profile.jso
 | LF.LP2、LF.LP3 | I、J、回路号、Pi、Qi、Pj、Qj，必须与在运支路端点顺序和回路号一致。相同端点的并联元件单列 |
 | LF.LP5、LF.LP6 | 可选，依次为母线、Pg、Qg 和母线、负荷号、Pl、Ql。无记录保留 null。同母线多机未适配。若机组号插在 Pg 前，该布局不适用 |
 
-超过单文件 48 MiB、总计 160 MiB、结果时间跨度超过 5 分钟、有效结果早于本轮输入、卡片重复、非有限值、电压非正、跨节点潮流全零、有功支路损耗小于 −0.00001 MW 等均暂停导入。复制文件会改变时间戳，文件时间和 SHA-256 不能单独证明卡片属于同一个作业。导入状态基于文件证据，不代替全网功率平衡校验。保留原生报表并按 [导出核对](audit.md) 做逐项比对。
+超过单文件 48 MiB、总计 160 MiB、结果时间跨度超过 5 分钟、有效结果早于本轮输入、卡片重复、非有限值、电压非正、跨节点潮流全零、支路有功损耗超出可解释的舍入范围 等均暂停导入。复制文件会改变时间戳，文件时间和 SHA-256 不能单独证明卡片属于同一个作业。导入状态基于文件证据，不代替全网功率平衡校验。保留原生报表并按 [导出核对](audit.md) 做逐项比对。
 
 ## 在本机重新计算
 
@@ -50,7 +50,8 @@ python scripts/pf.py import Temp --root "$HOME/PSASP-Work" --profile profile.jso
 
 ```powershell
 $env:PSASP_LF_EXE = 'D:\Apps\PSASP7\WMLFRTMsg.exe'
-python scripts/pf.py doctor
+python scripts/pf.py doctor --root "$HOME/PSASP-Work"
+python scripts/approve.py native Temp --root "$HOME/PSASP-Work" --profile profile.json
 python scripts/pf.py native Temp --root "$HOME/PSASP-Work" --profile profile.json --confirm
 ```
 
@@ -70,9 +71,15 @@ row 从 1 开始计非空记录。停运线路仅允许按记录恢复投运状�
 
 对照了 [PyPSASP 的字段表](https://github.com/liu2bao/PyPSASP/blob/master/PyPSASP/constants/const.py)、[PSASP 收敛辅助项目](https://github.com/linkparkss/PSASP/tree/main/powerflow-convergence) 和 [CN121639396B 的卡片示例](https://patents.google.com/patent/CN121639396B/zh)。这些公开线索存在布局差异，不能替代本机 7.4.1 帮助文档和同一作业的实测对照。
 
+## 归档及数值精度
+
+`temp` 和 `diagnose` 默认在超过 168 小时后警告。可加 `--max-age-hours 720` 核对归档，MCP 传 `max_age_hours`。不修改文件时间，仍检查输入顺序、时间冲突和跨母线全零。该选项不会更改 import、calibrate、native 采用的严格条件。
+
+有功损耗由两端卡片印出的十进制数按约定方向相加。两端末位单位各取一半再相加，标幺量再乘基准 MVA。例如两端均保留 4 位小数、基准 100 MVA，舍入界限为 0.01 MW。−0.01 MW 记警告并保留原值，−0.02 MW 拒绝。整数卡片不能用整单位抵扣负损耗。只对能够从卡片确认的精度应用这一规则。
+
 ## 批量工况与还原
 
-在 work 下准备 prepare.json。示例按负荷表中投运行的恒功率 P、Q 同比变化，还会对线路表中投运且跨母线的线路逐条开断。三个类别独立生成，不做笛卡尔积。多线同时开断时用 `"outages":[[1,3]]` 指定 LF.L2 非空行号，避免与 n1 重复。自定义调整可用 `"cases":[{"name":"工况名","patches":[...]}]`。每批最多 100 个工况，每个工况最多 200 处修改。
+在工作区准备 prepare.json。负荷倍率只缩放 LF.L6 投运负荷的恒功率 P、Q，不调整发电计划，需另行核实平衡机出力和约束。n1 和 outages 只支持 LF.L2 中投运且跨母线的线路，不包括变压器。三个类别独立生成，不做笛卡尔积。多线同时开断时用 `"outages":[[1,3]]` 指定 LF.L2 非空行号，避免与 n1 重复。自定义调整可用 `"cases":[{"name":"工况名","patches":[...]}]`。每批最多 100 个工况，每个工况最多 200 处修改。
 
 ```json
 {"load_factors":[0.9,1.1],"n1":true}
@@ -82,10 +89,15 @@ row 从 1 开始计非空记录。停运线路仅允许按记录恢复投运状�
 python scripts/pf.py prepare Temp --root "$HOME/PSASP-Work" --options prepare.json
 ```
 
-检查返回的 plan_hash、plan.json 和 case-*/inputs。确认无误后把摘要写进 work/batch.json，格式为 `{"plan_hash":"本次返回的摘要"}`。替换 PREPARED 为真实的目录名。
+检查返回的 plan_hash、plan.json 和 case-*/inputs。确认无误后把摘要写进工作区内的 batch.json，格式为 `{"plan_hash":"本次返回的摘要"}`。替换 PREPARED 为真实的目录名。
 
 ```powershell
+python scripts/approve.py batch Temp --root "$HOME/PSASP-Work" --profile profile.json --other runs/PREPARED --options batch.json
 python scripts/pf.py batch Temp --root "$HOME/PSASP-Work" --profile profile.json --other runs/PREPARED --options batch.json --confirm
 ```
 
-原始指纹、计划或某个工况指纹变化会阻止启动。启动后遇到失败即停止，检查 rows.csv 中的 status、requested 与 completed，以及现场目录。completed 包含已记录的失败项，不是收敛数。只有逐项核实过的结果才能纳入比较。单次 patch 要还原，用 `restore runs/PATCH --root "$HOME/PSASP-Work"`，查看 byte_identical 区分数值恢复与字节完全一致。
+原始指纹、计划或工况摘要变化会阻止启动。通过[本机单次确认](consent.md)批准一整份计划。当前只在进程正常退出、输入与文件时间相符、本轮报告明确写出不收敛（NOT_CONVERGED）或解列（ISLANDED）且无冲突时继续下一项。该识别规则还需通过 7.4.1 的真实状态记录验证。非零返回、启动或许可故障、超时、输入变动、冲突或未知错误立即停止。
+
+查看 summary.json 中的 status_counts、requested、completed 和 unexecuted，再看 rows.csv 的逐项状态。completed 包含已尝试的失败项。未执行项单列，不计作收敛。任何不收敛、解列、失败或未执行都会让整批 ok=false。
+
+单次 patch 要还原，用 `restore runs/PATCH --root "$HOME/PSASP-Work"`，查看 byte_identical 区分数值恢复与字节完全一致。
