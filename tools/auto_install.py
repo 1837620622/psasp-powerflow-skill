@@ -295,7 +295,7 @@ def main(argv=None):
             require(_version_key(version) >= _version_key(current), f"检测到更高版本 {current}，拒绝降级")
             folder = stage(args.install_dir or default_root(), files, version)
             print(f"发行包保存位置 {folder}", flush=True)
-            install(folder, args.runtime_only or runtime_only)
+            install(folder, args.runtime_only or runtime_only or os.getenv("PSASP_RUNTIME_ONLY") == "1")
             print(f"安装完成，版本 {version}。Windows 实机入口 {folder / '02-test.cmd'}")
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, HTTPException, BadZipFile, ZipDataError, EOFError) as exc:
