@@ -7,7 +7,8 @@ from ..verification import selectivity, sensitivity
 from . import advanced, distance, overcurrent, recloser, transformer, zero_sequence
 from .context import Context
 
-OPTIONS = {"coefficients", "criteria", "modes", "scan_step", "protections", "adaptive", "directional"}
+_FLAGS = ("adaptive", "directional", "reclose_all")
+OPTIONS = {"coefficients", "criteria", "modes", "scan_step", "protections", *_FLAGS}
 
 
 def _parallel(ctx, a, b):
@@ -66,6 +67,14 @@ def _order(ctx, chosen):
 def run(model, options=None):
     opt = dict(options or {})
     check(set(opt) <= OPTIONS, f"整定选项只接受 {sorted(OPTIONS)}")
+    for key in _FLAGS:
+        if key in opt:
+            check(type(opt[key]) is bool, f"{key} 必须为布尔值")
+    for key in ("protections", "modes"):
+        if key in opt:
+            names = opt[key]
+            check(isinstance(names, (list, tuple)) and all(isinstance(v, str) and v.strip() for v in names),
+                  f"{key} 须为名称列表")
     check(model["protections"], "模型没有保护配置 protections")
     coeffs = Coefficients(opt.get("coefficients"), opt.get("criteria"))
     step = number(opt.get("scan_step", 0.05))

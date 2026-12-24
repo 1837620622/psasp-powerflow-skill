@@ -122,16 +122,21 @@ def simulate(model, setting_result, events, coeffs):
     entries = {e["id"]: e for e in setting_result["settings"]}
     prots = {p["id"]: p for p in model["protections"]}
     modes = {m["name"]: m for m in model["modes"]}
+    selected = setting_result.get("modes", list(modes))
+    check(isinstance(selected, (list, tuple)) and selected
+          and all(isinstance(name, str) and name in modes for name in selected), "整定结果中的 modes 无效")
     three = {t["id"]: t for t in model.get("transformers3", [])}
     tb = coeffs["t_breaker"]
     out = []
     for n, ev in enumerate(events, 1):
         check(isinstance(ev, dict), "每个事件须为对象")
-        mode = modes.get(ev.get("mode") or model["modes"][0]["name"])
-        check(mode is not None, f"事件 {n} 的运行方式不存在")
+        name = ev.get("mode", selected[0])
+        check(isinstance(name, str) and name in modes, f"事件 {n} 的运行方式不存在")
+        mode = modes[name]
         ftype = F.kind(ev.get("type", "3ph"))
         zf = number(ev.get("zf_ohm", 0.0))
-        permanent = bool(ev.get("permanent", True))
+        permanent = ev.get("permanent", True)
+        check(type(permanent) is bool, f"事件 {n} 的 permanent 必须为布尔值")
         bus, line, frac = parse_location(model, ev.get("location"))
         work, node = (split_line(model, line, frac) if bus is None else (copy.deepcopy(model), bus))
         state = dict(mode, open_ends=[list(end) for end in mode.get("open_ends", [])], out=list(mode["out"]))
