@@ -123,11 +123,14 @@ def server(root):
         return svc.call("audit", run, other=exported, options=mapping)
 
     @app.tool(annotations=NEW)
-    def psasp_compare(left: str, right: str, mapping: dict | None = None) -> dict[str, Any]:
+    def psasp_compare(left: str, right: str, mapping: dict | None = None,
+                      atol: dict | None = None) -> dict[str, Any]:
         """Compare sealed PSASP results. For a PowSyBl AC right side supply explicit bus and branch
         maps, a reference bus and absolute kV, deg, MW, Mvar tolerances. Never infers equivalence."""
         if mapping is not None:
-            check(mapping, "不能使用空映射")
+            check(mapping and "atol" not in mapping and atol is None, "跨引擎映射不能与本机 atol 混用")
+        elif atol is not None:
+            mapping = {"atol": atol}
         return svc.call("diff", left, other=right, options=mapping)
 
     @app.tool(annotations=READ)

@@ -245,13 +245,13 @@ class Service:
                 payload["byte_identical"] = payload["after_hash"] == patch["before_hash"]
             elif command == "diff":
                 left = checked_result(src)
-                if opt:
+                if opt and set(opt) != {"atol"}:
                     from .crosscheck import compare
                     right = sealed(second, "bridge")
                     check(right["source"] == "powsybl-native", "有映射时右侧应为 PowSyBl 交流运行目录")
                     payload = compare(left, second, opt, dest)
                 else:
-                    payload = audit.diff(left, checked_result(second))
+                    payload = audit.diff(left, checked_result(second), atol=opt.get("atol"))
             elif command == "audit":
                 payload = audit.audit_export(second, checked_result(src), opt)
             else:

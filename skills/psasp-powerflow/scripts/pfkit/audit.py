@@ -6,6 +6,7 @@ import io
 import math
 import re
 import struct
+from decimal import Decimal
 from itertools import islice
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
@@ -344,14 +345,33 @@ def _pair_reversed(a, b):
     return aligned
 
 
-def diff(left, right):
+_DIFF_COLUMNS = {
+    "buses": ("vm", "kv", "deg", "pg", "pd", "qg", "qd"),
+    "branches": ("pi", "qi", "pj", "qj", "loss", "load_pct"),
+    "shunts": ("pi", "qi", "pj", "qj", "loss"),
+}
+
+
+def _diff_limits(atol):
+    limits = {field: (1e-9 if field == "vm" else 1e-6)
+              for fields in _DIFF_COLUMNS.values() for field in fields}
+    if atol is not None:
+        check(isinstance(atol, dict) and atol.keys() <= limits.keys(),
+              f"diff 的 atol 须为字段映射，可选字段为 {', '.join(limits)}")
+        for field, value in atol.items():
+            check(type(value) in (float, int) and value >= 0, f"{field} 容差应为非负数")
+            limits[field] = number(value)
+    return limits
+
+
+def diff(left, right, atol=None):
     check(all(r.get("converged") is True and not r.get("stale") and r.get("fresh") is not False
               for r in (left, right)), "两批结果均须收敛且未过期")
+    limits = _diff_limits(atol)
+    thresholds = {key: Decimal(str(value)) for key, value in limits.items()}
     changes, reversed_branches = [], []
     other_end = {"pi": "pj", "pj": "pi", "qi": "qj", "qj": "qi"}
-    for name, cols in [("buses", ("vm", "kv", "deg", "pg", "pd", "qg", "qd")),
-                       ("branches", ("pi", "qi", "pj", "qj", "loss", "load_pct")),
-                       ("shunts", ("pi", "qi", "pj", "qj", "loss"))]:
+    for name, cols in _DIFF_COLUMNS.items():
         a, b = [_index(r.get(name, []), "id") for r in (left, right)]
         if name == "branches":
             b = _pair_reversed(a, b)
@@ -369,11 +389,21 @@ def diff(left, right):
             for f in cols:
                 g = other_end.get(f, f) if flip else f
                 x, y = a[k].get(f), b[k].get(g)
-                if x == y:
+                before = None if x is None else number(x)
+                after = None if y is None else number(y)
+                if before == after:
                     continue
-                changes.append(dict(table=name, id=k, field=f, before=x, after=y,
-                                    delta=None if x is None or y is None else number(y)-number(x)))
-    return dict(changed=len(changes), differences=changes, reversed_branches=reversed_branches)
+                delta = None
+                if before is not None and after is not None:
+                    # Compare the recorded decimals at the inclusive boundary
+                    # without a relative tolerance for large power values.
+                    gap = Decimal(str(after)) - Decimal(str(before))
+                    if abs(gap) <= thresholds[f]:
+                        continue
+                    delta = number(gap)
+                changes.append(dict(table=name, id=k, field=f, before=x, after=y, delta=delta))
+    return dict(changed=len(changes), differences=changes, reversed_branches=reversed_branches,
+                atol=limits)
 
 
 def workbook(folder, result):
