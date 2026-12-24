@@ -43,6 +43,40 @@ class ExportChecks(unittest.TestCase):
         self.assertEqual(result["source_sha256"], digest(path))
         return result
 
+    def test_columns_required_for_buses_and_branches(self):
+        for table, text, fields in (
+            ("buses", "id,vm,pg,qg,pd,qd\n1,1.005,0,0,0,0\n2,.981,0,0,0,0\n",
+             "vm deg kv pg qg pd qd"),
+            ("branches", "id,pi,qi,pj,qj,loss\nL1,51,0,0,0,0\n",
+             "pi qi pj qj loss load_pct"),
+        ):
+            for options in ({}, {"columns": {}}, {"columns": None}):
+                with self.subTest(table=table, options=options):
+                    with self.assertRaisesRegex(Problem, "columns") as err:
+                        self.compare(text, table=table, **options)
+                    for field in fields.split():
+                        self.assertIn(field, str(err.exception))
+
+    def test_unchecked_columns_show_unverified_zero_power(self):
+        self.r["buses"][0].update(pg=51, qg=7)
+        self.r["buses"][1].update(pg=0, qg=0, qd=8)
+        data = "id,vm,pg,qg,pd,qd,note\n1,1.005,0,0,0,0,A\n2,.981,0,0,0,0,B\n"
+        part = self.compare(data, columns={"vm": "vm"})
+        self.assertEqual(part["checked"], 2)
+        self.assertEqual(part["unchecked_columns"], ["pg", "qg", "pd", "qd"])
+        full = self.compare(data, columns={f: f for f in ("vm", "pg", "qg", "pd", "qd")})
+        self.assertFalse(full["ok"])
+        self.assertEqual(full["status"], "ZERO_COLUMN")
+        self.assertEqual(full["unchecked_columns"], [])
+        self.assertEqual(full["zero_fields"], ["pg", "qg", "pd", "qd"])
+
+    def test_unchecked_columns_only_shared_numeric_headers(self):
+        data = [["id", "有功", "pi", "PJ", "load_pct", "other"],
+                ["L1", 51, 0, 0, None, 7]]
+        part = self.compare(data, suffix=".xlsx", table="branches", columns={"pi": "有功"})
+        self.assertEqual(part["unchecked_columns"], ["pi", "PJ"])
+        self.assertEqual(self.compare("", columns={"vm": "vm"})["unchecked_columns"], [])
+
     def test_zero_modes_and_missing(self):
         for ext in (".csv", ".xlsx"):
             for data, status in (
@@ -67,14 +101,14 @@ class ExportChecks(unittest.TestCase):
                         self.assertEqual(report["zero_fields"], ["vm"])
 
     def test_blank_and_legitimate_zero(self):
-        self.assertEqual(self.compare("")["status"], "EMPTY")
-        self.assertEqual(self.compare([], suffix=".xlsx")["status"], "EMPTY")
+        self.assertEqual(self.compare("", columns={"vm": "vm"})["status"], "EMPTY")
+        self.assertEqual(self.compare([], suffix=".xlsx", columns={"vm": "vm"})["status"], "EMPTY")
         r = self.compare("id,q\n2,0\n1,-0.00\n", columns={"qd": "q"})
         self.assertTrue(r["ok"])
         self.assertEqual(r["field_stats"]["qd"]["unexpected_zeros"], 0)
 
     def test_key_errors(self):
-        result = self.compare("id,vm\n1,1.005\n1,1.005\n3,0\n,0\n")
+        result = self.compare("id,vm\n1,1.005\n1,1.005\n3,0\n,0\n", columns={"vm": "vm"})
         self.assertEqual({i["code"] for i in result["issues"]},
                          {"DUPLICATE", "UNKNOWN", "MISSING_KEY", "MISSING_ID"})
         self.assertFalse(result["ok"])
@@ -82,8 +116,8 @@ class ExportChecks(unittest.TestCase):
     def test_wrong_column(self):
         for text in ("id,KV\n1,0\n", "id,vm,vm\n1,0,0\n", "name,vm\n1,0\n"):
             with self.subTest(text=text), self.assertRaises(Problem):
-                self.compare(text)
-        r = self.compare("id,vm\n1,0\n2,0,9\n")
+                self.compare(text, columns={"vm": "vm"})
+        r = self.compare("id,vm\n1,0\n2,0,9\n", columns={"vm": "vm"})
         self.assertEqual(r["status"], "MISMATCH")
         self.assertIn("EXTRA_COLUMNS", [v["code"] for v in r["issues"]])
 
@@ -94,7 +128,7 @@ class ExportChecks(unittest.TestCase):
         report = audit.audit_export(path, self.r, dict(
             header=2, id_column="母线", key="name", columns={"vm": "电压"}, scale={"vm": .01}))
         self.assertTrue(report["ok"], report)
-        self.assertTrue(self.compare("id\tvm\n1\t1.005\n2\t.981\n", suffix=".tsv")["ok"])
+        self.assertTrue(self.compare("id\tvm\n1\t1.005\n2\t.981\n", suffix=".tsv", columns={"vm": "vm"})["ok"])
 
     def test_rounding_and_scale(self):
         data = "id,x\n1,100\n2,98\n"
@@ -113,12 +147,13 @@ class ExportChecks(unittest.TestCase):
         for options in (dict(atol=-1), dict(scale={"vm": 0}), dict(decimals={"vm": 2.5}),
                         dict(decimals={"vm": -1}), dict(scale={"kV": 100}), dict(sheet="xyz"),
                         dict(columns={"vm": "id"}), dict(header=0), dict(comluns={"vm": "x"})):
+            options.setdefault("columns", {"vm": "vm"})
             with self.subTest(options=options), self.assertRaises(Problem):
                 self.compare("id,vm\n1,1.005\n2,.981\n", **options)
 
     def test_no_cached_formula_evidence(self):
         content = [["id", "vm"], [1, "=1+0.005"], [2, 0]]
-        r = self.compare(content, suffix=".xlsx")
+        r = self.compare(content, suffix=".xlsx", columns={"vm": "vm"})
         self.assertEqual(r["status"], "MISMATCH")
         self.assertIn("FORMULA", [v["code"] for v in r["issues"]])
         with ZipFile(self.folder / "report.xlsx") as src:
@@ -130,15 +165,15 @@ class ExportChecks(unittest.TestCase):
                         raw, n = re.subn(rb"</f>(?:<v ?/>|<v></v>)?", b"</f><v>0</v>", raw)
                         self.assertEqual(n, 1)
                     dst.writestr(item, raw)
-        cached = audit.audit_export(target, self.r, {})
+        cached = audit.audit_export(target, self.r, {"columns": {"vm": "vm"}})
         self.assertEqual(cached["status"], "MISMATCH")
         self.assertIn("FORMULA", [v["code"] for v in cached["issues"]])
-        self.assertEqual(self.compare("id,vm\n1,=0\n2,0\n")["status"], "MISMATCH")
+        self.assertEqual(self.compare("id,vm\n1,=0\n2,0\n", columns={"vm": "vm"})["status"], "MISMATCH")
 
     def test_invalid_numbers(self):
         for value in ("?", "NaN", "INF", "#VALUE!", "1e900"):
             with self.subTest(value=value):
-                r = self.compare(f"id,vm\n1,{value}\n2,0\n")
+                r = self.compare(f"id,vm\n1,{value}\n2,0\n", columns={"vm": "vm"})
                 self.assertEqual(r["status"], "MISMATCH")
                 self.assertIn("MISSING_OR_INVALID", [v["code"] for v in r["issues"]])
         report = self.compare("id,x\nL1,0", table="branches", columns=dict(load_pct="x"))
@@ -150,8 +185,9 @@ class ExportChecks(unittest.TestCase):
         p = self.folder / "results.xlsx"
         for options in ({}, {"sheet": "missing"}):
             with self.assertRaises(Problem):
-                audit.audit_export(p, self.r, options)
-        self.assertTrue(audit.audit_export(p, self.r, {"sheet": "Buses"})["ok"])
+                audit.audit_export(p, self.r, dict(columns={"vm": "vm"}, **options))
+        self.assertTrue(audit.audit_export(
+            p, self.r, dict(sheet="Buses", columns={"vm": "vm"}))["ok"])
         self.assertTrue(audit.audit_export(
             p, self.r, dict(table="branches", sheet="Branches", columns={"pi": "pi"}))["ok"])
 
@@ -199,7 +235,7 @@ class ExportChecks(unittest.TestCase):
             with self.assertRaises(Problem):
                 audit.diff(self.r, other)
             with self.assertRaises(Problem):
-                audit.audit_export(self.folder / "unread.csv", other, {})
+                audit.audit_export(self.folder / "unread.csv", other, {"columns": {"vm": "vm"}})
 
 
 if __name__ == "__main__":
