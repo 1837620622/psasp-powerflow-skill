@@ -1,15 +1,15 @@
 """Synthetic model inputs only. Preserve circuit rows and physical path checks."""
 import json
-import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Border, Side
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "psasp-powerflow" / "scripts"))
@@ -158,7 +158,25 @@ class SheetInputs(unittest.TestCase):
         self.book.save(self.path)
         self.assertEqual(len(load_model(self.path)["buses"]), 1)
         self.bus["B4"] = "=2+2"
-        file = self.edited(lambda b: re.sub(rb"</f><v></v>", b"</f><v>4</v>", b))
+
+        def cache_value(xml):
+            root = ET.fromstring(xml)
+            cell = root.find(".//{*}c[@r='B4']")
+            self.assertEqual(cell.findtext("{*}f"), "2+2")
+            value = cell.find("{*}v")
+            if value is None:
+                value = ET.SubElement(cell, cell.tag.removesuffix("c") + "v")
+            value.text = "4"
+            return ET.tostring(root, encoding="utf-8")
+
+        file = self.edited(cache_value)
+        # Verify both views, including openpyxl's stdlib-only XML writer in CI.
+        for data_only, expected in ((True, 4), (False, "=2+2")):
+            book = load_workbook(file, data_only=data_only)
+            try:
+                self.assertEqual(book["母线"]["B4"].value, expected)
+            finally:
+                book.close()
         with self.assertRaisesRegex(Problem, "母线.*B4.*公式"):
             read_source(file)
 
