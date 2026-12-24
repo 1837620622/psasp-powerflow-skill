@@ -3,3 +3,4 @@
 docs/media/*.svg -text
 
 *.cmd -text
+04-update.cmd whitespace=cr-at-eol
