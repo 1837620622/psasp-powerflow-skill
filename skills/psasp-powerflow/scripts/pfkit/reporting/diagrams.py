@@ -65,6 +65,37 @@ def _order(model, branches):
     return order
 
 
+def _feeders(model, branches, stars):
+    """Stack subtrees after the first physical bus fork. Meshes retain interval packing."""
+    rank = _order(model, branches)
+    flat = rank, [(list(rank), branches)]
+    if len(branches) != len(rank) - 1:
+        return flat
+    parent = {}
+    children = defaultdict(list)
+    for _, a, b in branches:
+        near, far = sorted((a, b), key=rank.get)
+        if far in parent or near == far:  # parallel edge, cycle or disconnected component
+            return flat
+        parent[far] = near
+        children[near].append(far)
+    fork = next((b for b in rank if len(children[b]) > 1), None)
+    if fork is None or fork in stars:
+        return flat
+    # A feeder and the next feeder can share x positions, never a bus or y coordinate.
+    columns, row = {}, {}
+    block = {b: i for i, b in enumerate(sorted(children[fork], key=rank.get))}
+    groups = [([], []) for _ in block]
+    for b in rank:
+        row[b] = block[b] if b in block else row.get(parent.get(b), 0)
+        buses, _ = groups[row[b]]
+        columns[b] = len(buses) + (rank[fork] + 1 if row[b] else 0)
+        buses.append(b)
+    for e, a, b in branches:
+        groups[row[max(a, b, key=rank.get)]][1].append((e, a, b))
+    return columns, groups
+
+
 def _lanes(branches, order):
     # Interval packing. Branches sharing only an endpoint may use the same row.
     rows = []
@@ -171,8 +202,8 @@ def _tag(x, y, label):
 def _draw_network(model, path, title, subtitle, currents, faults, protections, out=()):
     branches = [(e, e["from"], e["to"]) for e in model["lines"]]
     branches += [(e, e["hv"], e["lv"]) for e in model["transformers"]]
-    order = _order(model, branches)
     stars = {t["star"]: t for t in model.get("transformers3", [])}
+    order, groups = _feeders(model, branches, stars)
     supplies = defaultdict(list)
     for key, symbol in (("sources", "S"), ("generators", "G")):
         for s in model[key]:
@@ -208,7 +239,7 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
 
     # Each bus owns the space directly above its column. Reserve enough clearance for
     # endpoint labels and branch captions separately, including wide Chinese names.
-    half = [92] * len(order)
+    half = [92] * (max(order.values()) + 1)
     descriptions = {}
     for b in model["buses"]:
         bid = b["id"]
@@ -224,16 +255,23 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
             desc.append((currents[bid], 16, "current"))
         if bid in faults:
             desc.append((f"故障点   {bid}", 15, "fault"))
-        for key in (("bus", bid), ("transformer", star["id"] if star else None)):
-            if key in labels:
-                desc.append((labels[key], 14, "relay"))
+        if ("bus", bid) in labels:
+            desc.append((labels["bus", bid], 14, "relay"))
         descriptions[bid] = desc
         size = max(_width(s, z) for s, z, _ in desc)
         for s, _ in supplies[bid]:
             size = max(size, 2 * (_width(s["id"] + ("   停运" if off(s) else ""), 15) + 24))
         size = max(size, sum(width for _, _, width in loads[bid]))
-        half[order[bid]] = max(92, int(size / 2) + 16)
+        half[order[bid]] = max(half[order[bid]], int(size / 2) + 16)
 
+    # A star equivalent has one protection tag for the physical transformer.
+    transformer_tags = {}
+    for item in model["transformers"]:
+        if item.get("parent") and item.get("winding") != "H":
+            continue
+        key = ("transformer", item.get("parent", item["id"]))
+        if key in labels:
+            transformer_tags[item["id"]] = labels[key]
     captions, offsets = {}, {}
     gaps = [a + b for a, b in zip(half, half[1:], strict=False)]
     for e, a, b in branches:
@@ -253,8 +291,10 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
                 gaps[edge] = max(gaps[edge], int(4 * delta))
                 if edge == mid:
                     reserve = max(reserve, _width(label, 15) + 4 * delta)
-        gaps[mid] = max(gaps[mid], int(reserve), int(_width(labels.get(("transformer", eid), "")) + 70))
+        gaps[mid] = max(gaps[mid], int(reserve), int(_width(transformer_tags.get(eid, "")) + 70))
     note = "实线为投运支路，虚线为停运支路。有实心点为连接，跨线处不连接。"
+    if stars:
+        note += " 星形等值为计算支路。"
     if protections:
         note += " 方框及编号为保护。"
     if faults or any(points.values()):
@@ -270,89 +310,107 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
         columns.append(columns[-1] + gap)
     xs = {bid: columns[i] for bid, i in order.items()}
     body, bars, dense = [], [], []
-    top = 139 + max(25 * len(descriptions[b]) + 36 * len(supplies[b]) for b in order)
-    ends = dict.fromkeys(order, top + 27)
-    for bid, x in xs.items():
-        y = top - 26
-        for s, symbol in reversed(supplies[bid]):
-            body.append(_line(x, y, x, min(y + 36, top)))
-            body.extend(_source(x, y, s, symbol, off(s)))
-            y -= 36
-        y = 132
-        for text, size, kind in descriptions[bid]:
-            if kind == "relay":
-                body.extend(_tag(x, y, text))
-            else:
-                body.append(_text(x, y, text, size, bold=kind in ("name", "fault")))
-            y += 25
-        if bid in faults:
-            _fault(body, x, top - 4, bid)
-    y = top + 13
-    for lane in _lanes(branches, order):
-        depth = 0
-        for lo, hi, e, a, b in lane:
-            eid, left, right = e["id"], columns[lo], columns[hi]
-            ends[a], ends[b] = y + 14, y + 14
-            attrs = f' data-branch={quoteattr(eid)}' + (' stroke-dasharray="8 5"' if off(e) else "")
-            # At an unrelated vertical bar or load tap, gap only the crossed
-            # conductor. The across branch itself remains geometrically intact.
-            body.append(_line(left + 5, y, right - 5, y, "white", 10))
-            body.append(_line(xs[a], y, xs[b], y, INK, 2, attrs))
-            for bid in (a, b):
-                x = xs[bid]
-                body.append(_circle(x, y, 4.1, INK, INK))
-                key = ("line", eid, bid)
-                if key in labels:
-                    body.extend(_relay(x + (1 if x == left else -1) * offsets[eid, bid], y, labels[key]))
-            mid = (lo + hi - 1) // 2
-            center = (columns[mid] + columns[mid + 1]) / 2
-            transformer = "hv" in e
-            if transformer:
-                body.extend(_windings(center, y, e))
-                if ("transformer", eid) in labels:
-                    body.extend(_tag(center, y + 36, labels["transformer", eid]))
-                    depth = max(depth, 40)
-            body.append(_text(center, y - (23 if transformer else 14), captions[eid], 15))
-            marks = sorted((xs[a] + f * (xs[b] - xs[a]), loc, tag) for f, loc, tag in points[eid])
-            if not marks:
-                continue
-            # Move dots clear of the relay glyph, without displacing them along the line.
-            levels, dots = [], []
-            for x, loc, _ in marks:
-                row = next((i for i, last in enumerate(levels) if x - last >= 15), len(levels))
-                if row == len(levels):
-                    levels.append(x)
-                levels[row] = x
-                dot_y = y + 17 + 16 * row
-                body.append(_line(x, y + 6, x, dot_y, INK, 1))
-                dots.append((x, dot_y, loc))
-            bottom = 17 + 16 * (len(levels) - 1)
-            for dot in dots:
-                _fault(body, *dot)
-            if len(marks) > 3 or hi - lo > 1:
-                dense.append((eid, marks))
-                depth = max(depth, bottom + 6)
-                continue
-            # Spread captions in the same order as the dots, keeping their leaders uncrossed.
-            widths = [_width(tag, 13) + 12 for _, _, tag in marks]
-            cursor = left + 10
-            for i, (x, _, label) in enumerate(marks):
-                cx = max(cursor, min(x - widths[i] / 2, right - 10 - sum(widths[i:]))) + widths[i] / 2
-                cursor = cx + widths[i] / 2
-                body.append(_line(x, dots[i][1] + 6, cx, y + bottom + 23, INK, 1))
-                body.append(_text(cx, y + bottom + 38, label, 13, INK, bold=True))
-            depth = max(depth, bottom + 38)
-        y += 84 + depth
+    starts, ends, load_ends = {}, {}, {}
+    # A fork is shared by several groups. Send its loads below the last connection.
+    load_row = {b: i for i, (bids, _) in enumerate(groups) for b in bids}
+    for i, (_, edges) in enumerate(groups):
+        for _, a, b in edges:
+            load_row[a] = load_row[b] = i
+    taps = defaultdict(list)
+    for b, group in load_row.items():
+        if loads[b]:
+            taps[group].append(b)
+    heading = 132
+    for group_index, (bids, edges) in enumerate(groups):
+        top = heading + 15 + max(25 * len(descriptions[b]) + 36 * len(supplies[b]) for b in bids)
+        for bid in bids:
+            starts[bid], ends[bid] = top, top + 27
+            x = xs[bid]
+            y = top - 34
+            for s, symbol in reversed(supplies[bid]):
+                body.append(_line(x, y, x, min(y + 36, top)))
+                body.extend(_source(x, y, s, symbol, off(s)))
+                y -= 36
+            y = heading
+            for text, size, kind in descriptions[bid]:
+                if kind == "relay":
+                    body.extend(_tag(x, y, text))
+                else:
+                    body.append(_text(x, y, text, size, bold=kind in ("name", "fault")))
+                y += 25
+            if bid in faults:
+                _fault(body, x, top - 4, bid)
+        y = top + 13
+        lanes = _lanes(edges, order)
+        for lane in lanes:
+            depth = 0
+            for lo, hi, e, a, b in lane:
+                eid, left, right = e["id"], columns[lo], columns[hi]
+                ends[a], ends[b] = y + 14, y + 14
+                attrs = f' data-branch={quoteattr(eid)}' + (' stroke-dasharray="8 5"' if off(e) else "")
+                # At an unrelated vertical bar or load tap, gap only the crossed
+                # conductor. The across branch itself remains geometrically intact.
+                body.append(_line(left + 5, y, right - 5, y, "white", 10))
+                body.append(_line(xs[a], y, xs[b], y, INK, 2, attrs))
+                for bid in (a, b):
+                    x = xs[bid]
+                    body.append(_circle(x, y, 4.1, INK, INK))
+                    key = ("line", eid, bid)
+                    if key in labels:
+                        body.extend(_relay(x + (1 if x == left else -1) * offsets[eid, bid], y, labels[key]))
+                mid = (lo + hi - 1) // 2
+                center = (columns[mid] + columns[mid + 1]) / 2
+                transformer = "hv" in e
+                if transformer:
+                    body.extend(_windings(center, y, e))
+                    if eid in transformer_tags:
+                        body.extend(_tag(center, y + 36, transformer_tags[eid]))
+                        depth = max(depth, 40)
+                body.append(_text(center, y - (23 if transformer else 14), captions[eid], 15))
+                marks = sorted((xs[a] + f * (xs[b] - xs[a]), loc, tag) for f, loc, tag in points[eid])
+                if not marks:
+                    continue
+                # Move dots clear of the relay glyph, without displacing them along the line.
+                levels, dots = [], []
+                for x, loc, _ in marks:
+                    row = next((i for i, last in enumerate(levels) if x - last >= 15), len(levels))
+                    if row == len(levels):
+                        levels.append(x)
+                    levels[row] = x
+                    dot_y = y + 17 + 16 * row
+                    body.append(_line(x, y + 6, x, dot_y, INK, 1))
+                    dots.append((x, dot_y, loc))
+                bottom = 17 + 16 * (len(levels) - 1)
+                for dot in dots:
+                    _fault(body, *dot)
+                if len(marks) > 3 or hi - lo > 1:
+                    dense.append((eid, marks))
+                    depth = max(depth, bottom + 6)
+                    continue
+                # Spread captions in the same order as the dots, keeping their leaders uncrossed.
+                widths = [_width(tag, 13) + 12 for _, _, tag in marks]
+                cursor = left + 10
+                for i, (x, _, label) in enumerate(marks):
+                    cx = max(cursor, min(x - widths[i] / 2, right - 10 - sum(widths[i:]))) + widths[i] / 2
+                    cursor = cx + widths[i] / 2
+                    body.append(_line(x, dots[i][1] + 6, cx, y + bottom + 23, INK, 1))
+                    body.append(_text(cx, y + bottom + 38, label, 13, INK, bold=True))
+                depth = max(depth, bottom + 38)
+            y += max(58, 33 + depth) if lane is lanes[-1] and taps[group_index] else max(76, 52 + depth)
+        if taps[group_index]:
+            for b in taps[group_index]:
+                load_ends[b] = y - 19
+            y += 114
+        heading = y - 22
     for bid, x in xs.items():
         if bid in stars:
-            bars.append(_line(x, top + 13, x, ends[bid] - 14))
+            bars.append(_line(x, starts[bid] + 13, x, ends[bid] - 14))
         else:
-            bars.append(_line(x, top - 4, x, ends[bid], weight=5))
-        if loads[bid]:
-            bars.append(_line(x, ends[bid], x, y - 19))
-            body.extend(_taps(x, y - 19, loads[bid]))
-    if any(loads.values()):
-        y += 114
+            bars.append(_line(x, starts[bid] - 4, x, ends[bid], weight=5, attrs=f' data-bus={quoteattr(bid)}'))
+        if bid in load_ends:
+            base = load_ends[bid]
+            bars.append(_line(x, ends[bid], x, base))
+            body.extend(_taps(x, base, loads[bid]))
     for eid, marks in dense:
         heading = f"{eid}    故障点沿图从左向右排列"
         width = max(width, 80 + _width(heading, 15))
