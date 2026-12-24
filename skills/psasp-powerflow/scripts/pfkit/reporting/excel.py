@@ -166,6 +166,10 @@ def checks_book(setting, path):
             ("控制方向", "direction"), ("原Ⅰ段 / kA", "original_iset_ka"),
             ("仅正向假设 / kA", "forward_only_iset_ka"), ("原Ⅱ段 / kA", "second_iset_ka"),
             ("假设单相接地最小范围 / %", "percent"), ("判断", "conclusion")], directions)
+    if setting.get("invariant_checks"):
+        sheet(book, "定值约束", [("保护", "protection"), ("类型", "kind"), ("段别", "stage"),
+                                ("校验项", "check"), ("比较值", "actual"), ("要求", "required"),
+                                ("结论", "ok"), ("依据", "basis")], setting["invariant_checks"])
     sheet(book, "灵敏度校验", [("保护", "protection"), ("保护类型", "kind"), ("段别", "stage"), ("校验项", "check"),
                           ("计算值", "value"), ("要求", "required"), ("结论", "ok"), ("依据", "basis")],
           [dict(r, value=r.get("actual", r["value"])) for r in setting["checks"]])

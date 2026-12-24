@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..common import check, number
 from ..standards.coefficients import Coefficients
-from ..verification import operating, selectivity, sensitivity
+from ..verification import invariants, operating, selectivity, sensitivity
 from . import advanced, direction, distance, overcurrent, recloser, transformer, zero_sequence
 from .context import Context
 
@@ -141,6 +141,7 @@ def run(model, options=None):
         if p.get("line") and opt.get("adaptive") and "overcurrent" in p["types"]:
             results[pid]["adaptive"] = advanced.adaptive(ctx, p)
     ordered = [results[pid] for pid in chosen]
+    constraints = invariants.review(ctx, ordered)
     checks = sensitivity.summarize(ordered)
     coord = selectivity.check(ctx, results, selected=chosen)
     for note in ctx.cut_notes:
@@ -151,6 +152,7 @@ def run(model, options=None):
                  for b in (r.get(k) for k in ("overcurrent", "zero_sequence", "distance")) if b
                  for rev in b.get("revisions", [])]
     failed = [c for c in checks if not c["ok"]] + [c for c in coord if not c["ok"]]
+    failed.extend(row for row in constraints if not row["ok"])
     findings = sensitivity.findings(ctx, failed)
     checked = sum(c["required"] != "参考" for c in checks) + sum(c["item"] != "不配合点" for c in coord)
     incomplete = []
@@ -168,6 +170,7 @@ def run(model, options=None):
                                            reason=item.get("reason") or "；".join(block.get("suggestions", []))))
     review_result = operating.review(ctx, ordered)
     return dict(**review_result, source="setting-python", settings=ordered, skipped=skipped, checks=checks, coordination=coord,
+                invariant_checks=constraints, invariant_ok=all(row["ok"] for row in constraints),
                 curves=selectivity.curves(ctx, results, selected=chosen),
                 revisions=revisions, failed=failed, checked_count=checked, skipped_stages=incomplete,
                 findings=findings, finding_count=len(findings), duplicate_count=len(failed) - len(findings),
