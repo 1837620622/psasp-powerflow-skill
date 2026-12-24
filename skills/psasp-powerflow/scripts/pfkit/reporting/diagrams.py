@@ -141,7 +141,8 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
             continue
         lid, _, part = loc.rpartition("@")
         if part.endswith("%"):
-            points[lid].append((float(part[:-1]) / 100, loc))
+            label = f"{part}   {currents[loc]}" if loc in currents else loc
+            points[lid].append((float(part[:-1]) / 100, loc, label))
 
     # Each bus owns the space directly above its column. Reserve enough clearance for
     # endpoint labels and branch captions separately, including wide Chinese names.
@@ -178,12 +179,14 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
         captions[eid] = label
         mid = (order[a] + order[b] - 1) // 2
         reserve = _width(label) + 48
+        if 0 < len(points[eid]) <= 3:
+            reserve = max(reserve, 28 + sum(_width(tag, 13) + 12 for _, _, tag in points[eid]))
         for bus in (a, b):
             relay = labels.get(("line", eid, bus), "")
             delta = 21 + _width(relay) / 2
             offsets[eid, bus] = delta
             if relay:
-                edge = min(order[a], order[b]) if order[bus] < order[b if bus == a else a] else max(order[a], order[b]) - 1
+                edge = order[bus] if order[bus] <= mid else order[bus] - 1
                 gaps[edge] = max(gaps[edge], int(4 * delta))
                 if edge == mid:
                     reserve = max(reserve, _width(label) + 4 * delta)
@@ -193,7 +196,7 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
     for gap in gaps:
         columns.append(columns[-1] + gap)
     xs = {bid: columns[i] for bid, i in order.items()}
-    body, bars = [], []
+    body, bars, dense = [], [], []
     top = 139 + max(22 * len(descriptions[b]) + 36 * len(supplies[b]) for b in order)
     ends = dict.fromkeys(order, top + 27)
     for bid, x in xs.items():
@@ -238,29 +241,49 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
                     body.append(_text(center, y + 36, "□  " + labels["transformer", eid], 14, BLUE, bold=True))
                     depth = max(depth, 36)
             body.append(_text(center, y - (23 if transformer else 14), captions[eid], 14, color, bold=True))
-            # Leaders preserve the actual fraction even when adjacent fault points are nearly coincident.
-            slots, tags = [], []
-            for f, loc in sorted(points[eid]):
-                x = xs[a] + f * (xs[b] - xs[a])
-                label = (loc.split("@")[-1] + "   " + currents[loc]) if loc in currents else loc
-                radius = _width(label, 13) / 2 + 7
-                # Keep callouts in a single gap to avoid intermediate busbars.
-                gap = min(range(lo, hi), key=lambda i: abs((columns[i] + columns[i + 1]) / 2 - x))
-                cx = max(columns[gap] + radius + 5, min(x, columns[gap + 1] - radius - 5))
-                row = next((i for i, used in enumerate(slots) if all(abs(cx-u) >= radius+r for u, r in used)), len(slots))
-                if row == len(slots):
-                    slots.append([])
-                slots[row].append((cx, radius))
-                level = 34 + 23 * row
-                body.append(_line(x, y + 5, cx, y + level - 15, RED, 1))
-                _fault(body, x, y, loc)
-                tags.append(f'<rect x="{cx-radius}" y="{y + level-13}" width="{radius*2}" height="17" fill="white"/>')
-                tags.append(_text(cx, y + level, label, 13, RED, bold=True))
-                depth = max(depth, level)
-            body.extend(tags)
+            marks = sorted((xs[a] + f * (xs[b] - xs[a]), loc, tag) for f, loc, tag in points[eid])
+            if not marks:
+                continue
+            # Move dots clear of the relay glyph, without displacing them along the line.
+            levels, dots = [], []
+            for x, loc, _ in marks:
+                row = next((i for i, last in enumerate(levels) if x - last >= 13), len(levels))
+                if row == len(levels):
+                    levels.append(x)
+                levels[row] = x
+                dot_y = y + 15 + 14 * row
+                body.append(_line(x, y + 6, x, dot_y, RED, 1))
+                dots.append((x, dot_y, loc))
+            bottom = 15 + 14 * (len(levels) - 1)
+            for dot in dots:
+                _fault(body, *dot)
+            if len(marks) > 3 or hi - lo > 1:
+                dense.append((eid, marks))
+                depth = max(depth, bottom + 6)
+                continue
+            # Spread captions in the same order as the dots, keeping their leaders uncrossed.
+            widths = [_width(tag, 13) + 12 for _, _, tag in marks]
+            cursor = left + 10
+            for i, (x, _, label) in enumerate(marks):
+                cx = max(cursor, min(x - widths[i] / 2, right - 10 - sum(widths[i:]))) + widths[i] / 2
+                cursor = cx + widths[i] / 2
+                body.append(_line(x, dots[i][1] + 5, cx, y + bottom + 23, RED, 1))
+                body.append(_text(cx, y + bottom + 38, label, 13, RED, bold=True))
+            depth = max(depth, bottom + 38)
         y += 84 + depth
     for bid, x in xs.items():
         bars.append(_line(x, top - 4, x, ends[bid], INK, 6))
+    for eid, marks in dense:
+        heading = f"{eid}    /    故障点沿图从左向右排列"
+        width = max(width, 80 + _width(heading, 15))
+        body.append(_line(30, y - 35, width - 30, y - 35, PALE, 1))
+        body.append(_text(32, y - 10, heading, 15, SLATE, "start", True))
+        step = max(100, int(max(_width(tag, 14) for _, _, tag in marks)) + 25)
+        width = max(width, 70 + step)
+        count = int((width - 60) // step)
+        for j, (_, _, tag) in enumerate(marks):
+            body.append(_text(32 + (j % count) * step, y + 17 + 25 * (j // count), tag, 14, RED, "start"))
+        y += 80 + 25 * ((len(marks) - 1) // count)
     note = "实线为投运支路，虚线为停运支路。交叉处有圆点表示连接。"
     if protections:
         note += "  蓝色方框标示保护，红色圆点标示故障位置。" if faults else "  蓝色方框标示保护。"
