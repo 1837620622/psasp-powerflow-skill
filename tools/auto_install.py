@@ -18,7 +18,7 @@ from urllib.request import build_opener, HTTPRedirectHandler
 from zipfile import BadZipFile, ZipFile, ZIP_STORED, ZIP_DEFLATED
 from zlib import error as ZipDataError
 
-VERSION = "2.3.1"
+VERSION = "2.3.2"
 RELEASES = "https://github.com/1837620622/psasp-powerflow-skill/releases"
 LATEST = "https://api.github.com/repos/1837620622/psasp-powerflow-skill/releases/latest"
 MAX_ARCHIVE = 16_000_000
