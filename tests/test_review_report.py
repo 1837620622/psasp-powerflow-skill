@@ -101,3 +101,27 @@ class WordTests(unittest.TestCase):
         text = document_text(calculation_book.setting_book, model, setting)
         self.assertIn("1 项校验未通过", text)
         self.assertIn("跳过 2 项", text)
+
+    def test_verification_reports_missing_native_faults_and_problems(self):
+        model = dict(name="示例")
+        row = dict(mode="最大", location="A", type="3ph", quantity="fault_ka", theory=1.0,
+                   native=1.0, rel_error=0.0, ok=True)
+        comparison = dict(rows=[row], tolerance=0.05, passed=1, failed=0, max_rel_error=0.0, ok=True)
+        text = document_text(calculation_book.verification_report, model, [], comparison)
+        self.assertIn("PSASP 原生结果对比通过", text)
+        self.assertNotIn("未匹配", text)
+
+        # Older comparison summaries may mark a matched subset as passing.
+        comparison["missing"] = [dict(mode="最小", location="B-404", type="2phg"),
+                                 dict(mode=None, location="C-404", type="1ph")]
+        text = document_text(calculation_book.verification_report, model, [], comparison)
+        self.assertIn("PSASP 原生结果对比未通过", text)
+        self.assertIn("未匹配", text)
+        for item in ("最小", "B-404", "2phg", "未指定", "C-404", "1ph"):
+            self.assertIn(item, text)
+
+        comparison.update(ok=False, missing=[], problems=["第 3 行缺少可比较量", "第 4 行重复"])
+        text = document_text(calculation_book.verification_report, model, [], comparison)
+        self.assertIn("PSASP 原生结果对比未通过", text)
+        for problem in comparison["problems"]:
+            self.assertIn(problem, text)
