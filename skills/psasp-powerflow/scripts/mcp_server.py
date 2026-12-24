@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
+from jsonschema import Draft202012Validator
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
 
@@ -35,6 +36,28 @@ _GROUPS["all"] = set().union(*_GROUPS.values())
 _UI = {"psasp_operate", "psasp_invoke", "psasp_act"}
 
 
+class RequestServer(FastMCP):
+    """Validate the original JSON before FastMCP coerces strings and drops unknown keys."""
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for item in tools:
+            item.inputSchema["additionalProperties"] = False
+        return tools
+
+    async def call_tool(self, name, arguments):
+        if not hasattr(self, "_request_schemas"):
+            self._request_schemas = {t.name: Draft202012Validator(t.inputSchema)
+                                     for t in await self.list_tools()}
+        validator = self._request_schemas.get(name)
+        check(validator is not None, "工具未启用或名称无效")
+        error = next(validator.iter_errors(arguments), None)
+        if error is not None:
+            field = ".".join(map(str, error.path)) or name
+            raise ValueError(f"参数 {field} 不符合工具定义，请核对名称、必填项和 JSON 类型")
+        return await super().call_tool(name, arguments)
+
+
 def server(root, *, profile=None, only=None):
     group = profile if profile is not None else os.getenv("PSASP_MCP_PROFILE", "inspect")
     check(group in _GROUPS, "未知的 MCP 工具组")
@@ -53,7 +76,7 @@ def server(root, *, profile=None, only=None):
         return register
 
     svc = Service(root)
-    app = FastMCP("psasp-powerflow", log_level="WARNING", instructions=(
+    app = RequestServer("psasp-powerflow", log_level="WARNING", instructions=(
         "PSASP Powerflow " + VERSION + " · 仅使用启动时工作区内的相对路径。"
         "先确认来源、方案、作业和单位。只允许原生软件计算，禁止缺失时切换引擎。"
         "优先使用脚本与批处理。仅在没有接口、界面独占或人工排障时，获授权后方可操作窗口。截图不能代替原生导出。"))

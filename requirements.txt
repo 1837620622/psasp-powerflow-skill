@@ -1,3 +1,4 @@
 openpyxl>=3.1,<4
 mcp>=1.29,<2
 Pillow>=12,<14
+jsonschema>=4.20,<5
