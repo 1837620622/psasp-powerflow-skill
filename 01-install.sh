@@ -10,7 +10,7 @@ data=${XDG_DATA_HOME:-"$HOME/.local/share"}/psasp-powerflow
 work=${PSASP_WORKSPACE:-"$HOME/PSASP-Work"}
 for dir in "$HOME" "$work" "$data"; do
     case "$dir" in
-        /|//*|/../*|*/../*|*/..) echo "Invalid local directory: $dir" >&2; exit 2 ;;
+        /|//*|*/../*|*/..) echo "Invalid local directory: $dir" >&2; exit 2 ;;
         /*) ;;
         *) echo "Expected an absolute directory: $dir" >&2; exit 2 ;;
     esac

@@ -275,7 +275,7 @@ def install(args):
     if _link(workspace):
         raise ValueError("Choose a workspace directory, not a link.")
     work = workspace.resolve()
-    if work.parent == work or work == home or home.is_relative_to(work):
+    if work.parent == work or home.is_relative_to(work):
         raise ValueError("Use an isolated project directory.")
     bases = _skill_bases(home)
     clients = (list(bases) if args.client == "all" else
