@@ -192,10 +192,12 @@ def batch(folder, dest, options, profile=None):
                 _compute_case(folder, before, sub, record, profile, options.get("timeout", 120))
             else:
                 item["after_hash"] = receipt["after_hash"]
-        except (ValueError, OSError) as exc:
+        except Exception as exc:
+            # Retain completed rows on unexpected solver or export errors, but
+            # never continue after them. User interrupts propagate normally.
             if not execute:
                 raise
-            record.update(status="FAILED", detail=str(exc))
+            record.update(status="FAILED", error_type=type(exc).__name__, detail=str(exc))
         rows.append(record)
         if record["status"] == "FAILED":
             break

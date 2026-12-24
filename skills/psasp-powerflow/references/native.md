@@ -96,7 +96,7 @@ python scripts/approve.py batch Temp --root "$HOME/PSASP-Work" --profile profile
 python scripts/pf.py batch Temp --root "$HOME/PSASP-Work" --profile profile.json --other runs/PREPARED --options batch.json --confirm
 ```
 
-原始指纹、计划或工况摘要变化会阻止启动。通过[本机单次确认](consent.md)批准一整份计划。当前只在进程正常退出、输入与文件时间相符、本轮报告明确写出不收敛（NOT_CONVERGED）或解列（ISLANDED）且无冲突时继续下一项。该识别规则还需通过 7.4.1 的真实状态记录验证。非零返回、启动或许可故障、超时、输入变动、冲突或未知错误立即停止。
+原始指纹、计划或工况摘要变化会阻止启动。通过[本机单次确认](consent.md)批准一整份计划。当前只在进程正常退出、输入与文件时间相符、本轮报告明确写出不收敛（NOT_CONVERGED）或解列（ISLANDED）且无冲突时继续下一项。该识别规则还需通过 7.4.1 的真实状态记录验证。非零返回、启动或许可故障、超时、输入变动、冲突或未知错误立即停止。运行中遇到异常时保留已记录的工况，在失败行查看 error_type 和 detail。人工中断直接终止，不计作求解失败。
 
 查看 summary.json 中的 status_counts、requested、completed 和 unexecuted，再看 rows.csv 的逐项状态。completed 包含已尝试的失败项。未执行项单列，不计作收敛。任何不收敛、解列、失败或未执行都会让整批 ok=false。
 

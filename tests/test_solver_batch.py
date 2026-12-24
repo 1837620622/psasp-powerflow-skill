@@ -150,3 +150,17 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(result["rows"][0]["status"], "FAILED")
         self.assertIn("原始输入", result["rows"][0]["detail"])
         self.assertEqual(result["unexecuted"], ["load-0.8", "load-0.7"])
+
+    def test_unknown_exception_keeps_partial_summary_and_stops(self):
+        result = self.batch(self.failed(), {"raise": RuntimeError("读取原生日志失败")})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["completed"], 2)
+        self.assertEqual(result["status_counts"]["NOT_CONVERGED"], 1)
+        self.assertEqual(result["status_counts"]["FAILED"], 1)
+        self.assertEqual(result["rows"][1]["error_type"], "RuntimeError")
+        self.assertIn("读取原生日志失败", result["rows"][1]["detail"])
+        self.assertEqual(result["unexecuted"], ["load-0.7"])
+
+    def test_operator_interrupt_is_not_a_failed_solver_case(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.batch({"raise": KeyboardInterrupt()})
