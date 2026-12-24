@@ -329,6 +329,17 @@ class ExportChecks(unittest.TestCase):
         with ZipFile(self.folder / "results.xlsx") as archive:
             self.assertIn(b'Shunts', archive.read("xl/workbook.xml"))
 
+    def test_empty_or_all_missing_runs_cannot_claim_no_changes(self):
+        for data in ({}, {"buses": [], "branches": []}, {"buses": [{"id": "1", "vm": None}]}):
+            result = {"converged": True, **data}
+            with self.subTest(data=data), self.assertRaisesRegex(Problem, "可比"):
+                audit.diff(result, result)
+        zero = dict(converged=True, buses=[dict(id="1", pd=0)])
+        self.assertEqual(audit.diff(zero, zero)["compared"], 1)
+        other = dict(converged=True, buses=[dict(id="1", pd=None)])
+        self.assertEqual(audit.diff(zero, other)["changed"], 1)
+        self.assertEqual(audit.diff(zero, dict(converged=True, buses=[]))["changed"], 1)
+
     def test_reject_duplicate_reference_and_stale_run(self):
         for attr in ({"converged": False}, {"fresh": False}, {"stale": True},
                      {"buses": [self.r["buses"][0], dict(id=1)]}):
