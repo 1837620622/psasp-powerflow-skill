@@ -68,7 +68,7 @@ class DeliveryChecks(unittest.TestCase):
         self.assertEqual(result["count"], 2)
         self.assertEqual(len(result["warnings"]), 1)
         self.assertEqual(len([r for r in result["received"] if r["duplicate_of"]]), 1)
-        for name, row in zip(names, result["received"]):
+        for name, row in zip(names, result["received"], strict=True):
             self.assertEqual(row["requested"], name)
             self.assertEqual(row["sha256"], digest(self.svg))
             self.assertEqual((self.dest / row["file"]).read_bytes(), self.svg.read_bytes())

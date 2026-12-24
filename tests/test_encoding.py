@@ -68,7 +68,7 @@ class EncodingTests(unittest.TestCase):
     def test_same_record_numeric_edit_and_exact_restore(self):
         for run, (codec, bom, title) in enumerate(FORMATS):
             with self.subTest(codec=codec, bom=bom):
-                def write(name, text):
+                def write(name, text, bom=bom, codec=codec):
                     blob = bom + text.encode(codec)
                     (self.job / name).write_bytes(blob)
                     return blob

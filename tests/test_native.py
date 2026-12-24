@@ -1,5 +1,4 @@
 """Static parsing fixtures only. Never launch a substitute engine."""
-import json
 import math
 import os
 import sys

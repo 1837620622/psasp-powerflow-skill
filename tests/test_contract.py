@@ -54,3 +54,9 @@ class Contract(unittest.TestCase):
                 Service(SKILL)
         for doc in [SKILL / "SKILL.md", *(SKILL / "references").glob("*.md")]:
             self.assertNotIn("--root work", doc.read_text("utf-8"), str(doc))
+
+    def test_every_cli_action_has_a_dispatch_handler(self):
+        from pfkit import service
+        self.assertEqual(set(service.HANDLERS), set(service.ACTIONS))
+        self.assertEqual(len(service.HANDLERS), len(service.ACTIONS))
+        self.assertTrue(all(callable(f) for f in service.HANDLERS.values()))

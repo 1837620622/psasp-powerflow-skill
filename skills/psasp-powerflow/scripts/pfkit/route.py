@@ -1,7 +1,6 @@
 """Conservative software routing and evidence collection for native exports."""
 from __future__ import annotations
 
-from pathlib import Path
 import importlib.util
 import locale
 import os

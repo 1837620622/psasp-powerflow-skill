@@ -110,7 +110,7 @@ def expand_plan(folder, options):
     data, files, info = native._source(folder)
     initial = native._input_hash(files)
     items = []
-    for i, case in enumerate(options.get("cases", [])):
+    for case in options.get("cases", []):
         check(isinstance(case, dict) and set(case) == {"name", "patches"}, "cases 需 name 和 patches")
         check(isinstance(case["name"], str) and case["name"].isprintable()
               and 1 <= len(case["name"]) <= 80, "工况名格式错误")
@@ -125,7 +125,7 @@ def expand_plan(folder, options):
             if not r or r[0] != "1":
                 continue
             check(len(r) >= 6, "LF.L6 负荷列不齐")
-            for field, value in zip(("pl", "ql"), r[4:6]):
+            for field, value in zip(("pl", "ql"), r[4:6], strict=True):
                 number(value)
                 new = Decimal(value.upper().replace("D", "E")) * Decimal(str(number(factor)))
                 edits.append(dict(file="LF.L6", row=row, field=field, expected=value, value=str(new)))
