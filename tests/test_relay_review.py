@@ -96,3 +96,18 @@ class Reach(unittest.TestCase):
                 length, _ = scan_reach(ctx, p, limit, "2ph", "min")
                 self.assertAlmostEqual(length, 0.51425, places=4)
                 self.assertEqual(scan_reach(ctx, p, 0.01, "2ph", "min")[0], 1.0)
+
+
+class ProtectionSelection(unittest.TestCase):
+    def test_partial_request_and_permutations_use_the_same_parallel_cut(self):
+        raw = example("grid-mutual-3w-example")
+        raw["protections"].reverse()
+        for selection in (["P1B"], ["P1B", "P2", "P1", "P2B"], None):
+            result = settings(raw, **({"protections": selection} if selection else {}))
+            with self.subTest(selection=selection):
+                self.assertAlmostEqual(result["P1B"]["overcurrent"]["stages"][1]["iset_ka"],
+                                       2.15299606798, places=8)
+                self.assertAlmostEqual(result["P1B"]["zero_sequence"]["stages"][1]["iset_ka"],
+                                       0.876460099, places=7)
+                if selection:
+                    self.assertEqual(list(result), selection)
