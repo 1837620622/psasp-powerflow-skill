@@ -109,6 +109,26 @@ class RelayArt(unittest.TestCase):
         self.assertIn("下级瞬时速断保护Ⅰ段", txt)
         self.assertIsNotNone(root.find(".//*[@data-distance-km][@stroke-dasharray]"))
 
+    def test_coincident_primary_and_peer_have_distinct_strokes_and_endpoints(self):
+        # P1 to P3 in the dual-circuit example has identical 0.6 s and 55 km endpoints.
+        c = example_curves()["curves"][0]
+        c.update(length_km=30, next_length_km=25, steps=[dict(stage="Ⅰ段", t_s=0, reach=.7),
+                 dict(stage="Ⅱ段", t_s=.6, reach=2), dict(stage="Ⅲ段", t_s=.9, reach=2)],
+                 next_steps=[dict(stage="Ⅰ段", t_s=0, reach=.7), dict(stage="Ⅱ段", t_s=.3, reach=1),
+                             dict(stage="Ⅲ段", t_s=.6, reach=1)])
+        diagrams.coordination_curves({"curves": [c]}, self.path)
+        root = self.read()
+        lines = root.findall(".//*[@data-distance-km]")
+        primary, peer = lines[1], lines[5]
+        self.assertEqual(primary.get("y1"), peer.get("y1"))
+        self.assertEqual(primary.get("x2"), peer.get("x2"))
+        self.assertNotEqual(primary.get("stroke"), peer.get("stroke"))
+        markers = [m for m in root.findall(".//{*}circle")
+                   if m.get("cx") == primary.get("x2") and m.get("cy") == primary.get("y1")]
+        self.assertEqual(len({m.get("r") for m in markers}), 2)
+        self.assertEqual(markers[-1].get("fill"), "none")
+        self.assertIn("同心圆表示多个终点重合", "".join(root.itertext()))
+
     def test_no_numeric_extent_if_downstream_length_is_missing(self):
         cases = example_curves()
         del cases["curves"][0]["next_length_km"]
