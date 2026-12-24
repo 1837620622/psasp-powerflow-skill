@@ -99,6 +99,18 @@ class NotApplicable(unittest.TestCase):
         self.assertFalse(explicit["ok"])
         self.assertEqual(len(explicit["problems"]), 2)
 
+    def test_report_explains_skipped_quantities(self):
+        from zipfile import ZipFile
+        from pfkit.reporting.calculation_book import verification_report
+        out = comparison.compare(self.theory, self.read("甲,K,2, ,380", "乙,单相接地,1,1,"))
+        doc = self.path.with_suffix(".docx")
+        verification_report(dict(name="混合故障"), [], out, doc)
+        with ZipFile(doc) as z:
+            text = z.read("word/document.xml").decode()
+        self.assertIn("不适用", text)
+        self.assertIn("sk_mva", text)
+        self.assertIn("i3i0_ka", text)
+
     def test_recorded_nonzero_residual_is_compared_without_rounding(self):
         for residual in ("0", "1e-15", "0.2"):
             with self.subTest(residual=residual):

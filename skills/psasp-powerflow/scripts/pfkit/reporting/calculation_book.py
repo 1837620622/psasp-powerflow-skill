@@ -240,6 +240,11 @@ def verification_report(model, hand, comparison, path):
         doc.table(["运行方式", "故障位置", "类型", "量", "独立计算", "PSASP", "相对偏差", "结论"],
                   [[r["mode"], r["location"], r["type"], r["quantity"], _f(r["theory"], 4), _f(r["native"], 4),
                     f"{r['rel_error'] * 100:.2f}%", _f(r["ok"])] for r in comparison["rows"]])
+        if comparison.get("not_applicable"):
+            doc.paragraph("以下原表空白项在对应故障类型下不适用，未补零，未计入通过项。")
+            doc.table(["原行", "运行方式", "位置", "类型", "量", "原因"],
+                      [[r.get("row"), r["mode"], r["location"], r["type"], r["quantity"], r["reason"]]
+                       for r in comparison["not_applicable"]])
         if comparison.get("unchecked_theory_count"):
             doc.paragraph(f"本次仅核对导入表中的故障点，另有 {comparison['unchecked_theory_count']} 个独立计算点未抽查。")
         if missing:
