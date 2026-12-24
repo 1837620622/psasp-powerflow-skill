@@ -34,6 +34,11 @@ def server(root):
         return svc.call("doctor")
 
     @app.tool(annotations=READ)
+    def psasp_read_page(run: str, table: str, offset: int = 0, limit: int = 20) -> dict[str, Any]:
+        """Read a verified result table, from zero-based offset, up to 100 rows."""
+        return svc.page(run, table, offset, limit)
+
+    @app.tool(annotations=READ)
     def psasp_scan(folder: str = ".") -> dict[str, Any]:
         """Inventory project, job snapshot and Temp paths. Does not merge jobs."""
         return svc.call("scan", folder)

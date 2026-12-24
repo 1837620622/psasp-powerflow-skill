@@ -27,7 +27,7 @@ async def smoke(root):
         async with ClientSession(*streams) as client:
             await client.initialize()
             names = {t.name for t in (await client.list_tools()).tools}
-            check(len(names) == 32 and "psasp_native" in names and "psasp_demo" not in names,
+            check(len(names) == 33 and "psasp_native" in names and "psasp_demo" not in names,
                   "MCP tool inventory differs")
             guide = await client.read_resource("psasp://guide/sop")
             check("PSASP" in guide.contents[0].text, "MCP guide not found")
