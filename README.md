@@ -14,7 +14,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 </div>
 
-在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。v2.3 起支持电网建模、短路计算、继电保护整定、定值编制和工程校验。38 条 CLI 命令，MCP 默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
+在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。v2.3 起支持电网建模、短路计算、继电保护整定、定值编制和工程校验。日常优先用 CLI，38 条命令按次执行。显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
 
 <p align="center">
   <a href="docs/media/ieee14-s1-s3.svg"><img width="900" src="docs/media/ieee14-s1-s3.svg" alt="PowSyBl 直接导出的 IEEE 14 节点网络 S1、S2、S3 变电站单线图，含潮流方向及读数"></a>
@@ -56,7 +56,7 @@ Windows · Linux　/　CLI · MCP · Python API
 | 按参数表做 110kV 线路保护整定，出定值单和计算书 | 检查模型，算各运行方式短路电流，整定电流、零序、距离、变压器保护和重合闸，校验灵敏度与配合，生成 Excel、Word 和配合曲线 |
 | 算短路电流并和 PSASP 原生结果对比 | 独立计算四种故障，原生结果按映射导入后逐项对比，两侧分开保存 |
 
-助手通过 `psasp_route` 或 `route --request` 读取原话并返回检查信息和后续步骤。识别任务时不执行求解，缺少软件或作业信息时只补齐所需信息。原工程只读，真实计算需要在本机确认当次输入。详见[命令与接口](skills/psasp-powerflow/references/api.md)。
+助手先用 CLI 的 `route --request -` 从标准输入读取任务原话，路径单独传入，不把原话拼进命令。已有 MCP 会话也可用 `psasp_route`。识别任务时不执行求解，缺少软件或作业信息时只补齐所需信息。原工程只读，真实计算需要在本机确认当次输入。详见[命令与接口](skills/psasp-powerflow/references/api.md)。
 
 ## 从 v1.1 升级
 
@@ -105,7 +105,11 @@ PSASP 求解、外部子进程计算和实机窗口取证各自使用新建的 `
 
 安装器支持 Codex、Claude Code 和 Antigravity。Cursor、Devin CLI / Local、Pi、OpenCode、DeepSeek Harness（DSH）、VS Code 及其他兼容客户端可从工作区 `client-configs` 选取相应配置。云端会话无法直接看到本机桌面。安装和升级见[客户端配置](docs/clients.md)与[分客户端操作](docs/other-clients.md)。
 
-默认不注册后台服务。脚本执行完即退出。需要自动注册时，在手动运行 `01-install.cmd` 或 `sh 01-install.sh` 前设置 `PSASP_REGISTER_MCP=1`。自动安装器和更新器均关闭自动注册。已有客户端配置会保留，旧版常驻连接需在原客户端中停用并关闭。客户端托管的 stdio 连接会随会话保持，分组主要缩短工具清单。
+平时只运行 `pf.py`。需要 MCP 时，可在 [Claude Code 子代理或 Codex 临时会话](docs/on-demand.md)里启用。安装器生成的 `client-configs/codex-mcp.toml` 默认设为 `enabled = false`。工具分组能缩短清单，仍需退出托管会话才能释放 SDK 占用的内存。
+
+安装和升级会列出原有的用户级注册，见 `existing_mcp`。在完整解压目录执行 `python install.py unregister --client all` 只预览。确认移除某一个客户端的条目后，再按[移除步骤](docs/clients.md)操作。默认不注册，只有手动安装时显式设置 `PSASP_REGISTER_MCP=1` 才尝试注册。
+
+长任务在单独线程串行执行，等待期间 MCP 可响应 ping。取消客户端等待后，已启动的同步任务可能继续运行，先核对日志再决定是否重试。PowSyBl 计算移入独立子进程，沿用本机单次确认，默认限时 120 秒。终端挑战只能防误操作，客户端拒绝规则和适用范围见[本机确认](skills/psasp-powerflow/references/consent.md)。
 
 | 入口 | 适合的操作 |
 | --- | --- |
@@ -142,6 +146,12 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 | 保护动作仿真 | `simulate` | 动作时序、切除时间、选择性判断、故障位置图 |
 
 参数表格式、整定系数、校验规则、交付文件和原生短路对比流程见[建模、短路与整定](skills/psasp-powerflow/references/protection.md)。独立计算与 PSASP 原生结果分开保存，原生短路程序的接口仍需 7.4.1 现场验收。
+
+### 整定时先看这三项
+
+- 下级变压器没有保护条目时，程序仍按实际投运的绕组校核电流和距离Ⅱ段，后备时限配合未完成会单独列出。确实没有下级元件时，电流Ⅱ段按末端最小两相短路反推。
+- 在校验表的“定值约束”页查各段顺序、动作时间、负荷阻抗和零序末段上限。不通过项同时写入定值单。读结果时一起看 `invariant_ok`、`skipped_stages`、`operating_ok` 和总判定 `ok`。
+- 原有自定义判据若低于相应里程的下限会被拒绝。时间级差和可靠系数以系数表的允许范围为准，距离Ⅱ段躲变压器对侧故障的系数名为 `krel_z2_transformer`。
 
 ### 四套继电保护算例
 
