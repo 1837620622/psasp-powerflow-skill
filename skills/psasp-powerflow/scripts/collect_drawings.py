@@ -75,7 +75,7 @@ def announce(stop, folder, names, timeout, quiet):
     # belongs to this invocation, so a previous batch cannot signal readiness.
     while not stop.is_set():
         active = any(p.is_dir() and not p.is_symlink()
-                     for p in (folder / "runs").glob("*-collect-*/exports"))
+                     for p in (folder / "runs").glob("collect-*/exports"))
         if active:
             files = [str(folder / name) for name in names]
             if quiet:

@@ -1,6 +1,7 @@
 """The same workspace-relative names must select the same file on both hosts."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import os
 from pathlib import Path, PureWindowsPath
 import stat
@@ -11,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/psasp-powerflow/scripts"))
-from pfkit.common import Problem, inside, new_run, seal, verify, workspace_root
+from pfkit.common import Problem, inside, new_run, save, seal, verify, workspace_root
 
 
 class SafePathTests(unittest.TestCase):
@@ -57,12 +58,36 @@ class SafePathTests(unittest.TestCase):
         for good in (".config", "CONNECTION", "COM10", "LPT15.log", "甲-乙 (1) [2025].csv"):
             self.assertEqual(inside(self.root, good, existing=False), self.root / good)
 
+    def test_run_names_show_purpose_and_keep_utc_in_manifest(self):
+        for label in ("fieldtest", "collect", "prepare", "batch", "export", "snapshot"):
+            with self.subTest(label=label):
+                run = new_run(self.root, label)
+                self.assertRegex(run.name, rf"^{label}-[0-9a-f]{{12}}$")
+                self.assertEqual(run.parent, self.root / "runs")
+                self.assertNotEqual(run, new_run(self.root, label))
+                save(run / "summary.json", {"ok": True})
+                stamp = seal(run, label, "synthetic")["utc"]
+                self.assertEqual(datetime.fromisoformat(stamp).utcoffset(), timedelta(0))
+                self.assertTrue(verify(run)["ok"])
+
+    def test_legacy_timestamped_run_is_verifiable_and_pageable(self):
+        from pfkit.service import Service
+        rel = "runs/20240102T030405-diagnose-1234abcd"
+        folder = self.root / rel
+        folder.mkdir(parents=True)
+        save(folder / "summary.json", {"issues": ["legacy"]})
+        seal(folder, "diagnose", "synthetic")
+        service = Service(self.root)
+        self.assertTrue(service.call("verify", rel)["ok"])
+        self.assertEqual(service.page(rel, "issues")["rows"], ["legacy"])
+        self.assertTrue(folder.is_dir())
+
     def test_root_drive_unc_and_run_labels(self):
         for value in ("", "//server/share/root", r"\\?\D:\work", r"\\server\share",
                       "C:temp", "D:", self.root.anchor, self.source):
             with self.subTest(value=value), self.assertRaises(Problem):
                 workspace_root(value)
-        for value in ("../window", r"..\..", "/tmp", "x:secret", ""):
+        for value in ("../window", r"..\..", "/tmp", "x:secret", "1-prepare", "20240102", ""):
             with self.assertRaises(Problem):
                 new_run(self.root, value)
         self.assertFalse((self.root / "runs").exists())

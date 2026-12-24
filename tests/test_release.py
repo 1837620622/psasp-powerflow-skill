@@ -36,7 +36,7 @@ class ReleaseChecks(unittest.TestCase):
         def copy_native_export():
             stop = time.monotonic() + 5
             while time.monotonic() < stop:
-                if any((self.svc.root / "runs").glob("*-export-*")):
+                if any((self.svc.root / "runs").glob("export-*")):
                     time.sleep(.1)
                     target.write_bytes(body)
                     return

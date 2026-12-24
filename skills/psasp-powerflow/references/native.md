@@ -90,7 +90,7 @@ row 从 1 开始计非空记录。停运线路仅允许按记录恢复投运状�
 python scripts/pf.py prepare Temp --root "$HOME/PSASP-Work" --options prepare.json
 ```
 
-检查返回的 plan_hash、plan.json 和 case-*/inputs。确认无误后把摘要写进工作区内的 batch.json，格式为 `{"plan_hash":"本次返回的摘要"}`。替换 PREPARED 为真实的目录名。
+按返回的 `run` 找到本次计划目录，例如 `runs/prepare-a1b2c3d4e5f6`。检查 `plan_hash`、`plan.json` 和每个工况的输入。工况按顺序存放在 `case-001/inputs`、`case-002/inputs` 等子目录。确认无误后把摘要写进工作区内的 batch.json，格式为 `{"plan_hash":"本次返回的摘要"}`。替换 PREPARED 为真实的目录名。
 
 ```powershell
 python scripts/approve.py batch Temp --root "$HOME/PSASP-Work" --profile profile.json --other runs/PREPARED --options batch.json

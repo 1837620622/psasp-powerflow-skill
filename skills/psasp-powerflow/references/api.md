@@ -19,6 +19,8 @@ inspection = svc.call("detect", "Job")
 print(inspection["candidates"], inspection["warnings"], inspection["issues"])
 ```
 
+有封存记录的操作会返回 `run`，例如 `runs/snapshot-a1b2c3d4e5f6`。操作名后面是 12 位随机十六进制标识。请保存返回路径。查找最近一轮时，按 `manifest.json` 中的 `utc` 比较封存时间。旧版带日期的目录仍可按原路径核验和分页读取。
+
 ### 从任务描述进入
 
 代码直接传用户原话即可，路径可省略。有明确的工作区相对路径时建议同时提供，尤其是同一工作区存有多份作业时。
