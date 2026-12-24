@@ -6,7 +6,7 @@ import io
 import math
 import re
 import struct
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, localcontext
 from itertools import islice
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
@@ -162,6 +162,30 @@ def _formula(v):
     return v is _FORMULA or (isinstance(v, str) and v.lstrip().startswith("="))
 
 
+def _recorded(value):
+    """Validate the finite numeric range, preserving all digits supplied by the reader."""
+    as_float = number(value)
+    try:
+        exact = Decimal(str(value).strip().replace("D", "E").replace("d", "e"))
+    except InvalidOperation as exc:
+        raise Problem("无法识别记录中的数值") from exc
+    check(not exact or as_float != 0, "数值小于可记录的非零范围")
+    return exact if exact else Decimal(0)
+
+
+def _multiply(value, scale):
+    with localcontext() as ctx:
+        ctx.prec = len(value.as_tuple().digits) + len(scale.as_tuple().digits)
+        return value * scale
+
+
+def _gap(a, b):
+    # Do not let context rounding or binary ulps extend an absolute tolerance.
+    with localcontext() as ctx:
+        ctx.prec = max(a.adjusted(), b.adjusted()) - min(a.as_tuple().exponent, b.as_tuple().exponent) + 2
+        return a - b
+
+
 def _audit_fields(kind, mapping):
     check(kind in ("buses", "branches"), "只接受母线表或支路表")
     fields = (("vm", "deg", "kv", "pd", "qd", "pg", "qg") if kind == "buses" else
@@ -169,20 +193,20 @@ def _audit_fields(kind, mapping):
     cols = mapping.get("columns")
     check(isinstance(cols, dict) and cols and set(cols) <= set(fields),
           f"请显式填写非空 columns 映射，{kind} 可选字段为 {', '.join(fields)}")
-    eps = number(mapping.get("atol", 0.0001))
+    eps = _recorded(mapping.get("atol", 0.0001))
     check(eps >= 0, "容差不可为负")
     scale, digits = mapping.get("scale", {}), mapping.get("decimals", {})
     check(isinstance(scale, dict) and isinstance(digits, dict)
           and (set(scale) | set(digits)) <= set(cols), "换算和精度须对应已选字段")
     rules = {}
     for field, col in cols.items():
-        mult = number(scale.get(field, 1))
+        mult = _recorded(scale.get(field, 1))
         check(mult != 0, "换算系数不能为零")
         tolerance = eps
         if field in digits:
             dp = digits[field]
             check(type(dp) is int and 0 <= dp <= 15, "导出小数位数应为 0 至 15 的整数")
-            tolerance = max(eps, abs(mult) * 0.5 * 10**(-dp))
+            tolerance = max(eps, _multiply(mult.copy_abs(), Decimal(f"5e-{dp + 1}")))
         rules[field] = col, mult, tolerance
     return rules
 
@@ -251,7 +275,7 @@ def audit_export(path, result, mapping):
                  if name not in names and name.casefold() in numeric]
     seen, issues = set(), []
     stats = {field: dict(checked=0, zeros=0, unexpected_zeros=0,
-                         tolerance=tol, scale=mult) for field, (_, mult, tol) in rules.items()}
+                         tolerance=number(tol), scale=number(mult)) for field, (_, mult, tol) in rules.items()}
     # A three-winding star may have a pu voltage but no physical line voltage.
     exempt = {uid for uid, rec in source.items() if kind == "buses" and "kv" in rules
               and rec.get("virtual") and rec.get("kv") is None and rec.get("base_kv") is None}
@@ -289,19 +313,21 @@ def audit_export(path, result, mapping):
                 issues.append(dict(**where, code="BLANK"))
                 continue
             try:
-                value, want = number(number(exported) * mult), number(ref)
+                observed = _multiply(_recorded(exported), mult)
+                reference = _recorded(ref)
+                value, want = number(observed), number(reference)
+                check(not observed or value != 0, "换算后数值过小")
             except (OverflowError, TypeError, ValueError):
                 issues.append(dict(**where, code="MISSING_OR_INVALID"))
                 continue
-            # Avoid a spurious discrepancy exactly at a decimal half-step.
-            tolerance = eps + 2 * max(math.ulp(value), math.ulp(want)) if eps else 0.0
-            mismatch = abs(value - want) > tolerance
+            mismatch = _gap(observed, reference).copy_abs() > eps
             details = stats[field]
             details["checked"] += 1
             details["zeros"] += int(value == 0)
             details["unexpected_zeros"] += int(value == 0 and mismatch)
             if mismatch:
-                issues.append(dict(**where, code="DIFFERENCE", expected=want, observed=value))
+                issues.append(dict(**where, code="DIFFERENCE", expected=want, observed=value,
+                                   expected_decimal=str(reference), observed_decimal=str(observed)))
     for idx in sorted(set(source) - seen):
         issues.append(dict(id=idx, code="MISSING_ID"))
     count = sum(d["checked"] for d in stats.values())
@@ -389,16 +415,14 @@ def diff(left, right, atol=None):
             for f in cols:
                 g = other_end.get(f, f) if flip else f
                 x, y = a[k].get(f), b[k].get(g)
-                before = None if x is None else number(x)
-                after = None if y is None else number(y)
+                before = None if x is None else _recorded(x)
+                after = None if y is None else _recorded(y)
                 if before == after:
                     continue
                 delta = None
                 if before is not None and after is not None:
-                    # Compare the recorded decimals at the inclusive boundary
-                    # without a relative tolerance for large power values.
-                    gap = Decimal(str(after)) - Decimal(str(before))
-                    if abs(gap) <= thresholds[f]:
+                    gap = _gap(after, before)
+                    if gap.copy_abs() <= thresholds[f]:
                         continue
                     delta = number(gap)
                 changes.append(dict(table=name, id=k, field=f, before=x, after=y, delta=delta))
