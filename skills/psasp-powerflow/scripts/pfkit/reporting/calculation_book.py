@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..standards.references import DLT584, GBT14285, GBT15544
-from .review import direction_rows, finding_rows
+from .review import direction_rows, finding_rows, operating_rows
 from .setting_sheet import setting_rows
 from .word import Document
 
@@ -111,7 +111,27 @@ def setting_book(model, setting, path, sc_summary=None):
                   [[x["item"], x["mode"], x["location"], x["type"], x.get("checked_at", "—"),
                     "先跳后失电" if x.get("status") == "DEENERGIZED" else _f(x.get("current_ka"), 6)]
                    for x in setting["sequential"]])
+    if setting.get("remote_checks") or setting.get("trip_checks"):
+        doc.heading("对端接地与相继跳闸", 2)
+        doc.paragraph("对端接地按起动电流、方向和阻抗圆共同判断。圆外裕度为正，圆内为负。"
+                      "相继跳闸抽查耦合、平行或拆环线路，重合后的结果以允许合闸为条件，未验证检同期、检无压。")
+        over = [r for r in operating_rows(setting, "remote_checks") if r["status"] in ("OVERREACH", "UNAVAILABLE")]
+        if over:
+            doc.table(["保护", "方式", "母线", "类型", "|Z| / Ω", "Ⅰ段 / Ω", "结论"],
+                      [[r["protection"], r["mode"], r["location"], r["type"], _f(r.get("zabs_ohm"), 6),
+                        _f(r["zset_ohm"], 6), r["conclusion"]] for r in over])
+        trips = [r for r in operating_rows(setting, "trip_checks") if r["status"] != "SELECTIVE"]
+        if trips:
+            doc.table(["方式", "故障位置", "类型", "跳闸元件", "误切", "结论"],
+                      [[r["mode"], r["location"], r["type"], "、".join(r["tripped"]), "、".join(r["unwanted"]),
+                        r["conclusion"]] for r in trips])
+    for warning in setting.get("operating_warnings", ()):
+        doc.paragraph(warning)
     doc.heading("七、结论", 1)
+    if "operating_ok" in setting:
+        state = "未见越区或误切等异常" if setting["operating_ok"] else "存在异常或未完成项目，不能判为通过"
+        doc.paragraph(f"动作复核另计。对端接地 {len(setting['remote_checks'])} 项，相继跳闸 {len(setting['trip_checks'])} 项，"
+                      f"异常 {setting['operating_failed_count']} 项，无有效测量 {setting['operating_unavailable']} 项。{state}。")
     # Reference values and recorded non-coordination points are informational.
     checked = sum(c["required"] != "参考" for c in setting.get("checks", []))
     checked += sum(r["item"] != "不配合点" for r in setting["coordination"])

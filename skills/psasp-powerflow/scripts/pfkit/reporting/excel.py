@@ -150,7 +150,7 @@ def _review_sheet(book, title, header, rows):
 
 
 def checks_book(setting, path):
-    from .review import direction_rows, finding_rows
+    from .review import direction_rows, finding_rows, operating_rows
 
     book = new_book()
     if setting.get("findings"):
@@ -172,6 +172,19 @@ def checks_book(setting, path):
     sheet(book, "配合校验", [("上级", "upstream"), ("下级", "downstream"), ("类型", "kind"), ("校验项", "item"),
                          ("结论", "ok"), ("说明", "detail")],
           [dict(r, ok="未校验") if r["item"] == "不配合点" else r for r in setting["coordination"]])
+    if setting.get("remote_checks"):
+        _review_sheet(book, "对端接地", [
+            ("保护", "protection"), ("运行方式", "mode"), ("母线", "location"), ("类型", "type"),
+            ("本侧电流 / kA", "i_ka"), ("正向", "forward"), ("R / Ω", "r_ohm"), ("X / Ω", "x_ohm"),
+            ("测量模值 / Ω", "zabs_ohm"), ("Ⅰ段定值 / Ω", "zset_ohm"), ("距圆边界 / Ω", "circle_margin_ohm"),
+            ("结论", "conclusion")], operating_rows(setting, "remote_checks"))
+    if setting.get("trip_checks"):
+        _review_sheet(book, "相继跳闸", [
+            ("运行方式", "mode"), ("故障位置", "location"), ("类型", "type"), ("跳闸元件", "tripped"),
+            ("误切", "unwanted"), ("已隔离", "isolated"), ("动作时刻及段别", "actions"),
+            ("重合条件", "reclose_status"), ("结论", "conclusion")], operating_rows(setting, "trip_checks"))
+    if setting.get("operating_warnings"):
+        sheet(book, "复核范围", [("说明", "note")], [dict(note=w) for w in setting["operating_warnings"]])
     missing = setting.get("skipped", []) + setting.get("skipped_stages", [])
     if missing:
         sheet(book, "未整定", [("保护", "id"), ("类型", "kind"), ("段别", "stage"), ("原因", "reason")], missing)
