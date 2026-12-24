@@ -57,6 +57,27 @@ class CollectLauncher(unittest.TestCase):
             cli.inspect_pair(self.work, "高", "低")
         self.assertEqual(len(list(self.work.iterdir())), 2)
 
+    def test_png_conversion_preserves_every_pixel_and_original_hash(self):
+        from PIL import Image
+        self.work.mkdir()
+        source = self.work / "原件.bmp"
+        # 小型内存测试样本只用于校验位图转码，包含非灰度颜色和行填充。
+        pixels = bytes(range(18))
+        Image.frombytes("RGB", (3, 2), pixels).save(source, format="BMP")
+        record = dict(file=source.name, sha256=digest(source))
+        folder = self.work / "副本"
+        result = cli.copy_png(self.work, [record], folder)
+        self.assertTrue(result[0]["same_pixels"])
+        self.assertEqual(record["sha256"], digest(source))
+        with Image.open(folder / "原件.png") as png:
+            self.assertEqual(png.convert("RGB").tobytes(), pixels)
+        self.assertFalse(load(folder / "copies.json")["producer_verified"])
+        with self.assertRaises(FileExistsError):
+            cli.copy_png(self.work, [record], folder)
+        record["sha256"] = "invalid"
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            cli.copy_png(self.work, [record], self.work / "错误摘要")
+
     def test_release_paths_and_cmd(self):
         for path in (CMD, SCRIPT, Path(__file__).resolve()):
             validate(path.relative_to(ROOT).as_posix(), path.read_bytes())

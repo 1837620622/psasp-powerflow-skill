@@ -12,8 +12,8 @@ import threading
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-from pfkit import native
-from pfkit.common import Problem, check, inside, work_subdir_name, workspace_root
+from pfkit import deliver, native
+from pfkit.common import Problem, check, inside, save, work_subdir_name, workspace_root
 from pfkit.service import Service
 
 DRAWINGS = {"electrical": "电气接线图", "geographic": "地理接线图", "flow": "潮流分布图"}
@@ -125,7 +125,38 @@ def announce(stop, folder, names, timeout, quiet):
         stop.wait(.025)
 
 
-def collect(work, names, timeout, quiet, pair=None):
+def copy_png(run, records, target):
+    """仅做 BMP 到 PNG 的无损封装转换，保持接收原件和封存目录不变。"""
+    from hashlib import sha256
+    from io import BytesIO
+    from PIL import Image
+
+    target.mkdir(exist_ok=False)
+    copies = []
+    for row in records:
+        source = inside(run, row["file"])
+        check(source.suffix.lower() == ".bmp", "只允许转换收到的 BMP")
+        stamp = deliver._stamp(deliver._physical(source))
+        check(0 < stamp[2] <= deliver._LIMIT, "BMP 大小超出收图范围")
+        blob = deliver._read(source, stamp)
+        check(sha256(blob).hexdigest() == row["sha256"], "BMP 与收图摘要不一致")
+        dest = target / (source.stem + ".png")
+        with Image.open(BytesIO(blob), formats=["BMP"]) as image:
+            expected = image.convert("RGBA")
+            with dest.open("xb") as stream:
+                expected.save(stream, format="PNG")
+            png = dest.read_bytes()
+            with Image.open(BytesIO(png), formats=["PNG"]) as actual:
+                check(actual.size == expected.size and actual.mode == expected.mode
+                      and actual.tobytes() == expected.tobytes(), "PNG 副本像素不一致")
+            copies.append(dict(file=dest.name, original=row["file"], original_sha256=row["sha256"],
+                               sha256=sha256(png).hexdigest(), width=image.width, height=image.height,
+                               same_pixels=True))
+    save(target / "copies.json", dict(copies=copies, producer_verified=False, ready_for_delivery=False))
+    return copies
+
+
+def collect(work, names, timeout, quiet, pair=None, png_copy=False):
     base = workspace_root(work)
     check(not Path.home().resolve().is_relative_to(base), "请使用独立的工作目录")
     folder = base / work_subdir_name("收图")
@@ -148,6 +179,12 @@ def collect(work, names, timeout, quiet, pair=None):
         check(inspect_pair(base, maximum, minimum) == cases, "收图期间作业内容发生变化，需重新核对")
         result["expected_cases"] = cases
         result["units_verified"] = False
+    if png_copy and result["ok"]:
+        target = folder / "PNG"
+        result["png_copies"] = copy_png(run, result["received"], target)
+        result["png_folder"] = str(target)
+        if not quiet:
+            print("逐像素核对通过，PNG 副本在", target)
     if quiet:
         output = dict(result, event="complete", run=str(run), index=str(index),
                       manifest=str(run / "manifest.json"))
@@ -173,6 +210,7 @@ def main(argv=None):
     cli.add_argument("--max-temp", help="最大负荷结果目录，相对工作区")
     cli.add_argument("--min-temp", help="最小负荷结果目录，相对工作区")
     cli.add_argument("--check-only", action="store_true", help="仅检查双工况的结果卡，不收图")
+    cli.add_argument("--png-copy", action="store_true", help="保留原始 BMP 并额外保存逐像素核对的 PNG")
     cli.add_argument("--format", help="软件实际支持的格式，如 emf 或 pdf")
     cli.add_argument("--timeout", type=int, default=300, help="整批等待秒数，默认 300")
     cli.add_argument("--root", default=os.getenv("PSASP_WORKSPACE") or Path.home() / "PSASP-Work",
@@ -183,6 +221,9 @@ def main(argv=None):
              or not sys.stdin.isatty())
     try:
         pair = None
+        if args.png_copy:
+            check(not args.check_only and args.format and extension(args.format) == "bmp",
+                  "--png-copy 仅在收图时与 --format bmp 一起使用")
         if args.check_only:
             check(args.drawings and drawings(args.drawings) == PAIR, "--check-only 仅用于 flow-pair")
             names = PAIR
@@ -197,7 +238,7 @@ def main(argv=None):
             pair = (args.max_temp, args.min_temp, checks)
         else:
             check(not (args.max_temp or args.min_temp), "两套结果目录仅用于 flow-pair")
-        return collect(args.root, names, args.timeout, quiet, pair)
+        return collect(args.root, names, args.timeout, quiet, pair, args.png_copy)
     except (KeyboardInterrupt, EOFError):
         error, status = "已取消收图，原文件不会删除。", 130
     except (OSError, ValueError, RuntimeError) as exc:
