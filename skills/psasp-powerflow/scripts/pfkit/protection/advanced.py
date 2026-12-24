@@ -24,10 +24,12 @@ def bus_differential(ctx, p):
         ext = max(ext, v)
     loads = [x.get("max_load_a") or x.get("rated_a") or 0.0 for x in feeders]
     iunb = 0.1 * ext
-    iop = max(k["krel_bus"] * iunb, k["krel_bus"] * max(loads or [0.0]) / 1000.0)
+    max_load = max(loads, default=0.0)
+    iop = max(k["krel_bus"] * iunb, k["krel_bus"] * max_load / 1000.0)
     ik2, w = ctx.extreme(lambda r: r["fault_ka"], [bus], ["2ph"], mode_kind="min", label=f"{p['id']} 母线最小两相短路")
     stage = dict(stage="母线差动", key="BUSDIFF", iset_ka=iop, iset_a=iop * 1000, slope=k["kbus_slope"], t_s=0.0,
                  formula="Iop.min = Krel × max(0.1 × Ik.ext.max, IL.max)", where=w,
+                 values=dict(Ik_ext_max_ka=ext, IL_max_a=max_load),
                  basis="躲区外故障最大不平衡电流（10% 误差）和最大负荷电流（CT 断线闭锁另设）",
                  checks=[judge("灵敏系数", ik2 / iop if iop else 0.0, k.required("ksen_bus"),
                                basis="母线最小两相短路")])
@@ -61,7 +63,7 @@ def pilot_differential(ctx, p):
         checks.append(judge("高阻接地灵敏系数", ikr_hr / iop, 1.0, basis="线路中点经 100 Ω 接地"))
     stage = dict(stage="纵联差动", key="PILOT", iset_ka=iop, iset_a=iop * 1000, t_s=0.0, ic_a=ic * 1000,
                  formula="Iop = max(Krel × Ic, 0.2 × IL)", where=w, basis="躲线路电容电流和正常不平衡电流",
-                 values=dict(Ic_a=ic * 1000, Ik_min_ka=ik, Ik_1ph_min_ka=ikr), checks=checks)
+                 values=dict(Ic_a=ic * 1000, IL_max_a=rated * 1000, Ik_min_ka=ik, Ik_1ph_min_ka=ikr), checks=checks)
     n = ctx.ct(p)
     stage["iset_sec_a"] = round(iop * 1000 / n, 3) if n else None
     ok = all(c["ok"] for c in checks)
