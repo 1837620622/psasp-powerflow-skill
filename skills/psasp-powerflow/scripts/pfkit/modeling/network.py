@@ -5,6 +5,8 @@ import csv
 import io
 import re
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile, ZipFile
 
 from ..common import Problem, _physical, check, inside, load, number, text_file
 
@@ -93,6 +95,61 @@ def _kind(name):
     return None
 
 
+def _read_sheets(book):
+    cells = 0
+
+    def rows(sheet):
+        nonlocal cells
+        # The stored range can omit real cells, including formulas.
+        sheet.reset_dimensions()
+        for n, row in enumerate(sheet.iter_rows(), 1):
+            cells += len(row)
+            check(n <= 60_000 and len(row) <= 200 and cells <= 3_000_000,
+                  f"工作表 {sheet.title} 或工作簿范围过大")
+            for cell in row:
+                if cell.data_type == "f" or (isinstance(cell.value, str) and cell.value.lstrip().startswith("=")):
+                    raise Problem(f"工作表 {sheet.title} 的 {cell.coordinate} 含公式，请先粘贴为值")
+                if cell.data_type == "e":
+                    raise Problem(f"工作表 {sheet.title} 的 {cell.coordinate} 含错误值")
+            yield [cell.value for cell in row]
+
+    data = {}
+    for sheet in book.worksheets:
+        check((sheet.max_row or 1) <= 60_000 and (sheet.max_column or 1) <= 200,
+              f"工作表 {sheet.title} 范围过大")
+        kind = _kind(sheet.title)
+        if kind:
+            check(kind not in data, f"重复的参数表 {kind}")
+            data[kind] = _records(rows(sheet))
+        elif sheet.title.strip() in ("系统参数", "network", "参数"):
+            for row in rows(sheet):
+                if len(row) > 1 and _cell(row[0]) is not None:
+                    data[str(row[0]).strip()] = _cell(row[1])
+    check(data.get("buses"), "工作簿中没有母线工作表")
+    return data
+
+
+def _read_workbook(path):
+    from openpyxl import load_workbook
+
+    check(path.stat().st_size < 32_000_000, "模型工作簿须小于 32 MB")
+    try:
+        with path.open("rb") as stream:
+            with ZipFile(stream) as archive:
+                entries = archive.infolist()
+                check(len(entries) <= 5000 and sum(e.file_size for e in entries) < 80_000_000,
+                      "工作簿解压后过大或条目过多")
+                check(len(entries) == len({e.filename for e in entries}), "工作簿存在重复条目")
+            stream.seek(0)
+            book = load_workbook(stream, read_only=True, data_only=False, keep_links=False)
+            try:
+                return _read_sheets(book)
+            finally:
+                book.close()
+    except (BadZipFile, KeyError, ParseError) as exc:
+        raise Problem("工作簿结构损坏，无法读取模型") from exc
+
+
 def read_source(path: Path) -> dict:
     """Return raw model dict from .json, .xlsx or a folder of CSV files."""
     path = Path(path)
@@ -119,23 +176,7 @@ def read_source(path: Path) -> dict:
         check(isinstance(data, dict), "模型 JSON 必须是对象")
         return data
     if suffix in (".xlsx", ".xlsm"):
-        from openpyxl import load_workbook
-        book = load_workbook(path, read_only=True, data_only=True)
-        data = {}
-        try:
-            for sheet in book.worksheets:
-                kind = _kind(sheet.title)
-                if kind:
-                    check(kind not in data, f"重复的参数表 {kind}")
-                    data[kind] = _records(sheet.iter_rows(values_only=True))
-                elif sheet.title.strip() in ("系统参数", "network", "参数"):
-                    for row in sheet.iter_rows(values_only=True):
-                        if row and _cell(row[0]) is not None and len(row) > 1:
-                            data[str(row[0]).strip()] = _cell(row[1])
-        finally:
-            book.close()
-        check(data.get("buses"), "工作簿中没有母线工作表")
-        return data
+        return _read_workbook(path)
     check(False, "模型只接受 .json、.xlsx 或包含 CSV 的目录")
     return {}
 
