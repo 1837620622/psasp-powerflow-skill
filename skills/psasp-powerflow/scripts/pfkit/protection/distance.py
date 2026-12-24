@@ -30,10 +30,11 @@ def _transformer_limits(ctx, p, path, zl):
     zt = ctx.tr_ohm(dict(tr, uk_pct=path.uk), path.side)
     kb, loc = ctx.extreme(ratio, [path.bus], ["3ph"], mode_kind="min", elements=path.elements,
                           label=f"{p['id']}→{tr['id']} {path.label} {path.bus} 分支系数")
+    factor = ctx.k["krel_z2_transformer"]
     bound = zl + kb * zt
-    values = dict(Krel2=0.7, Kb_min=kb, Zt_ohm=zt)
+    values = dict(Krel2=factor, Kb_min=kb, Zt_ohm=zt)
     detail = f"Kb.min={kb:.3f}"
-    formula = "Zset2 = 0.7 × (ZL + Kb.min × Zt)"
+    formula = "Zset2 = Krel2T × (ZL + Kb.min × Zt)"
     # A third winding can supply the fault without passing the relay. Check
     # V1/I1 at this terminal against the actual mho circle in each common mode.
     phi = cmath.phase(ctx.line_ohm(p["line"])[0])
@@ -52,10 +53,10 @@ def _transformer_limits(ctx, p, path, zl):
             loc = dict(mode=mode, location=path.bus, type="3ph")
             values.update(Zm_limit_ohm=bound, R_ohm=z.real, X_ohm=z.imag)
             detail = f"{mode} 三相故障测量阻抗圆边界 {bound:.6g} Ω"
-            formula = "Zset2 = 0.7 × |Zm|² / Re(Zm × exp(−jφ))"
-    return dict(zset_ohm=0.7 * bound, partner=path.partner, partner_stage="LV",
+            formula = "Zset2 = Krel2T × |Zm|² / Re(Zm × exp(−jφ))"
+    return dict(zset_ohm=factor * bound, partner=path.partner, partner_stage="LV",
                 reference_where=loc, t_s=ctx.k["t_i1"],
-                basis=f"躲变压器 {tr['id']} {path.label} {path.bus}（{detail}，Krel=0.7）",
+                basis=f"躲变压器 {tr['id']} {path.label} {path.bus}（{detail}，Krel={factor:g}）",
                 formula=formula, values=values)
 
 

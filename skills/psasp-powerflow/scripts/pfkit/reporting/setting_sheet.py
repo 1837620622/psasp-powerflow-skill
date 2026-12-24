@@ -99,9 +99,11 @@ def _zone_two(stage, r, zl, rowmap, crow):
         return [v["Ksen_required"], zl, None, None, f"=D{r}*E{r}"]
     if kb is not None:
         if target == "LV" and v.get("Zt_ohm") is not None:
+            factor = (f"={_ref(crow, 'krel_z2_transformer')}" if "krel_z2_transformer" in crow
+                      else v.get("Krel2"))
             if "Zm_limit_ohm" in v:
-                return [v["Krel2"], zl, None, v["Zm_limit_ohm"], f"=D{r}*G{r}"]
-            return [0.7, zl, kb, v["Zt_ohm"], formula]
+                return [factor, zl, None, v["Zm_limit_ohm"], f"=D{r}*G{r}"]
+            return [factor, zl, kb, v["Zt_ohm"], formula]
         # Legacy revisions retained the pre-revision Kb. Never use it for the new partner.
         if partner and (target == "Z1" or stage.get("partner_stage") == "Z2"):
             source = f"=H{rowmap[partner, target]}" if (partner, target) in rowmap else v.get("Zref_ohm")
