@@ -406,12 +406,18 @@ def diff(left, right, atol=None):
                 changes.append(dict(table=name, id=k, field="removed" if k not in b else "added"))
                 continue
             flip = False
-            if name == "branches":
-                u, v = [(str(r[k]["i"]), str(r[k]["j"])) for r in (a, b)]
-                check(u == v or u == v[::-1], f"同编号支路 {k} 的端点不同")
-                flip = u != v
-                if flip:
-                    reversed_branches.append(k)
+            if name in ("branches", "shunts"):
+                for field, label in (("kind", "元件类型"), ("circuit", "回路号")):
+                    check(a[k].get(field) == b[k].get(field), f"同编号支路 {k} 的{label}不同")
+                u, v = [tuple("" if _blank(r[k].get(end)) else str(r[k][end]) for end in ("i", "j"))
+                        for r in (a, b)]
+                if name == "branches":
+                    check(all(u) and (u == v or u == v[::-1]), f"同编号支路 {k} 的端点不同或缺失")
+                    flip = u != v
+                    if flip:
+                        reversed_branches.append(k)
+                else:
+                    check(u == v and u[0] == u[1], f"同编号并联支路 {k} 的端点不同")
             for f in cols:
                 g = other_end.get(f, f) if flip else f
                 x, y = a[k].get(f), b[k].get(g)

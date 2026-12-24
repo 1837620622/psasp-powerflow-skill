@@ -288,6 +288,25 @@ class ExportChecks(unittest.TestCase):
         with self.assertRaises(Problem):
             audit.diff(self.r, other)
 
+    def test_matching_ids_cannot_mask_circuit_or_kind_changes(self):
+        self.r["branches"][0].update(kind="line", circuit=1)
+        for change in (dict(circuit=2), dict(kind="2W"), dict(kind=None), dict(circuit=None)):
+            other = copy.deepcopy(self.r)
+            other["branches"][0].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(Problem, "回路|类型"):
+                audit.diff(self.r, other)
+        other = copy.deepcopy(self.r)
+        other["branches"][0].update(i=2, j=1, pi=-50, qi=-8, pj=51, qj=7, circuit=2)
+        with self.assertRaisesRegex(Problem, "回路"):
+            audit.diff(self.r, other)
+
+    def test_matching_shunt_ids_cannot_hide_unrelated_buses(self):
+        self.r["shunts"] = [dict(id="S1", i="1", j="1", qi=4)]
+        other = copy.deepcopy(self.r)
+        other["shunts"][0].update(i="2", j="2")
+        with self.assertRaisesRegex(Problem, "端点"):
+            audit.diff(self.r, other)
+
     def test_native_id_changes_with_orientation(self):
         self.r["branches"][0].update(id="L1_2_1", circuit=1, kind="line")
         other = copy.deepcopy(self.r)
