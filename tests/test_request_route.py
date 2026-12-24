@@ -183,6 +183,7 @@ class TaskRouting(unittest.TestCase):
 
     def test_field_test_disables_explicitly_declined_capture(self):
         for request in ("PSASP实机测试，不要截图", "不要截屏，做实机测试", "实机验收，不截图",
+                        "PSASP实机测试，不要保存我的任何截图", "实机测试，不允许截取当前窗口",
                         "field test without screenshots", "field test, don't take a screenshot"):
             with self.subTest(request=request):
                 result = self.ask(request)
