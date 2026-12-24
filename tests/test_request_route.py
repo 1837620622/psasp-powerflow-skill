@@ -167,3 +167,16 @@ class TaskRouting(unittest.TestCase):
             with self.subTest(request=request):
                 result = self.ask(request)
                 self.assertFalse(any(step["action"] in ("prepare", "batch") for step in result["steps"]))
+
+    def test_negative_solver_request_beats_foreign_diagrams_and_results_words(self):
+        for request in ("不用重算，帮我看一下潮流计算结果", "帮我查一下潮流计算结果",
+                        "Do not rerun power flow. Just check the results.",
+                        "不要截图和重算", "暂时不想跑潮流计算", "只检查 N-1 工况是否已做",
+                        "PowSyBl IEEE14 只导出单线图，不要重算", "只读，PowSyBl IEEE14 导出单线图"):
+            with self.subTest(request=request):
+                result = self.ask(request)
+                self.assertFalse(result["requires_confirmation"])
+                self.assertFalse({s["action"] for s in result["steps"]} &
+                                 {"native", "bridge", "fieldtest", "batch", "prepare"})
+        self.assertEqual(self.ask("不要重新计算，先把当前接线图保存下来")["next_action"], "collect")
+        self.assertEqual(self.ask("PowSyBl IEEE14 导出单线图")["next_action"], "bridge")
