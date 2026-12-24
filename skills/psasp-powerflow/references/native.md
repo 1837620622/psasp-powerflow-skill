@@ -37,8 +37,8 @@ python scripts/pf.py import Temp --root "$HOME/PSASP-Work" --profile profile.jso
 | LF.L1 | 每条非空记录依次编号，前两列为母线名与基准 kV |
 | LF.L2、LF.L3 | 投运标志 1 或 0、I、J、回路号。负编号只用作变压器星点。线路第 14 列按 kA，变压器第 18 列按 MVA。缺失或非正不算负载率 |
 | LF.CAL | 支持首行两个数值标志 1,0，其他组合未确认。若次行前两列可拼成 14 位日期时间则核对文件时间 |
-| LFCAL.LIS、LFREPORT.LIS | 识别部分失败信息。前者支持三列序号、母线、最大失配 pu。含逗号的母线名需带引号。以数字序号和逗号开头的行若残缺或失配值无效，会停止采信这份轨迹，避免引用上一行的失配 |
-| LF.LP1 | 母线编号、电压幅值、相角 |
+| LFCAL.LIS、LFREPORT.LIS | 前者读取三列迭代号、母线、最大失配。后者支持牛顿法 T BUS. MAX(DVR,DVI) 表，记录最大电压修正量。检查连续编号、表尾、末次值和文件时间。多表、截断或两份末次记录冲突时先核对原始日志 |
+| LF.LP1 | 母线编号、电压幅值、相角。首行零号创建时间记录须与 LF.CAL 内部时间相差不超过五分钟。其他零号行仍报错 |
 | LF.LP2、LF.LP3 | I、J、回路号、Pi、Qi、Pj、Qj，必须与在运支路端点顺序和回路号一致。相同端点的并联元件单列 |
 | LF.LP5、LF.LP6 | 可选，依次为母线、Pg、Qg 和母线、负荷号、Pl、Ql。无记录保留 null。同母线多机未适配。若机组号插在 Pg 前，该布局不适用 |
 
@@ -103,3 +103,17 @@ python scripts/pf.py batch Temp --root "$HOME/PSASP-Work" --profile profile.json
 查看 summary.json 中的 status_counts、requested、completed 和 unexecuted，再看 rows.csv 的逐项状态。completed 包含已尝试的失败项。未执行项单列，不计作收敛。任何不收敛、解列、失败或未执行都会让整批 ok=false。
 
 单次 patch 要还原，用 `restore runs/PATCH --root "$HOME/PSASP-Work"`，查看 byte_identical 区分数值恢复与字节完全一致。
+
+## 双工况核对
+
+先在 PSASP 里确认作业，保留两份独立的原生结果目录。以下命令从技能目录执行。将工作区和两个相对目录换成实际位置。
+
+~~~bash
+python scripts/collect_drawings.py --root "$HOME/PSASP-Work" --drawings flow-pair --max-temp 大负荷/Temp --min-temp 小负荷/Temp --check-only
+~~~
+
+此步只读。核对两套作业名与编号、输入指纹、母线、回路、基准容量、成功标志、迭代记录和负荷大小。load_raw 是 LF.LP6 的有功合计，使用原始单位。两作业的单位须先核实一致。若接线不同或运行方式不适合直接比较，分别按单作业核对。
+
+需要收图时，把上面命令的 --check-only 换成 --format bmp 或 --format emf。收到就绪提示后，依次选中两套作业并核对潮流显示。使用 PSASP 的“文件 → 图形导出”分别保存到提示的两个新路径。若安装版本的菜单或格式不同，以本机帮助为准。按提示保存原文件，保留原有扩展名。
+
+收图程序不启动界面，不绘图。缺图、同一文件改名重复提交或收图期间作业变化都会提示异常。接收成功只证明文件收齐且通过基本检查，producer_verified 和 ready_for_delivery 仍为 false。交付前须核对软件来源、工况、数值、箭头及可读性。

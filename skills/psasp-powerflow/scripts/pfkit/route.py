@@ -67,7 +67,8 @@ def plan(path, task="inspect"):
         return read
     if task in ("capture", "export"):
         if app in GUI_APPLICATIONS and task == "export":
-            read.update(interface="native file export", next_action="collect")
+            read.update(interface="file receiver", next_action="collect", ready_for_delivery=False,
+                        native_export_required=True)
             read["needs"].append("先启动收图，再用对应软件原生导出到新文件。仅界面受阻时经授权操作")
         elif app in GUI_APPLICATIONS:
             key = GUI_APPLICATIONS[app][0]
@@ -140,7 +141,8 @@ def capture_export(path, dest, since_ns, seconds):
                     stream.write(blob)
                 check(digest(path) == digest(copy), "保存后文件已变化")
                 return dict(source="observed-export", file=copy.name, bytes=len(blob),
-                            sha256=digest(copy), verified_simulation=False, producer_verified=False)
+                            sha256=digest(copy), verified_simulation=False, producer_verified=False,
+                            ready_for_delivery=False)
             previous = current
         time.sleep(.35)
     raise Problem("没有收到新导出文件，检查软件的另存为对话框、路径和写入权限")

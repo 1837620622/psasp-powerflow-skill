@@ -242,6 +242,39 @@ def _iterations(log):
     return trace
 
 
+_REPORT_HEADER = re.compile(r"[^\S\r\n]*T\s+BUS\.\s+MAX\(DVR,DVI\)[^\S\r\n]*", re.I)
+
+
+def _has_report(data):
+    return any(_REPORT_HEADER.fullmatch(line) for line in _decode(data)[0].splitlines())
+
+
+def _report_iterations(log):
+    """只识别牛顿法的修正量表，避免把表后的平衡节点功率误读为失配。"""
+    rows = log.splitlines()
+    heads = [n for n, row in enumerate(rows) if _REPORT_HEADER.fullmatch(row)]
+    if not heads:
+        return []
+    check(len(heads) == 1, "LFREPORT.LIS 含多组迭代记录，需核对作业")
+    trace = []
+    for index in range(heads[0] + 1, len(rows)):
+        line = rows[index].strip()
+        if not line:
+            continue
+        if re.fullmatch(r"[-\s]+", line):
+            if trace:
+                return trace
+            continue
+        match = re.fullmatch(r"(\d{1,10})\s+(.+?)\s+(\S+)", line)
+        check(match and _NUMBER.fullmatch(match[3]),
+              f"LFREPORT.LIS 第 {index+1} 行无法核验失配记录")
+        step = int(match[1])
+        check(step == trace[-1]["iteration"] + 1 if trace else step in (0, 1),
+              f"LFREPORT.LIS 第 {index+1} 行迭代编号不连续")
+        trace.append(dict(iteration=step, bus=match[2], mismatch_pu=abs(number(match[3]))))
+    raise Problem("LFREPORT.LIS 迭代表未结束，可能未写完")
+
+
 def _solver_clock(rows):
     if len(rows) > 1 and len(rows[1]) >= 2:
         clock = "".join(rows[1][:2])
@@ -278,7 +311,7 @@ def _diagnose(data, files, max_age_h=168, *, age_as_warning=False):
         if not _has_text(data.get(k)):
             problems.append("缺失或空白结果 " + k)
     result_tags = [k for k in files if k in RESULTS and _has_text(data[k]) and
-                   k not in ("LFREPORT.LIS", "LF.LP7")]
+                   k != "LF.LP7" and (k != "LFREPORT.LIS" or _has_report(data[k]))]
     latest = max((m["mtime_ns"] for k, m in files.items() if k in INPUTS), default=0)
     now_ns = time.time_ns()
     expired = []
@@ -318,16 +351,21 @@ def _diagnose(data, files, max_age_h=168, *, age_as_warning=False):
             problems.append(f"{k} 声明解列，需核对作业")
         if _FAIL.search(log) or any(_NOT_CONVERGED.fullmatch(line.strip()) for line in log.splitlines()):
             problems.append(f"{k} 声明计算失败或未收敛")
-        if k == "LFCAL.LIS":
+        if k in ("LFCAL.LIS", "LFREPORT.LIS"):
             try:
-                trace = output["trace"] = _iterations(log)
+                trace = _iterations(log) if k == "LFCAL.LIS" else _report_iterations(log)
             except Problem as exc:
                 problems.append(str(exc))
                 continue
             if trace:
-                output["recurring_buses"] = dict(Counter(r["bus"] for r in trace).most_common(5))
+                if output["trace"] and output["trace"][-1] != trace[-1]:
+                    problems.append("LFCAL.LIS 和 LFREPORT.LIS 末次迭代不一致")
+                if not output["trace"]:
+                    output["trace"] = trace
+                    output["trace_source"] = k
+                    output["recurring_buses"] = dict(Counter(r["bus"] for r in trace).most_common(5))
                 if case and trace[-1]["mismatch_pu"] > case["tolerance_pu"]:
-                    problems.append("LFCAL.LIS 末次失配大于 LF.L0 容差")
+                    problems.append(f"{k} 末次失配大于 LF.L0 容差")
     if not output["trace"]:
         notes.append("无可识别的迭代序列，不能核对末次失配")
     if not case.get("case_name"):
@@ -369,7 +407,19 @@ def _parse_rows(data, case, *, power_tokens=None):
 
 def _voltage_rows(data, nodes):
     voltages = {}
-    for row in _rows(data, "LF.LP1"):
+    for index, row in enumerate(_rows(data, "LF.LP1")):
+        # 部分原生版本把创建时间写作首条 0 号说明记录，正常母线仍从 1 开始。
+        if index == 0 and row[0] == "0" and len(row) >= 2 and not any(row[2:]):
+            stamp = re.fullmatch(r"LF Result File Created on (\d{8}) at (\d\d:\d\d:\d\d)", row[1])
+            if stamp:
+                try:
+                    created = datetime.strptime(" ".join(stamp.groups()), "%Y%m%d %H:%M:%S")
+                    clock = _solver_clock(_rows(data, "LF.CAL"))
+                except ValueError as exc:
+                    raise Problem("LF.LP1 或 LF.CAL 的作业时间无效") from exc
+                check(clock and abs((clock - created).total_seconds()) <= 300,
+                      "LF.LP1 和 LF.CAL 的作业时间不一致")
+                continue
         n = _int(row[0])
         check(n in nodes, f"LF.LP1 引用了未知母线 {n}")
         check(n not in voltages, f"LF.LP1 母线重复 {n}")
@@ -509,7 +559,7 @@ def _read_result(data, files, profile):
     power_tokens = []
     nodes, voltages, lines = _parse_rows(data, case, power_tokens=power_tokens)
     notes, trace = state["warnings"], state["trace"]
-    check(trace or not profile.get("require_trace"), "要求迭代记录，但无法核验 LFCAL.LIS")
+    check(trace or not profile.get("require_trace"), "要求迭代记录，但无法核验 LFCAL.LIS 或 LFREPORT.LIS")
     if "expected_case" not in profile and "expected_input_hash" not in profile:
         notes.append("未指定预期作业或输入指纹，未独立验证作业身份")
     lower = number(profile.get("vmin", .9))
@@ -619,7 +669,7 @@ def read_raw(folder):
 def _read_raw(data, files):
     state = _diagnose(data, files)
     check(state["ok"], " | ".join(state["issues"]))
-    check(state["trace"], "没有可识别的 LFCAL.LIS 迭代记录")
+    check(state["trace"], "没有可识别的 LFCAL.LIS 或 LFREPORT.LIS 迭代记录")
     nodes, voltages, lines = _parse_rows(data, state["case"])
     buses = [dict(id=i, name=nodes[i][0], voltage_raw=v, angle_raw=a)
              for i, (v, a) in voltages.items()]

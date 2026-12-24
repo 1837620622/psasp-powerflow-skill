@@ -56,9 +56,12 @@ python -B -X utf8 scripts/pf.py route Job --root "$HOME/PSASP-Work" --request -
 
 按[保护整定流程](references/protection-workflow.md)核对输入和控制工况，字段见[模型与判据](references/protection.md)。独立计算和 PSASP 原生结果分开说明。保留不通过和未完成项，不放宽判据，不直接下发定值。
 
-## 图纸怎么交付
+## PSASP 原图交付强制规则
 
-尊重用户给的图框和图种。没有指定版式时，按拓扑和阅读场景自行选更清晰的表达，示例只作参考。双回线分开走线，密集图可总览配局部图，多个下级分别画曲线。交叠的量用线型、标记和图例区分，保留原坐标。交付前按最终尺寸查看渲染，检查母线连接、交叉点、图例、中文字体、单位、极性、裁切和遮挡，对照结果表抽查读数。涉及跳闸、越限或未通过的点逐个核对。正式原图保留来源，独立分析图单独标注。独立保护图默认白底黑线，区分母线与支路粗细，分段母线不要误连。不要生成仿软件界面。
+- 电气接线图、地理接线图和潮流分布图只交 PSASP 对应工程、作业直接导出的原文件。禁止用生成式图片、脚本绘图、人工描图、截图、拼接图或其他软件图替代。调整排版时修改可编辑的原生图，再从 PSASP 导出。
+- 先核对方案、负荷、作业名、收敛记录和单位。最大与最小负荷需各保留一套原始卡片，按[双工况核对](references/native.md#双工况核对)分开收图。逐图检查母线电压、双回线路、支路两端功率、箭头、负荷及分接头。核对图中数字、文字和裁切。
+- “收图成功”只表示已收到文件。collect 和 export 不会替你点菜单，也无法证明出图软件。未核实来源或缺图时标明缺项，不得宣布图纸交付完成。用户拒绝桌面操作时不启用窗口或截图工具。
+- 打包后另行解压，核对可编辑工程、单线图和两套作业。区分数据库读取、求解器复算、PSASP 图形界面复开和原图导出，逐项说明实际完成情况。
 
 ## 计算与交付
 
@@ -66,7 +69,7 @@ python -B -X utf8 scripts/pf.py route Job --root "$HOME/PSASP-Work" --request -
 - 运行 native、batch、bridge、fieldtest、scnative 前说明对象和影响，由用户本人在独立终端运行 `scripts/approve.py`。仅 `fieldtest` 也可由本人使用 Windows 实机脚本交互确认。代理不得执行确认脚本或代填随机串。`confirm` 仅表达执行意图。申请与执行的 `timeout`、工况及配置必须相同。确认只防误操作。见[本机单次确认](references/consent.md)。
 - 把改动前后值和理由给用户复核。`load_factors` 只按比例改 LF.L6 投运恒功率负荷，不调整发电。`n1` 和 `outages` 只开断 LF.L2 线路，不含变压器。同母线多机布局未适配。先 prepare，展示逐项计划和 `plan_hash`，用 `plan_run` 指向该计划。NOT_CONVERGED 或 ISLANDED 有明确证据才继续。核对 `status_counts`、`completed` 和 `unexecuted`，未执行不能算通过。见[原生计算与工况](references/native.md)。
 - [动态结果](references/dynamics.md)先查结构，核实成功码和单位后才确认。外部引擎只在用户点名时按[独立算例](references/bridges.md)运行，注明真实来源。
-- 正式图纸先让软件原生另存，截图仅说明当前画面。窗口写入默认关闭，只有缺接口、对话框独占或人工恢复时才经用户同意设置 `PSASP_ALLOW_UI=1` 和 `fallback_reason`。出现弹窗或超时先核实现场，避免重复点击。见[窗口](references/desktop.md)与[菜单](references/navigation.md)。
+- 截图仅用于排查。窗口写入默认关闭，只有缺接口、对话框独占或人工恢复时才经用户同意设置 `PSASP_ALLOW_UI=1` 和 `fallback_reason`。出现弹窗或超时先核实现场，避免重复点击。见[窗口](references/desktop.md)与[菜单](references/navigation.md)。
 - 用 `verify` 核验后交付。`truncated=true` 时检查 `truncated_tables`，按 `run`、`table`、`offset`、`limit` 分页至 `next_offset` 为空。无运行目录的即时检查需复核原始文件或本地完整接口，无法复核就注明只看到了摘要。CLI 退出码 0 表示本次检查通过，2 表示未通过，1 表示调用出错。封存只证明文件未变。交付时列出结论、版本依据、作业名、输入摘要、目录、数值方向和未核实项。
 
 ## 收尾

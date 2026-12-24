@@ -1,4 +1,5 @@
 """Static parsing fixtures only. Never launch a substitute engine."""
+from datetime import datetime, timedelta
 import math
 import os
 import sys
@@ -55,6 +56,51 @@ class TestNative(unittest.TestCase):
         for p in self.src.iterdir():
             if p.name in native.RESULTS:
                 p.touch()
+
+    def test_report_trace_and_leading_result_time(self):
+        (self.src / "LFCAL.LIS").unlink()
+        now = datetime.now()
+        header = now.strftime("0,'LF Result File Created on %Y%m%d at %H:%M:%S',\n")
+        self.set_cards({"LF.CAL": now.strftime("1,0,\n%Y%m%d,%H%M%S,\n"),
+                        "LF.LP1": header + _cards()["LF.LP1"],
+                        "LFREPORT.LIS": " T BUS. MAX(DVR,DVI)\n --- ---- ---\n"
+                                        "0 北站 0.02\n1 南 站 7D-5\n-------\nSlack Bus P Q\n"})
+        state = native.inspect_temp(self.src)
+        self.assertTrue(state["ok"], state)
+        self.assertEqual(state["trace_source"], "LFREPORT.LIS")
+        self.assertEqual(state["trace"][-1]["bus"], "南 站")
+        self.assertEqual(len(self.read()["buses"]), 2)
+        self.assertEqual(len(native.read_raw(self.src)["buses"]), 2)
+        later = (now + timedelta(minutes=6)).strftime("1,0,\n%Y%m%d,%H%M%S,\n")
+        self.set_cards({"LF.CAL": later})
+        with self.assertRaisesRegex(Problem, "作业时间"):
+            self.read()
+
+    def test_report_conflicts_partial_and_stale(self):
+        report = " T BUS. MAX(DVR,DVI)\n--- ---- ----\n0 北站 1D-6\n--------\n"
+        self.set_cards({"LFREPORT.LIS": report})
+        self.assertFalse(native.inspect_temp(self.src)["ok"])
+        (self.src / "LFCAL.LIS").unlink()
+        for text in (report + report, report.split("--------")[0], report.replace("1D-6", "NaN"),
+                     report.replace("1D-6", "0.3"), report.replace("0 北站", "2 北站"),
+                     report.replace("--------", "2 南站 0.0\n--------")):
+            with self.subTest(text=text):
+                self.set_cards({"LFREPORT.LIS": text})
+                self.assertFalse(native.inspect_temp(self.src)["ok"])
+                with self.assertRaises(Problem):
+                    self.read()
+        self.set_cards({"LFREPORT.LIS": report})
+        stamp = (self.src / "LF.L1").stat().st_mtime - 10
+        os.utime(self.src / "LFREPORT.LIS", (stamp, stamp))
+        self.assertFalse(native.inspect_temp(self.src)["ok"])
+
+    def test_result_time_never_hides_a_bus(self):
+        stamp = datetime.now().strftime("0,'LF Result File Created on %Y%m%d at %H:%M:%S',\n")
+        for card in (stamp + _cards()["LF.LP1"], "0,'任意文本',\n" + _cards()["LF.LP1"],
+                     _cards()["LF.LP1"] + stamp):
+            self.set_cards({"LF.LP1": card})
+            with self.assertRaises(Problem):
+                self.read()
 
     def test_nominal_and_evidence(self):
         s = native.inspect_temp(self.src)

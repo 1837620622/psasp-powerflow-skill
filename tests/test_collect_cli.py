@@ -29,6 +29,34 @@ class CollectLauncher(unittest.TestCase):
         self.env = dict(os.environ, PSASP_WORKSPACE=str(self.work), PSASP_NONINTERACTIVE="1",
                         LOCALAPPDATA=str(self.work.parent / "本地缓存"))
 
+    def test_flow_pair_preflight_rejects_mixups_and_missing_results(self):
+        from test_native import _cards, _write
+        for index, folder in enumerate(("高", "低")):
+            work = self.work / folder
+            work.mkdir(parents=True)
+            for name, text in _cards().items():
+                if index and name == "LF.L0":
+                    text = text.replace("冬季,方式", "春季")
+                if index and name in ("LF.L6", "LF.LP6"):
+                    text = text.replace(".50", ".30")
+                _write(work, name, text)
+        args = ["--root", str(self.work), "--drawings", "flow-pair", "--check-only",
+                "--non-interactive", "--max-temp", "高", "--min-temp", "低"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(args), 0)
+        info = json.loads(out.getvalue())
+        self.assertFalse(info["ready_for_delivery"])
+        self.assertFalse(info["producer_verified"])
+        self.assertEqual([row["load_raw"] for row in info["expected_cases"]], [.5, .3])
+        for cases in (("高", "高"), ("低", "高"), ("高", "../低")):
+            with self.subTest(cases=cases), self.assertRaises(ValueError):
+                cli.inspect_pair(self.work, *cases)
+        (self.work / "低/LF.LP6").unlink()
+        with self.assertRaises(ValueError):
+            cli.inspect_pair(self.work, "高", "低")
+        self.assertEqual(len(list(self.work.iterdir())), 2)
+
     def test_release_paths_and_cmd(self):
         for path in (CMD, SCRIPT, Path(__file__).resolve()):
             validate(path.relative_to(ROOT).as_posix(), path.read_bytes())

@@ -52,6 +52,19 @@ class DeliveryChecks(unittest.TestCase):
         self.assertFalse(result["verified_simulation"])
         return result
 
+    def test_pair_cannot_pass_with_a_renamed_copy(self):
+        names = ["最大负荷潮流分布图.svg", "最小负荷潮流分布图.svg"]
+
+        def send(body):
+            for name in names:
+                (self.root / name).write_bytes(body)
+
+        receipt = self.watch(names, send)
+        self.assertFalse(receipt["ok"])
+        self.assertFalse(receipt["ready_for_delivery"])
+        self.assertFalse(receipt["timed_out"])
+        self.assertTrue(any("完全相同" in w for w in receipt["warnings"]))
+
     def test_original_bytes_and_duplicate_detection(self):
         names = ["另存 图纸/当前图.svg", "再次导出.svg"]
 

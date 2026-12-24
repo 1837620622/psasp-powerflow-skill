@@ -52,6 +52,17 @@ class TaskRouting(unittest.TestCase):
         self.assertIn("psasp_audit_export", {x["tool"] for x in r["steps"]})
         self.assertFalse(r["requires_confirmation"])
 
+    def test_flow_pair_requires_native_exports(self):
+        for text in ("最大负荷和最小负荷的潮流分布图", "不需要电脑操作，先截图，再导出最大、最小负荷潮流图"):
+            result = self.ask(text)
+            self.assertEqual(result["drawing_cases"], ["最大负荷", "最小负荷"])
+            self.assertTrue(result["native_export_required"])
+            self.assertFalse(result["ready_for_delivery"])
+            self.assertEqual([s["action"] for s in result["steps"]], ["collect"])
+        self.assertEqual(self.ask("只要最大负荷潮流图，不要最小负荷")["drawing_cases"], ["最大负荷"])
+        self.assertFalse(self.ask("不要操作桌面，截图")["steps"])
+        self.assertFalse(self.ask("计算最大负荷和最小负荷的潮流，导出潮流图")["steps"])
+
     def test_line_outage_uses_prepare_not_gui(self):
         r = self.ask("给这份工程做线路 N−1 分析，再导出潮流分布图")
         self.assertEqual([s["action"] for s in r["steps"]], ["prepare", "batch", "collect"])

@@ -237,8 +237,12 @@ def collect(root: Path, dest: Path, options: dict) -> dict:
     records = [done.get(name, dict(requested=name, status="missing",
                                    reason=reasons.get(name, "尚未收到"))) for name in paths]
     table(dest / "index.csv", records)
-    receipt = dict(source="observed-exports", ok=not missing, timed_out=bool(missing),
-                   producer_verified=False, verified_simulation=False,
+    pair = {path.stem for path in paths.values()} == {"最大负荷潮流分布图", "最小负荷潮流分布图"}
+    repeated = pair and len(duplicate) != len(done)
+    if repeated:
+        warnings.append("最大、最小负荷图内容完全相同，请检查是否切换了作业并重新导出")
+    receipt = dict(source="observed-exports", ok=not missing and not repeated, timed_out=bool(missing),
+                   producer_verified=False, verified_simulation=False, ready_for_delivery=False,
                    count=len(done), requested=len(paths), bytes=total,
                    received=[done[name] for name in paths if name in done], missing=missing,
                    reasons={k: reasons.get(k, "尚未收到") for k in missing}, warnings=warnings,
