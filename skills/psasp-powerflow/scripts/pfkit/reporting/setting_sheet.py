@@ -65,6 +65,11 @@ def _current_row(pid, s, keys, rowmap, crow):
         if phase and target == "LV" and "Ik_lv_max_ka" in values:
             bus = (s.get("reference_where") or {}).get("location", "")
             return f"={_ref(crow, k1)}", values["Ik_lv_max_ka"], f"变压器对侧 {bus} 故障时本侧最大电流", product
+        if not partner and phase and values.get("Ksen_required") and "Ik2_min_ka" in values and (pid, first) in rowmap:
+            own = rowmap[pid, first]
+            return (values["Ksen_required"], values["Ik2_min_ka"], "末端最小两相短路电流除以灵敏系数，上限为本线Ⅰ段",
+                    _minimum(f"E{r}/D{r}", f"G{own}"))
+        # Historical runs store the previous calculation inputs. Reproduce them only for old workbooks.
         if not partner and phase and "Ik_max_ka" in values:
             return f"={_ref(crow, k2)}*{_ref(crow, k1)}", values["Ik_max_ka"], "按末端三相短路假设下级Ⅰ段", product
         if not partner and (pid, first) in rowmap:
@@ -90,10 +95,12 @@ def _zone_two(stage, r, zl, rowmap, crow):
     target = _partner_stage(stage, "Z1", "Z2")
     kb = v.get("Kb_min")
     formula = f"=D{r}*(E{r}+F{r}*G{r})"
-    if not partner and v.get("Ksen_required"):
+    if target is None and not partner and v.get("Ksen_required"):
         return [v["Ksen_required"], zl, None, None, f"=D{r}*E{r}"]
     if kb is not None:
         if target == "LV" and v.get("Zt_ohm") is not None:
+            if "Zm_limit_ohm" in v:
+                return [v["Krel2"], zl, None, v["Zm_limit_ohm"], f"=D{r}*G{r}"]
             return [0.7, zl, kb, v["Zt_ohm"], formula]
         # Legacy revisions retained the pre-revision Kb. Never use it for the new partner.
         if partner and (target == "Z1" or stage.get("partner_stage") == "Z2"):
@@ -312,6 +319,8 @@ def setting_rows(setting):
                 if isinstance(ct, dict):
                     ct = ct.get("text") or ct.get("ratio")
                 failed = [c["name"] for c in s.get("checks", []) if c.get("ok") is False]
+                if s.get("incomplete"):
+                    failed.append(s["incomplete"])
                 rows.append(dict(protection=e["id"], location=where, at=e.get("at"), kind=block["name"],
                                  stage=s["stage"], primary=pri, unit=unit, secondary=sec, sec_unit=sunit,
                                  t_s=s.get("t_s"), ct=ct, note=_note(block, s), t2_s=s.get("t2_s"),

@@ -84,23 +84,31 @@ class WorkbookInputs(unittest.TestCase):
         self.assertEqual(data["PT1"]["transformer"]["ct_hv"], "300/5")
 
 
-class WeakHypotheticalRelay(unittest.TestCase):
+class WeakTerminalRelay(unittest.TestCase):
+    def setUp(self):
+        from test_relay_feeders import network
+        raw = network()
+        raw["transformers"] = []
+        raw["buses"].pop()
+        self.ctx = Context(normalize(raw), Coefficients())
+        self.p = self.ctx.prot["P1"]
+
     def test_no_reference_from_tiny_or_zero_end_current(self):
         from pfkit.protection.context import NoAvailableFault
-        ctx, p, _ = feeders()
+        ctx, p = self.ctx, self.p
         for current in (0, 4.69e-15, 0.000999):
             with self.subTest(current=current), patch.object(ctx, "extreme", return_value=(current, {})), \
                     self.assertRaisesRegex(NoAvailableFault, "P1.*Ⅱ段.*弱馈"):
                 overcurrent.stage2(ctx, p, {})
 
-    def test_non_weak_hypothetical_reference_keeps_location(self):
-        ctx, p, _ = feeders()
-        loc = dict(location="B", type="3ph")
-        with patch.object(ctx, "extreme", return_value=(0.001, loc)):
+    def test_terminal_cap_and_two_phase_reference(self):
+        ctx, p = self.ctx, self.p
+        loc = dict(location="B2", type="2ph")
+        with patch.object(ctx, "extreme", return_value=(0.001, {})), patch.object(ctx, "end_min", return_value=(1, loc)):
             stage = overcurrent.stage2(ctx, p, {})[0]
         self.assertIsNone(stage["partner_stage"])
         self.assertEqual(stage["reference_where"], loc)
-        self.assertAlmostEqual(stage["iset_ka"], 0.001 * 1.3 * 1.1)
+        self.assertAlmostEqual(stage["iset_ka"], 0.001 * 1.3)
 
 
 class FilteredReports(unittest.TestCase):

@@ -159,6 +159,9 @@ def run(model, options=None):
             if not isinstance(block, dict):
                 continue
             for item in ([block] if block.get("skipped") else block.get("stages", [])):
+                if item.get("incomplete"):
+                    incomplete.append(dict(id=entry["id"], status="INCOMPLETE", stage=item["stage"],
+                                           kind=block["name"], reason=item["incomplete"]))
                 if item.get("skipped"):
                     incomplete.append(dict(id=entry["id"], status=item.get("status", "INCOMPLETE"),
                                            stage=item.get("stage", ""), kind=block.get("name"),

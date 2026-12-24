@@ -5,7 +5,7 @@ import cmath
 import math
 
 from ..verification.sensitivity import judge
-from .context import NoAvailableFault
+from . import simulation
 
 
 def _kb(ctx, p, q, frac, kind):
@@ -20,45 +20,59 @@ def _kb(ctx, p, q, frac, kind):
     return value, where
 
 
-def _transformer_limits(ctx, p, q, zl):
-    tr = ctx.transformers[q["transformer"]]
+def _transformer_limits(ctx, p, path, zl):
+    tr = path.transformer
 
     def ratio(r):
         ip = ctx.through(p, r)
-        return ctx.tr_side(tr, r, "hv") / ip if ip > 1e-9 else None
+        return ctx.tr_side(tr, r, path.side) / ip if ip > 1e-9 else None
 
-    # Pair the impedance and the infeed factor for the SAME winding and fault.
-    limits = []
-    for bus in ctx.far_buses(tr):
-        mv = bus == tr.get("mv")
-        side = "中压侧" if mv else "低压侧"
-        uk = tr.get("uk_hm_pct" if mv else "uk_hl_pct", tr["uk_pct"])
-        zt = ctx.tr_ohm(dict(tr, uk_pct=uk), "hv")
-        try:
-            kb, loc = ctx.extreme(ratio, [bus], ["3ph"], mode_kind="min", elements=[p["line"], tr["id"]],
-                                  label=f"{p['id']}→{tr['id']} {side} {bus} 分支系数")
-        except NoAvailableFault:
+    zt = ctx.tr_ohm(dict(tr, uk_pct=path.uk), path.side)
+    kb, loc = ctx.extreme(ratio, [path.bus], ["3ph"], mode_kind="min", elements=path.elements,
+                          label=f"{p['id']}→{tr['id']} {path.label} {path.bus} 分支系数")
+    bound = zl + kb * zt
+    values = dict(Krel2=0.7, Kb_min=kb, Zt_ohm=zt)
+    detail = f"Kb.min={kb:.3f}"
+    formula = "Zset2 = 0.7 × (ZL + Kb.min × Zt)"
+    # A third winding can supply the fault without passing the relay. Check
+    # V1/I1 at this terminal against the actual mho circle in each common mode.
+    phi = cmath.phase(ctx.line_ohm(p["line"])[0])
+    for mode in ctx.modes_with(path.elements):
+        if not ctx.study.energized(mode, path.bus):
             continue
-        limits.append(dict(zset_ohm=0.7 * (zl + kb * zt), partner=q["id"], partner_stage="LV",
-                           reference_where=loc, t_s=ctx.k["t_i1"],
-                           basis=f"躲变压器 {tr['id']} {side} {bus}（Kb.min={kb:.3f}，Krel=0.7）",
-                           formula="Zset2 = 0.7 × (ZL + Kb.min × Zt)",
-                           values=dict(Krel2=0.7, Kb_min=kb, Zt_ohm=zt)))
-    if not limits:
-        raise NoAvailableFault(f"{p['id']}→{tr['id']} 无可用的变压器对侧分支系数")
-    return limits
+        net, _ = ctx.study.network(mode)
+        fault = ctx.fault(mode, path.bus, "3ph", keep_complex=True)
+        m = simulation._measure(net, fault, p, 0j, "3ph", math.degrees(phi))
+        if not m or not m["forward"] or not m["zm"] or m["i_ka"] < simulation.PICKUP_KA:
+            continue
+        z = m["zm"][0]
+        projection = (z * cmath.rect(1, -phi)).real
+        if projection > 0 and abs(z)**2 / projection < bound:
+            bound = abs(z)**2 / projection
+            loc = dict(mode=mode, location=path.bus, type="3ph")
+            values.update(Zm_limit_ohm=bound, R_ohm=z.real, X_ohm=z.imag)
+            detail = f"{mode} 三相故障测量阻抗圆边界 {bound:.6g} Ω"
+            formula = "Zset2 = 0.7 × |Zm|² / Re(Zm × exp(−jφ))"
+    return dict(zset_ohm=0.7 * bound, partner=path.partner, partner_stage="LV",
+                reference_where=loc, t_s=ctx.k["t_i1"],
+                basis=f"躲变压器 {tr['id']} {path.label} {path.bus}（{detail}，Krel=0.7）",
+                formula=formula, values=values)
 
 
 def _zone_two(ctx, p, down, zl):
     k = ctx.k
     need = k.required("ksen_z2", ctx.length(p))
+    missing = ctx.missing_feeders(p, down, "distance")
+    if missing:
+        return dict(stage="距离Ⅱ段", key="Z2", skipped=True, status="INCOMPLETE", checks=[],
+                    reason=f"线路 {'、'.join(missing)} 缺少可用下级距离Ⅰ段，配合未完成"), None
     lines, fixed = [], []
     for q in ctx.downstream(p):
         res = down.get(q["id"], {}).get("distance")
         if q.get("line") and res:
             lines.append((q, res["stages"]))
-        elif q.get("transformer"):
-            fixed.extend(_transformer_limits(ctx, p, q, zl))
+    for path in ctx.transformer_paths(p):
+        fixed.append(_transformer_limits(ctx, p, path, zl))
 
     def pick(changed):
         candidates = list(fixed)
@@ -119,7 +133,7 @@ def setting(ctx, p, down):
               checks=[dict(name="保护范围", value=k["krel_z1"], required="<1.0", ok=k["krel_z1"] < 1.0,
                            basis="Ⅰ段不伸出本线路")])
     s2, revision = _zone_two(ctx, p, down, zl)
-    t2 = s2["t_s"]
+    t2 = s2.get("t_s", k["t_i1"] + k["dt"])
     il = p.get("max_load_a")
     stages = [s1, s2]
     if il:
@@ -151,7 +165,10 @@ def setting(ctx, p, down):
         if not s.get("skipped"):
             s["zset_sec_ohm"] = sec(s["zset_ohm"])
     swing = _swing_block(ctx, p, stages)
-    ok = all(c["ok"] for s in stages for c in s.get("checks", []))
+    gap = ctx.backup_gap(p)
+    if gap:
+        stages[2]["incomplete"] = gap
+    ok = not gap and not s2.get("skipped") and all(c["ok"] for s in stages for c in s.get("checks", []))
     notes = [swing] + [f"零序补偿系数 K = (Z0 − Z1)/(3Z1) = {abs(kn):.3f}∠{math.degrees(cmath.phase(kn)):.1f}°，接地距离共用各段定值",
              f"灵敏角取线路阻抗角 {phi:.1f}°"]
     other, _ = ctx.partner(p["line"])
@@ -159,9 +176,12 @@ def setting(ctx, p, down):
         notes.append(f"与 {other} 有零序互感，接地距离测量阻抗会随平行线电流偏移，Ⅰ段可靠系数宜取小值并按现场整定原则复核")
     if pt_assumed:
         notes.append(f"未给 PT 变比，按 {ctx.buses[p['at']]['un_kv']:g}/0.1 kV 换算二次值")
+    suggestions = [reason for reason in (gap, s2.get("reason")) if reason]
+    if not ok and not suggestions:
+        suggestions.append("距离保护灵敏度不足，复核分支系数或改用纵联保护，保留不通过结论")
     return dict(type="distance", name="距离保护", stages=stages, revisions=[revision] if revision else [],
                 ok=ok, pt_ratio=pt, pt_assumed=pt_assumed, k0=dict(mag=abs(kn), deg=math.degrees(cmath.phase(kn))), line_angle_deg=phi,
-                notes=notes, suggestions=[] if ok else ["距离保护灵敏度不足，复核分支系数或改用纵联保护，保留不通过结论"])
+                notes=notes, suggestions=suggestions)
 
 
 # DL/T 584-2017 7.1.8: zone time above which no swing blocking is used, and the single-source rule.
