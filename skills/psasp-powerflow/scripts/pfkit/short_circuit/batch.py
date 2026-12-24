@@ -42,7 +42,8 @@ class Study:
 
     def __init__(self, model, *, prefault_v=1.0, include_charging=False):
         self.model = model
-        self.prefault_v = prefault_v
+        self.prefault_v = F.prefault_voltage(prefault_v)
+        check(isinstance(include_charging, bool), "include_charging 必须为布尔值")
         self.include_charging = include_charging
         self.modes = {m["name"]: m for m in model["modes"]}
         self._nets = {}
@@ -84,8 +85,10 @@ def run(model, options):
     allowed = {"modes", "types", "buses", "lines", "positions", "zf_ohm", "prefault_v", "include_charging",
                "voltages"}
     check(set(opt) <= allowed, f"短路计算选项只接受 {sorted(allowed)}")
-    study = Study(model, prefault_v=number(opt.get("prefault_v", 1.0)),
-                  include_charging=bool(opt.get("include_charging", False)))
+    record_voltages = opt.get("voltages", True)
+    check(isinstance(record_voltages, bool), "voltages 必须为布尔值")
+    study = Study(model, prefault_v=opt.get("prefault_v", 1.0),
+                  include_charging=opt.get("include_charging", False))
     modes = opt.get("modes") or [m["name"] for m in model["modes"]]
     for m in modes:
         study.mode(m)
@@ -102,7 +105,7 @@ def run(model, options):
             if 0 < frac < 1:
                 locations.append(f"{x['id']}@{frac * 100:g}%")
     zfs = opt.get("zf_ohm", 0.0)
-    zfs = [number(z) for z in (zfs if isinstance(zfs, list) else [zfs])]
+    zfs = [F.fault_resistance(z) for z in (zfs if isinstance(zfs, list) else [zfs])]
     check(len(modes) * len(locations) * len(types) * len(zfs) <= 20000, "单次短路批量不超过 20000 项")
     faults, branches, voltages, skipped = [], [], [], []
     for mode in modes:
@@ -131,7 +134,7 @@ def run(model, options):
                                              ib_ka=br["ib_ka"], ic_ka=br["ic_ka"], i1_ka=br["i1_ka"],
                                              i2_ka=br["i2_ka"], i3i0_ka=br["i3i0_ka"],
                                              i_to_j=br["direction_i_to_j"]))
-                    if opt.get("voltages", True):
+                    if record_voltages:
                         for name, v in r["voltages"].items():
                             voltages.append(dict(key=key, bus=name, va=v["va"], vb=v["vb"], vc=v["vc"],
                                                  v1=v["v1"], v2=v["v2"], v0=v["v0"]))
