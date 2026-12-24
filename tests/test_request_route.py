@@ -189,3 +189,19 @@ class TaskRouting(unittest.TestCase):
                 self.assertEqual([s["action"] for s in result["steps"]], ["fieldtest"])
                 self.assertIs(result["steps"][0]["arguments"]["capture"], False)
                 self.assertTrue(result["requires_confirmation"])
+
+    def test_explicit_capture_first_preserves_the_remaining_request(self):
+        for request, expected in (
+            ("PSASP不收敛，先截图", ["capture", "diagnose"]),
+            ("帮我排查导出全零，先截图保存，再检查", ["capture", "snapshot", "import", "audit"]),
+            ("先截屏，再做 N-1 线路开断", ["capture", "prepare", "batch"]),
+            ("先截图，然后做一次潮流计算", ["capture", "native"]),
+            ("PSASP 别重算，先留图", ["capture", "diagnose"]),
+            ("先截图，但不要做 N-1，只查不收敛", ["capture", "diagnose"]),
+            ("请不要先截图，查一下导出全零", ["snapshot", "import", "audit"]),
+        ):
+            with self.subTest(request=request):
+                result = self.ask(request)
+                self.assertEqual([s["action"] for s in result["steps"]], expected)
+                self.assertEqual(result["next_action"], expected[0])
+                self.assertEqual(result["requires_confirmation"], "native" in expected or "batch" in expected)
