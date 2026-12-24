@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "psasp-p
 from pfkit.common import Problem, digest, load, verify
 from pfkit.service import Service
 from pfkit.short_circuit import native_sc, parser
+from pfkit.verification import comparison
 
 
 class RawEvidence(unittest.TestCase):
@@ -124,3 +125,49 @@ class ImportRows(unittest.TestCase):
         rows = parser.read(file, dict(self.mapping, sheet=book.active.title))
         self.assertFalse(rows["ok"])
         self.assertEqual([r["location"] for r in rows["faults"]], ["A"])
+
+
+class CompareRows(unittest.TestCase):
+    def setUp(self):
+        self.row = dict(mode="大", location="甲", type="3ph", fault_ka=1.0)
+        self.theory = dict(source="theory-python", faults=[self.row])
+        self.native = dict(source="psasp-sc-import", faults=[self.row])
+
+    def test_problem_rows_cannot_disappear_behind_matching_values(self):
+        for extra in (dict(problems=["第 3 行 电流缺失"]), dict(faults=[self.row, dict(self.row, location="乙")])):
+            with self.subTest(extra=extra):
+                result = comparison.compare(self.theory, self.native | extra)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["passed"], 1)
+                self.assertTrue(result["missing"] or result["problems"])
+
+    def test_duplicate_fault_key_does_not_overwrite_or_count_twice(self):
+        for side in ("native", "theory"):
+            with self.subTest(side=side):
+                duplicate = dict(faults=[self.row, self.row])
+                a = self.theory | duplicate if side == "theory" else self.theory
+                b = self.native | duplicate if side == "native" else self.native
+                with self.assertRaisesRegex(Problem, "重复"):
+                    comparison.compare(a, b)
+
+    def test_checks_mapped_currents_and_unsigned_absolute_error(self):
+        a = dict(self.theory, faults=[dict(self.row, ia_ka=1)])
+        b = dict(self.native, faults=[dict(self.row, ia_ka=2)])
+        out = comparison.compare(a, b)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["worst"]["quantity"], "ia_ka")
+        self.assertEqual(out["worst"]["abs_diff"], 1.0)
+
+    def test_coverage_is_explicit_for_subset_of_theory(self):
+        a = dict(self.theory, faults=[self.row, dict(self.row, location="乙")])
+        out = comparison.compare(a, self.native)
+        self.assertEqual(out["unchecked_theory_count"], 1)
+        self.assertEqual(out["matched_fault_count"], 1)
+        self.assertTrue(out["ok"])
+
+    def test_ambiguous_mode_returns_missing_without_cross_matching(self):
+        a = dict(self.theory, faults=[self.row, dict(self.row, mode="小")])
+        b = dict(self.native, faults=[self.row, dict(self.row, mode=None)])
+        out = comparison.compare(a, b)
+        self.assertEqual(len(out["missing"]), 1)
+        self.assertFalse(out["ok"])
