@@ -191,6 +191,51 @@ class ExportChecks(unittest.TestCase):
         self.assertTrue(audit.audit_export(
             p, self.r, dict(table="branches", sheet="Branches", columns={"pi": "pi"}))["ok"])
 
+    def test_diff_default_absolute_tolerances_and_missing_values(self):
+        self.r["shunts"] = [dict(id="S1", qi=1)]
+        other = copy.deepcopy(self.r)
+        other["buses"][0]["vm"] += 1e-11
+        other["branches"][0]["qi"] -= 2e-7
+        other["shunts"][0]["qi"] += 1e-8
+        comparison = audit.diff(self.r, other)
+        self.assertEqual(comparison["changed"], 0)
+        self.assertEqual(comparison["atol"]["vm"], 1e-9)
+        self.assertEqual(comparison["atol"]["qi"], 1e-6)
+        other["branches"][0]["load_pct"] = 0
+        difference = audit.diff(self.r, other)["differences"]
+        self.assertEqual(len(difference), 1)
+        self.assertEqual(difference[0]["field"], "load_pct")
+        self.assertIsNone(difference[0]["delta"])
+
+    def test_diff_absolute_limits_are_per_field_and_per_call(self):
+        self.r["buses"][0].update(vm=1, pd=1e9)
+        other = copy.deepcopy(self.r)
+        other["buses"][0].update(vm=1.001, pd=1e9 + .0001)
+        limits = {"vm": .001}
+        report = audit.diff(self.r, other, atol=limits)
+        self.assertEqual(limits, {"vm": .001})
+        self.assertEqual([d["field"] for d in report["differences"]], ["pd"])
+        self.assertEqual(report["atol"]["vm"], .001)
+        report["atol"]["pd"] = 1
+        self.assertEqual(audit.diff(self.r, other)["changed"], 2)
+        other["buses"][0]["vm"] = 1.00000000001
+        self.assertEqual(audit.diff(self.r, other, atol={"vm": 0})["changed"], 2)
+
+    def test_diff_reversed_branch_uses_left_field_limit(self):
+        other = copy.deepcopy(self.r)
+        other["branches"][0].update(i=2, j=1, pi=-50, qi=-8, pj=51.01, qj=7)
+        self.assertEqual(audit.diff(self.r, other, atol={"pi": .01})["changed"], 0)
+        self.assertEqual(audit.diff(self.r, other, atol={"pj": .01})["changed"], 1)
+
+    def test_diff_rejects_invalid_limits_and_nonfinite_input(self):
+        for setting in ([], 0, {"unknown": 1}, {"vm": -1}, {"vm": "1"}, {"vm": True},
+                        {"vm": float("nan")}, {"vm": float("inf")}):
+            with self.subTest(atol=setting), self.assertRaises(Problem):
+                audit.diff(self.r, self.r, atol=setting)
+        self.r["buses"][0]["vm"] = float("inf")
+        with self.assertRaises(Problem):
+            audit.diff(self.r, self.r)
+
     def test_diff_reversed_endpoints(self):
         other = copy.deepcopy(self.r)
         b = other["branches"][0]

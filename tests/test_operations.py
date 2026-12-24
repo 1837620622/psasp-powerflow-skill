@@ -196,6 +196,8 @@ class TestOperations(unittest.TestCase):
         self.assertEqual(report["status"], "ALL_ZERO")
         other = self.call("import", "Temp", profile="units.json")
         self.assertEqual(self.call("diff", run, other=other["run"])["changed"], 0)
+        result = self.call("diff", run, other=other["run"], options={"atol": {"vm": 1e-8}})
+        self.assertEqual(result["atol"]["vm"], 1e-8)
         (folder / "result.json").write_text("{}")
         with self.assertRaises(Problem):
             self.call("diff", run, other=other["run"])
