@@ -182,3 +182,28 @@ class LauncherGrant(unittest.TestCase):
         self.job = self.service.root / "实例/Temp"
         self.invoke("--confirm", "--no-capture")
         self.opened.assert_called_once()
+
+    def test_no_direct_field_launch_without_verified_request(self):
+        from pfkit.common import Problem
+        from pfkit.fieldlog import Journal
+        journal = Journal(self.service.root)
+        with patch.object(native, "run_unscaled", side_effect=RuntimeError("stop")) as boundary, \
+                self.assertRaises(Problem):
+            self.real_execute(journal, self.job, capture_window=False)
+        boundary.assert_not_called()
+
+    def test_engine_change_during_capture_blocks_launch_after_consuming_once(self):
+        def change_engine(journal, label, *args):
+            if label == "before":
+                self.exe.write_bytes(b"replaced after local review")
+            return None
+
+        self.choice["gui"] = str(self.exe)
+        with patch.object(field, "execute", self.real_execute), \
+                patch.object(field, "capture", side_effect=change_engine) as images, \
+                patch.object(native, "run_unscaled", side_effect=RuntimeError("stop")) as boundary:
+            self.invoke()
+            self.read.assert_called_once()
+            self.assertTrue(images.called)
+            boundary.assert_not_called()
+            self.assertFalse(list((self.home / ".psasp-powerflow-consent").glob("*.json")))
