@@ -44,6 +44,7 @@ class BootstrapTests(unittest.TestCase):
             launcher = venv / "bin/python"
             launcher.parent.mkdir(parents=True)
             (venv / "pyvenv.cfg").touch()
+            (venv.parent / "install-check.json").write_text('{"ok": true}', encoding="utf-8")
             # Record the installer invocation without running pip or changing a client.
             launcher.write_text(
                 '#!/bin/sh\ncase "$1" in\n'
@@ -62,6 +63,7 @@ class BootstrapTests(unittest.TestCase):
                     args = (home / "argv").read_text("utf-8").splitlines()
                     self.assertEqual(args[args.index("--workspace") + 1], str(work))
                     self.assertIn("--upgrade", args)
+                    self.assertIn("--verify-installed", args)
                     self.assertNotIn("--register", args)
                     self.assertEqual(args.count("--auto-register"), int(opt == "1"))
 

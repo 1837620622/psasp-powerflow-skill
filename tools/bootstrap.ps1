@@ -143,6 +143,7 @@ try {
     Write-InstallLog "PSASP Powerflow 安装日志 $logFile"
     foreach ($name in 'requirements.txt', 'selfcheck.py', 'install.py', 'tools\clients.py',
                         'skills\psasp-powerflow\SKILL.md', 'skills\psasp-powerflow\scripts\windows_test.py',
+                        'skills\psasp-powerflow\scripts\mcp_once.py',
                         'skills\psasp-powerflow\scripts\collect_drawings.py', 'requirements-powsybl.txt') {
         if (-not (Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) {
             throw "缺少 $name，请先完整解压下载包。"
@@ -192,7 +193,7 @@ try {
     Invoke-InstallStep '验证依赖版本' $python @('-I', '-X', 'utf8', '-m', 'pip', 'check')
     Invoke-InstallStep '检查 CLI 和 MCP' $python @((Join-Path $source 'selfcheck.py'), '--root', $work)
     $installArgs = @(
-        (Join-Path $source 'install.py'), '--client', 'all', '--upgrade', '--workspace', $work
+        (Join-Path $source 'install.py'), '--client', 'all', '--upgrade', '--workspace', $work, '--verify-installed'
     )
     if ($env:PSASP_REGISTER_MCP -eq '1') {
         $installArgs += '--auto-register'
@@ -200,6 +201,9 @@ try {
         Write-InstallLog '保留客户端现有 MCP 配置。需要注册时可设置 PSASP_REGISTER_MCP=1 再运行安装。'
     }
     Invoke-InstallStep '安装客户端技能并生成配置模板' $python $installArgs
+    $report = Join-Path $base 'install-check.json'
+    if (-not (Test-Path -LiteralPath $report -PathType Leaf)) { throw '未生成安装后自检记录。' }
+    Write-InstallLog "已复核安装目录、CLI 和单次 MCP。自检记录 $report"
     Write-InstallLog '安装完成。请重新打开已安装的客户端，查看 PSASP Powerflow。'
     $exitStatus = 0
 } catch {

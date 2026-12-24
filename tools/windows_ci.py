@@ -47,8 +47,23 @@ def main():
                     print(logs[-1].read_text(encoding="utf-8-sig")[-3000:])
                 raise RuntimeError(f"{entry} returned {result.returncode}, expected {expected}")
 
+        def installed_check():
+            report = json.loads((app / "install-check.json").read_bytes())
+            check(report["ok"] and report["native_tested"] is False, "installation check failed")
+            check(Path(report["python"]).samefile(app / "venv/Scripts/python.exe"), "wrong doctor Python")
+            entries = {row["client"]: row for row in report["clients"]}
+            check(entries.keys() == {"codex", "claude", "antigravity"}, "missing installation checks")
+            for row in entries.values():
+                check(all(row[name] for name in ("files", "cli", "mcp")), "incomplete checks")
+                version = Path(row["skill"]) / "scripts/pfkit/__init__.py"
+                check(f'VERSION = "{report["version"]}"' in version.read_text("utf-8"), "version mismatch")
+            check(not list(work.rglob("install-check.json")), "installation status in project")
+            return entries
+
         launch("02-test.cmd", expected=3)
         launch("01-install.cmd")
+        check(all(row["registration"] == "manual" for row in installed_check().values()),
+              "unexpected registration in installation report")
         check(target.read_bytes() == original, "default installation changed the MCP configuration")
         check(not list(target.parent.glob("*.bak")), "default installation touched client backups")
         check(not (home / ".codex/config.toml").exists(), "unexpected Codex registration")
@@ -56,6 +71,8 @@ def main():
         check((work / "client-configs/mcpServers.json").is_file(), "missing default MCP templates")
         env["PSASP_REGISTER_MCP"] = "1"
         launch("01-install.cmd")
+        check(installed_check()["antigravity"]["registration"] == "registered",
+              "missing registration in repeat installation report")
         backups = list(target.parent.glob("*.bak"))
         check(len(backups) == 1 and backups[0].read_bytes() == original, "missing original config")
         check(len(list((app / "logs").glob("install-*.log"))) == 2, "installation logs")

@@ -252,6 +252,11 @@ def _antigravity(home, launch):
             temporary.unlink(missing_ok=True)
 
 
+def _skill_bases(home):
+    return {"codex": home / ".agents" / "skills", "claude": home / ".claude" / "skills",
+            "antigravity": home / ".gemini" / "config" / "skills"}
+
+
 def install(args):
     home = Path.home().resolve()
     workspace = args.workspace.expanduser()
@@ -260,8 +265,7 @@ def install(args):
     work = workspace.resolve()
     if work.parent == work or work == home or home.is_relative_to(work):
         raise ValueError("Use an isolated project directory.")
-    bases = {"codex": home / ".agents" / "skills", "claude": home / ".claude" / "skills",
-             "antigravity": home / ".gemini" / "config" / "skills"}
+    bases = _skill_bases(home)
     clients = (list(bases) if args.client == "all" else
                ["codex", "claude"] if args.client == "both" else [args.client])
     detected = False
@@ -321,16 +325,123 @@ def install(args):
     return records
 
 
+def _receipt_path(workspace):
+    if os.name == "nt":
+        data = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "PSASP-Powerflow"
+    else:
+        data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / NAME
+    if not data.is_absolute() or data.parent == data or _link(data):
+        raise ValueError("Choose an absolute, local installation data directory.")
+    data = data.resolve()
+    protected = [workspace.expanduser().resolve(), SOURCE]
+    protected.extend((base / NAME).resolve() for base in _skill_bases(Path.home()).values())
+    if any(data.is_relative_to(folder) for folder in protected):
+        raise ValueError("Keep installation checks outside the workspace and skill directories.")
+    data.mkdir(mode=0o700, exist_ok=True, parents=True)
+    return data / "install-check.json"
+
+
+def _write_receipt(path, report):
+    from datetime import datetime, timezone
+    report["utc"] = datetime.now(timezone.utc).isoformat()
+    fd, name = tempfile.mkstemp(prefix="install-check-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write("\n")
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def _deployment_doctor(script, action, python, scratch, version):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("PSASP_") and k not in {"PYTHONPATH", "PYTHONHOME", "PYTHONINSPECT",
+                                                      "PYTHONSAFEPATH", "PYTHONSTARTUP"}}
+    env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PSASP_ALLOW_UI="0",
+               PSASP_LIVE_TESTS="0", PSASP_NONINTERACTIVE="1")
+    args = [python, "-B", "-X", "utf8", str(script), action, "--root", str(scratch)]
+    try:
+        proc = subprocess.run(args, cwd=scratch, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=45, shell=False, check=False)
+        if proc.returncode:
+            raise ValueError(f"{script.name} {action} returned exit code {proc.returncode}")
+        value = json.loads(proc.stdout)
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError(f"{script.name} {action} timed out or returned invalid JSON") from exc
+    if not (isinstance(value, dict) and value.get("version") == version
+            and isinstance(value.get("actions"), list)
+            and value.get("native_tested") is False and value.get("python_solver") is False
+            and value.get("allow_ui") is False and "doctor" in value["actions"]):
+        raise ValueError(f"Unexpected {script.name} {action} receipt for version {version}")
+
+
+def install_and_verify(args):
+    """Check each deployed copy, without opening a user project or retaining a server."""
+    import re
+    path = _receipt_path(args.workspace)
+    report = dict(ok=False, native_tested=False, python=os.path.abspath(sys.executable),
+                  version=None, clients=[], error="installation in progress")
+    _write_receipt(path, report)
+    step = "source"
+    try:
+        version_file = SOURCE / "scripts/pfkit/__init__.py"
+        versions = re.findall(r'(?m)^VERSION\s*=\s*["\x27](\d+\.\d+\.\d+)["\x27]\s*$',
+                              version_file.read_text(encoding="utf-8"))
+        if len(versions) != 1:
+            raise ValueError("Missing or ambiguous distribution version")
+        report["version"] = versions[0]
+        original = _contents(SOURCE)
+        step = "install"
+        records = install(args)
+        for item in records:
+            if not item.get("skill"):
+                continue
+            row = dict(client=item["client"], skill=item["skill"], registration=item["registration"],
+                       files=False, cli=False, mcp=False)
+            report["clients"].append(row)
+            step = row["client"] + "/files"
+            skill = Path(row["skill"])
+            if _linked_destination(skill) or _contents(skill) != original:
+                raise ValueError(f"Deployed files do not match distribution for {row['client']}")
+            row["files"] = True
+        if not report["clients"]:
+            raise ValueError("No deployed skill to check")
+        with tempfile.TemporaryDirectory(dir=path.parent, prefix="check-") as scratch:
+            for row in report["clients"]:
+                scripts = Path(row["skill"]) / "scripts"
+                for key, name, action in (("cli", "pf.py", "doctor"),
+                                          ("mcp", "mcp_once.py", "psasp_doctor")):
+                    step = row["client"] + "/" + key
+                    _deployment_doctor(scripts / name, action, report["python"], scratch, report["version"])
+                    row[key] = True
+    except Exception as exc:
+        report["error"] = f"{step} ({type(exc).__name__})"
+        raise
+    else:
+        report["ok"] = True
+        report.pop("error")
+    finally:
+        _write_receipt(path, report)
+    return records
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", choices=["codex", "claude", "both", "antigravity", "all"], required=True)
     parser.add_argument("--workspace", type=Path, default=Path.home() / "PSASP-Work")
     parser.add_argument("--upgrade", action="store_true", help="back up and replace a changed copy")
+    parser.add_argument("--verify-installed", action="store_true",
+                        help="verify deployed files, CLI and one-shot MCP and save install-check.json")
     flags = parser.add_mutually_exclusive_group()
     flags.add_argument("--register", action="store_true", help="register missing user MCP entries by CLI")
     flags.add_argument("--auto-register", action="store_true", help="register where a client is available")
     try:
-        install(parser.parse_args())
+        args = parser.parse_args()
+        if args.verify_installed:
+            install_and_verify(args)
+        else:
+            install(args)
     except (ValueError, OSError, subprocess.CalledProcessError) as e:
         parser.exit(1, f"{e}\n")
 

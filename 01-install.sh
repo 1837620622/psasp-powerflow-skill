@@ -1,5 +1,5 @@
 #!/bin/sh
-# User-scoped Linux setup. Run with sh, including from an extracted ZIP.
+# User-scoped POSIX setup. Run with sh, including from an extracted ZIP.
 set -eu
 umask 077
 unset PYTHONHOME PYTHONPATH PIP_USER PIP_TARGET PIP_PREFIX
@@ -15,7 +15,7 @@ for dir in "$HOME" "$work" "$data"; do
         *) echo "Expected an absolute directory: $dir" >&2; exit 2 ;;
     esac
 done
-for required in install.py tools/clients.py selfcheck.py requirements.txt skills/psasp-powerflow/scripts/pf.py; do
+for required in install.py tools/clients.py selfcheck.py requirements.txt skills/psasp-powerflow/scripts/pf.py skills/psasp-powerflow/scripts/mcp_once.py; do
     test -f "$src/$required" || { echo "Missing $required" >&2; exit 2; }
 done
 venv=$data/venv
@@ -49,11 +49,13 @@ if [ "${PSASP_WITH_POWSYBL:-0}" = 1 ]; then
 fi
 "$py" -I -m pip check
 "$py" "$src/selfcheck.py" --root "$work"
-set -- "$src/install.py" --workspace "$work" --client all --upgrade
+set -- "$src/install.py" --workspace "$work" --client all --upgrade --verify-installed
 if [ "${PSASP_REGISTER_MCP:-0}" = 1 ]; then
     set -- "$@" --auto-register
 else
     echo 'MCP client settings unchanged. Set PSASP_REGISTER_MCP=1 to register.'
 fi
 "$py" "$@"
+test -f "$data/install-check.json"
+printf 'Deployment check: %s\n' "$data/install-check.json"
 printf 'Python: %s\nWorkspace: %s\n' "$py" "$work"
