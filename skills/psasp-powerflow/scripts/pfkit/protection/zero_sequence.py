@@ -22,9 +22,19 @@ def setting(ctx, p, down):
                               elements=[p["line"]], label=f"{p['id']} 末端接地短路最大 3I0")
     if imax <= 1e-6:
         return dict(type="zero_sequence", name="零序电流保护", stages=[], revisions=[], ok=True,
-                    skipped=True, suggestions=["本线路所在电网无零序通路（中性点不接地），不配置零序电流保护"])
-    s1 = dict(stage="零序Ⅰ段", key="I01", iset_ka=k["krel_0_1"] * imax, t_s=k["t_i1"],
-              formula="I01 = Krel01 × 3I0.max(末端)", values=dict(Krel01=k["krel_0_1"], I0_max_ka=imax), where=where)
+                    skipped=True, suggestions=["本侧无零序电源或电网无零序通路（中性点不接地），零序电流保护无法整定"])
+    basis1 = "躲本线路末端接地故障最大 3I0"
+    for mode, spot in ctx.open_end_modes(p["line"]):
+        for t in GROUND:
+            value = ctx.through(p, ctx.fault(mode, spot, t), "i3i0_ka")
+            if value > imax:
+                imax, where = value, dict(mode=mode, location=spot, type=t)
+                basis1 = "平行线有零序互感，躲另一回线一侧断开时断口处接地故障的最大 3I0（DL/T 584-2017 7.2.1.4）"
+    if ctx.partner(p["line"])[0]:
+        ctx.trace.append(dict(item=f"{p['id']} 零序Ⅰ段区外最大 3I0（含平行线断口故障）", value=round(imax, 4),
+                              **where, kind="max"))
+    s1 = dict(stage="零序Ⅰ段", key="I01", iset_ka=k["krel_0_1"] * imax, t_s=k["t_i1"], basis=basis1,
+              formula="I01 = Krel01 × 3I0.max(区外)", values=dict(Krel01=k["krel_0_1"], I0_max_ka=imax), where=where)
     lmin, mode_min = scan_reach(ctx, p, s1["iset_ka"], "1ph", "min", "i3i0_ka")
     lmax, _ = scan_reach(ctx, p, s1["iset_ka"], "1ph", "max", "i3i0_ka")
     s1.update(range_min=lmin, range_min_mode=mode_min, range_max=lmax,
@@ -33,9 +43,9 @@ def setting(ctx, p, down):
     for q in ctx.downstream(p):
         res = down.get(q["id"], {}).get("zero_sequence")
         if res and res.get("stages"):
-            partners.append((k["krel_0_2"] * res["stages"][0]["iset_ka"], q["id"]))
-    imin, w_min = ctx.extreme(_i0(ctx, p), [ctx.along(p, 1.0)], GROUND, mode_kind="min",
-                              elements=[p["line"]], label=f"{p['id']} 末端接地短路最小 3I0")
+            if not res["stages"][0].get("skipped"):
+                partners.append((k["krel_0_2"] * res["stages"][0]["iset_ka"], q["id"]))
+    imin, w_min = ctx.end_min(p, _i0(ctx, p), GROUND, f"{p['id']} 末端接地短路最小 3I0")
     need = k.required("ksen_0_2", ctx.length(p))
     if partners:
         i2, partner = max(partners)

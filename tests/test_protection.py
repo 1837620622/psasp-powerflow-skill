@@ -413,5 +413,124 @@ class Robustness(unittest.TestCase):
         self.assertTrue(r["skipped"])
 
 
+MUTUAL = SKILL / "assets" / "options" / "grid-mutual-3w-example.json"
+
+
+def double_line():
+    return {
+        "base_mva": 100,
+        "buses": [{"id": "A", "kv": 115}, {"id": "B", "kv": 115}],
+        "lines": [{"id": "L1", "from": "A", "to": "B", "length_km": 30, "x1_ohm_km": 0.4, "x0_ohm_km": 1.2},
+                  {"id": "L2", "from": "B", "to": "A", "length_km": 30, "x1_ohm_km": 0.4, "x0_ohm_km": 1.2}],
+        "mutuals": [{"id": "M", "pair": ["L1", "L2"], "x0m_ohm_km": 0.5}],
+        "sources": [{"id": "S", "bus": "A", "sk_max_mva": 2000}, {"id": "S2", "bus": "B", "sk_max_mva": 1000}],
+        "modes": [{"name": "全", "kind": "max"},
+                  {"name": "L2检修接地", "kind": "maintenance", "out": ["L2"], "grounded_out": ["L2"]},
+                  {"name": "L2检修", "kind": "maintenance", "out": ["L2"]}],
+    }
+
+
+class StandardsAndExtensions(unittest.TestCase):
+    def test_sensitivity_bands_follow_dlt584_2017(self):
+        k = Coefficients()
+        for key in ("ksen_i2", "ksen_0_2", "ksen_z2"):
+            self.assertEqual([k.required(key, km) for km in (10, 20, 35, 50, 80)], [1.5, 1.5, 1.4, 1.4, 1.3])
+        self.assertEqual(k["krel_0_1"], 1.3)
+        self.assertEqual(k["i0_last_max_a"], 300)
+        with self.assertRaises(Problem):
+            Coefficients({"krel_9": 1})
+
+    def test_mutual_coupling_driving_point_impedance(self):
+        m = normalize(double_line())
+        self.assertFalse(m["mutuals"][0]["same_direction"])  # L2 is entered from B to A
+        zb = 115 ** 2 / 100
+        z0, zm = 36j / zb, 15j / zb
+        za, zbb = 100j / 2000, 100j / 1000
+        study = Study(m)
+        for mode, zl in (("全", (z0 + zm) / 2), ("L2检修接地", z0 - zm * zm / z0), ("L2检修", z0)):
+            net, _ = study.network(mode)
+            expect = zbb * (za + zl) / (zbb + za + zl)
+            self.assertAlmostEqual(net.zz(0, "B", "B"), expect, places=10)
+
+    def test_mutual_split_keeps_current_balance(self):
+        m = normalize(double_line())
+        r = Study(m).fault("全", "L1@40%", "1ph")
+        parts = {b["id"]: b for b in r["branches"]}
+        self.assertEqual(set(parts), {"L1#1", "L1#2", "L2#1", "L2#2"})
+        self.assertAlmostEqual(parts["L1#1"]["i3i0_ka"] + parts["L1#2"]["i3i0_ka"], r["i3i0_ka"], delta=0.02 * r["i3i0_ka"])
+        self.assertAlmostEqual(parts["L2#1"]["i3i0_ka"], parts["L2#2"]["i3i0_ka"], places=6)
+
+    def test_mutual_validation(self):
+        for change in ({"pair": ["L1"]}, {"pair": ["L1", "L9"]}, {"x0m_ohm_km": 2.0}):
+            raw = double_line()
+            raw["mutuals"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(Problem):
+                normalize(raw)
+        raw = double_line()
+        raw["modes"][2]["grounded_out"] = ["L1"]
+        with self.assertRaises(Problem):
+            normalize(raw)
+
+    def test_three_winding_star_equivalent_and_fault(self):
+        raw = load(MUTUAL)
+        m = normalize(raw)
+        t = m["transformers3"][0]
+        self.assertEqual(t["star_uk_pct"], {"H": 10.75, "M": -0.25, "L": 6.75})
+        self.assertEqual({x["id"] for x in m["transformers"]}, {"T1-H", "T1-M", "T1-L"})
+        self.assertTrue(topology.check_model(m)["ok"])
+        net, _ = Study(m).network("最大运行方式")
+        z_c = net.zz(1, "C", "C")
+        expect = z_c + (10.75 + 6.75) / 100 * 100 / 50 * 1j
+        self.assertAlmostEqual(net.zz(1, "C10", "C10").imag, expect.imag, places=3)
+        # The delta tertiary closes a zero-sequence path at the star point: a 35 kV ground fault has no
+        # zero-sequence current (35 kV neutral open), while a 110 kV ground fault sees the YN winding.
+        self.assertIsNone(net.zz(0, "C35", "C35"))
+        self.assertIsNotNone(net.zz(0, "C", "C"))
+        sim = simulate(m, coordination.run(m), [{"location": "C35", "type": "1ph"}], Coefficients())
+        self.assertIn("故障电流近似为零", sim["events"][0]["sequence"][0]["event"])
+
+    def test_ring_is_opened_and_weak_end_uses_sequential_tripping(self):
+        m = normalize(load(MUTUAL))
+        r = coordination.run(m)
+        cuts = {(c["upstream"], c["downstream"]) for c in r["cut_points"]}
+        self.assertEqual(cuts, {("P1", "P2B"), ("P2", "P1B")})
+        by = {s["id"]: s for s in r["settings"]}
+        self.assertTrue(by["P1B"]["overcurrent"]["stages"][0]["skipped"])
+        self.assertIn("弱馈", by["P1B"]["overcurrent"]["stages"][0]["reason"])
+        self.assertTrue(by["P1B"]["overcurrent"]["stages"][1]["where"].get("sequential"))
+        self.assertTrue(any("不配合点" == c["item"] for c in r["coordination"]))
+        z1 = by["P1"]["zero_sequence"]["stages"][0]
+        self.assertIn("检修两端接地", z1["where"]["mode"])
+        self.assertTrue(all("swing_block" in s for s in by["P1"]["distance"]["stages"]))
+
+    def test_simulation_direction_and_faulted_loops(self):
+        m = normalize(load(MUTUAL))
+        r = coordination.run(m)
+        events = [{"location": "B", "type": "1ph"}, {"location": "L1@30%", "type": "2phg"},
+                  {"location": "L2@50%", "type": "1ph", "mode": "最小运行方式"}]
+        sim = simulate(m, r, events, Coefficients())
+        self.assertNotIn("L3", sim["events"][0]["tripped"])
+        self.assertEqual(sim["events"][1]["tripped"], ["L1"])
+        self.assertEqual(sim["events"][2]["tripped"], ["L2"])
+        self.assertTrue(sim["ok"])
+        ex = normalize(load(EXAMPLE))
+        sim = simulate(ex, coordination.run(ex), [{"location": "L1@50%", "type": "1ph"}], Coefficients())
+        self.assertEqual(sim["events"][0]["tripped"], ["L1"])
+
+    def test_unprotected_fault_is_not_reported_as_isolated(self):
+        m = normalize(load(EXAMPLE))
+        sim = simulate(m, coordination.run(m), [{"location": "A", "type": "3ph"}], Coefficients())
+        self.assertFalse(sim["events"][0]["isolated"])
+        self.assertFalse(sim["ok"])
+
+    def test_cards_number_parallel_circuits(self):
+        m = normalize(load(MUTUAL))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = project.write_cards(m, Path(tmp) / "cards")
+            rows = (Path(tmp) / "cards" / "LF.L2").read_bytes().decode("gb18030").splitlines()
+            self.assertEqual([r.split(",")[3] for r in rows[:2]], ["1", "2"])
+            self.assertTrue(out["omitted"])
+
+
 if __name__ == "__main__":
     unittest.main()

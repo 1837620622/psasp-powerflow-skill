@@ -1,4 +1,4 @@
-"""Documents the setting rules refer to. Clause numbers are not quoted: check the text in use."""
+"""Documents the setting rules refer to. Clause numbers follow the 2017 text; check the copy in use."""
 
 DLT584 = "DL/T 584-2017《3kV～110kV电网继电保护装置运行整定规程》"
 GBT14285 = "GB/T 14285-2023《继电保护和安全自动装置技术规程》"
@@ -12,5 +12,6 @@ REFERENCES = {
     "textbook": TEXTBOOK,
 }
 
-NOTICE = ("系数默认值按整定规程常用范围和教材取值预置，交付前须按现行规程原文、"
-          "调度部门整定原则和设备说明书逐项核对，必要时改用实际取值。")
+NOTICE = ("灵敏系数分档（20 km/50 km：1.5/1.4/1.3）、零序Ⅰ段可靠系数、零序最末段 300 A、时间级差和后加速"
+          "已按 DL/T 584-2017 条文取值；标注“教材”的系数为教材常用值。交付前仍须按调度部门整定原则"
+          "和设备说明书逐项核对，必要时改用实际取值。")

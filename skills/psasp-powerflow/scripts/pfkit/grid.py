@@ -154,7 +154,8 @@ def simulate(req):
                                ("时间 s", "t_s"), ("动作", "action"), ("保护", "protection"), ("段别", "stage"),
                                ("元件", "element"), ("电流 kA", "current_ka")], rows)
     excel.sheet(book, "事件汇总", [("事件", "event"), ("故障位置", "location"), ("类型", "type"), ("永久故障", "permanent"),
-                               ("切除时间 s", "cleared_s"), ("跳闸元件", "tripped"), ("选择性", "selective")], sim["events"])
+                               ("切除时间 s", "cleared_s"), ("跳闸元件", "tripped"), ("选择性", "selective"),
+                               ("故障已隔离", "isolated")], sim["events"])
     book.save(req.dest / "保护动作时序.xlsx")
     diagrams.protection_map(m, req.dest / "故障位置图.svg", [e["location"] for e in sim["events"]])
     sim["files"] = ["保护动作时序.xlsx", "故障位置图.svg"]

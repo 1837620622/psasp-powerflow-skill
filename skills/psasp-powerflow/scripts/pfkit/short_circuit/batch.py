@@ -141,5 +141,6 @@ def run(model, options):
                 assumptions=model["assumptions"] + [
                     "故障前各节点电压取同一标幺值，忽略负荷电流和线路充电（可选计入）",
                     "各电压等级取平均额定电压为基准，变压器变比取基准电压比",
-                    "未计平行线路零序互感",
+                    ("已计入平行线路零序互感（全线平行、两两成对）" if model.get("mutuals")
+                     else "模型未给零序互感 mutuals，按平行线路间无互感计算"),
                 ])

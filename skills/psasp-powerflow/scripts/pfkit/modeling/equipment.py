@@ -21,6 +21,10 @@ def line(item, buses, base_mva):
 
 def transformer(item, base_mva):
     zk = item["uk_pct"] / 100.0
+    if zk <= 0:
+        # A star-equivalent winding of a three-winding transformer may carry a small negative reactance.
+        z1 = complex(0, zk) * base_mva / item["sn_mva"]
+        return dict(z1=z1, z0=z1 * item.get("x0_x1", 1.0))
     rk = min(item.get("pk_kw", 0.0) / 1000.0 / item["sn_mva"], zk * 0.999)
     xk = math.sqrt(max(zk * zk - rk * rk, 0.0))
     z1 = complex(rk, xk) * base_mva / item["sn_mva"]

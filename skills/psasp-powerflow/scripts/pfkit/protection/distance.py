@@ -23,7 +23,7 @@ def _kb_tr(ctx, p, tr, kind):
     def ratio(r):
         ip = ctx.through(p, r)
         return ctx.tr_side(tr, r, "hv") / ip if ip > 1e-9 else None
-    value, _ = ctx.extreme(ratio, [tr["lv"]], ["3ph"], mode_kind=kind, elements=[p["line"], tr["id"]],
+    value, _ = ctx.extreme(ratio, ctx.far_buses(tr), ["3ph"], mode_kind=kind, elements=[p["line"], tr["id"]],
                            label=f"{p['id']}→{tr['id']} 分支系数")
     return value
 
@@ -118,11 +118,40 @@ def setting(ctx, p, down):
     for s in stages:
         if not s.get("skipped"):
             s["zset_sec_ohm"] = sec(s["zset_ohm"])
+    swing = _swing_block(ctx, p, stages)
     ok = all(c["ok"] for s in stages for c in s.get("checks", []))
-    notes = [f"零序补偿系数 K = (Z0 − Z1)/(3Z1) = {abs(kn):.3f}∠{math.degrees(cmath.phase(kn)):.1f}°，接地距离共用各段定值",
+    notes = [swing] + [f"零序补偿系数 K = (Z0 − Z1)/(3Z1) = {abs(kn):.3f}∠{math.degrees(cmath.phase(kn)):.1f}°，接地距离共用各段定值",
              f"灵敏角取线路阻抗角 {phi:.1f}°"]
+    other, _ = ctx.partner(p["line"])
+    if other:
+        notes.append(f"与 {other} 有零序互感，接地距离测量阻抗会随平行线电流偏移，Ⅰ段可靠系数宜取小值并按现场整定原则复核")
     if pt_assumed:
         notes.append(f"未给 PT 变比，按 {ctx.buses[p['at']]['un_kv']:g}/0.1 kV 换算二次值")
     return dict(type="distance", name="距离保护", stages=stages, revisions=[revision] if revision else [],
                 ok=ok, k0=dict(mag=abs(kn), deg=math.degrees(cmath.phase(kn))), line_angle_deg=phi,
                 notes=notes, suggestions=[] if ok else ["距离保护灵敏度不足，复核分支系数或改用纵联保护，保留不通过结论"])
+
+
+# DL/T 584-2017 7.1.8: zone time above which no swing blocking is used, and the single-source rule.
+_SWING_FREE = {"Z1": 0.5, "Z2": 1.0, "Z3": 1.5}
+
+
+def _swing_block(ctx, p, stages):
+    """Mark each zone with whether it should be blocked on power swing, and return a summary line."""
+    from .recloser import _double_fed
+    kv = ctx.buses[p["at"]]["un_kv"]
+    single = not _double_fed(ctx, p)
+    for st in stages:
+        if st.get("skipped"):
+            continue
+        if kv <= 35 + 1e-6:
+            st["swing_block"], why = False, "35kV 及以下不考虑振荡误动"
+        elif single:
+            st["swing_block"], why = False, "单侧电源线路不经振荡闭锁"
+        elif st["t_s"] > _SWING_FREE[st["key"]]:
+            st["swing_block"], why = False, f"动作时间大于 {_SWING_FREE[st['key']]:g} s，不经振荡闭锁"
+        else:
+            st["swing_block"], why = True, "双侧电源且动作时间较短，经振荡闭锁"
+        st["swing_basis"] = why + "（DL/T 584-2017 7.1.8）"
+    marks = [f"{st['stage']}{'经' if st['swing_block'] else '不经'}振荡闭锁" for st in stages if not st.get("skipped")]
+    return "振荡闭锁：" + "，".join(marks)

@@ -75,6 +75,19 @@ def run(args, report):
                      options={"events": [{"location": "L1@50%", "type": "3ph"}]})
         check(sim["ok"], "示例保护动作仿真无选择性")
         report["protection_files"] = len(setting["files"])
+        # Second example: parallel lines with zero-sequence mutual and a three-winding transformer.
+        target = folder / "grid-mutual-3w-example.json"
+        if not target.exists():
+            target.write_bytes((SCRIPTS.parent / "assets/options/grid-mutual-3w-example.json").read_bytes())
+        model2 = record("model_mutual_3w", "model", "protection-smoke/grid-mutual-3w-example.json",
+                        options={"write_cards": True})
+        check(model2["ok"] and model2["counts"]["mutuals"] == 1 and model2["counts"]["transformers3"] == 1,
+              "互感与三绕组示例模型检查未通过")
+        setting2 = record("setting_mutual_3w", "setting", "protection-smoke/grid-mutual-3w-example.json")
+        check(setting2["cut_points"] and setting2["setting_rows"], "双回线示例未打开配合环路或没有定值")
+        sim2 = record("simulate_mutual_3w", "simulate", "protection-smoke/grid-mutual-3w-example.json",
+                      options={"events": [{"location": "L1@30%", "type": "2phg"}, {"location": "C10", "type": "3ph"}]})
+        check(sim2["ok"], "双回线示例保护动作仿真无选择性")
     if args.capture:
         print("请在 5 秒内切回已核对的 PSASP 窗口。", file=sys.stderr, flush=True)
         time.sleep(5)

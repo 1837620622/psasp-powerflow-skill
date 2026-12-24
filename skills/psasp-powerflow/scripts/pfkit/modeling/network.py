@@ -8,10 +8,11 @@ from pathlib import Path
 
 from ..common import check, load, number, text_file
 
-KINDS = ("buses", "lines", "transformers", "sources", "generators", "loads", "modes", "protections")
+KINDS = ("buses", "lines", "mutuals", "transformers", "sources", "generators", "loads", "modes", "protections")
 SHEETS = {
     "buses": ("buses", "bus", "母线", "节点"),
     "lines": ("lines", "line", "线路", "交流线路"),
+    "mutuals": ("mutuals", "mutual", "零序互感", "互感"),
     "transformers": ("transformers", "transformer", "变压器", "主变"),
     "sources": ("sources", "source", "系统电源", "外部电源", "电源"),
     "generators": ("generators", "generator", "发电机", "机组"),
@@ -41,6 +42,12 @@ ALIASES = {
     "in_service": ("投运", "状态"), "kind": ("类型", "方式类型"), "source_level": ("电源方式", "电源水平"),
     "out": ("停运", "停运设备", "检修设备"), "line": ("线路", "保护线路"), "at": ("安装母线", "安装位置"),
     "types": ("保护类型",), "transformer": ("变压器", "保护变压器"),
+    "pair": ("互感线路", "耦合线路"), "x0m_ohm_km": ("零序互感电抗", "互感电抗"),
+    "r0m_ohm_km": ("零序互感电阻", "互感电阻"), "x0m_ohm": ("零序互感电抗总值",),
+    "grounded_out": ("检修两端接地", "两端接地线路"), "mv": ("中压侧", "中压母线"),
+    "uk_hm_pct": ("高中短路电压", "uk12"), "uk_hl_pct": ("高低短路电压", "uk13"),
+    "uk_ml_pct": ("中低短路电压", "uk23"), "mv_neutral": ("中压中性点", "中压侧中性点"),
+    "ct_mv": ("中压侧ct", "中压ct"),
 }
 _KEY = {alias.casefold(): key for key, names in ALIASES.items() for alias in names}
 _ID = re.compile(r"^[^\x00-\x1f]{1,64}$")
@@ -200,8 +207,8 @@ def normalize(raw: dict) -> dict:
     freq = number(raw.get("frequency_hz", 50))
     check(freq in (50.0, 60.0), "frequency_hz 只能为 50 或 60")
     model = dict(name=str(raw.get("name") or "未命名电网"), base_mva=base, frequency_hz=freq,
-                 assumptions=[], buses=[], lines=[], transformers=[], sources=[], generators=[],
-                 loads=[], modes=[], protections=[])
+                 assumptions=[], buses=[], lines=[], mutuals=[], transformers=[], sources=[], generators=[],
+                 loads=[], modes=[], protections=[], transformers3=[])
     ids = set()
 
     def ident(item, kind, n):
@@ -260,10 +267,44 @@ def normalize(raw: dict) -> dict:
         line["ct"] = _ratio(x.get("ct"), w)
         model["lines"].append(line)
 
+    by_line = {x["id"]: x for x in model["lines"]}
+    coupled = set()
+    for n, mu in enumerate(raw.get("mutuals") or [], 1):
+        mid = ident(mu, "零序互感", n)
+        w = f"零序互感 {mid}"
+        pair = _list(mu.get("pair") or mu.get("lines"))
+        check(len(pair) == 2 and pair[0] != pair[1], f"{w} 须给出两条不同的线路 pair")
+        for lid in pair:
+            check(lid in by_line, f"{w} 引用了未知线路 {lid}")
+            check(lid not in coupled, f"{w}：线路 {lid} 已在其他互感组中，暂只支持两两成对的平行线")
+        coupled.update(pair)
+        a, b = by_line[pair[0]], by_line[pair[1]]
+        la, lb = a["length_km"], b["length_km"]
+        check(abs(la - lb) / max(la, lb) <= 0.1,
+              f"{w} 两线长度相差超过 10%，暂只支持全线平行的互感，部分平行请拆分线路")
+        length = min(la, lb)
+        if mu.get("x0m_ohm") is not None:
+            xm, rm = number(mu["x0m_ohm"]), number(mu.get("r0m_ohm", 0.0))
+        else:
+            xm = _f(mu, "x0m_ohm_km", positive=True, where=w) * length
+            rm = _f(mu, "r0m_ohm_km", 0.0, where=w) * length
+        za, zb = abs(complex(a["r0_ohm"], a["x0_ohm"])), abs(complex(b["r0_ohm"], b["x0_ohm"]))
+        check(0 < abs(complex(rm, xm)) < min(za, zb), f"{w} 互感阻抗须小于两线各自零序阻抗")
+        if mu.get("same_direction") is not None:
+            same = _flag(mu.get("same_direction"))
+        else:
+            same = not (a["from"] == b["to"] and a["to"] == b["from"])
+        model["mutuals"].append(dict(id=mid, pair=pair, r0m_ohm=rm, x0m_ohm=xm, same_direction=same))
+
     for n, t in enumerate(raw.get("transformers") or [], 1):
         tid = ident(t, "变压器", n)
         w = f"变压器 {tid}"
-        check(t.get("mv") is None, f"{w} 暂只支持双绕组变压器，三绕组请拆成星形等值")
+        if t.get("mv") is not None:
+            _three_winding(model, t, tid, w, bus, buses)
+            for part in model["transformers"][-3:]:
+                check(part["id"] not in ids, f"{w} 绕组编号 {part['id']} 与已有设备重复")
+                ids.add(part["id"])
+            continue
         hv, lv = bus(t, "hv", w), bus(t, "lv", w)
         check(hv != lv, f"{w} 高低压侧相同")
         group = str(t.get("vector_group") or "YNd11").strip()
@@ -322,7 +363,9 @@ def normalize(raw: dict) -> dict:
                                    in_service=_flag(ld.get("in_service"))))
     check(model["sources"] or model["generators"], "至少需要一个系统电源或发电机")
 
-    elements = {x["id"] for k in ("lines", "transformers", "sources", "generators", "loads") for x in model[k]}
+    elements = {x["id"] for k in ("lines", "transformers", "sources", "generators", "loads", "transformers3")
+                for x in model[k]}
+    parents = {x["id"]: x for x in model["transformers3"]}
     for n, m in enumerate(raw.get("modes") or [], 1):
         name = str(m.get("name") or m.get("id") or f"方式{n}")
         kind = str(m.get("kind") or "normal").strip()
@@ -335,17 +378,26 @@ def normalize(raw: dict) -> dict:
         check(set(out) <= elements, f"运行方式 {name} 停运了未知设备 {sorted(set(out) - elements)}")
         neutral = {}
         for key, value in (m.get("neutral") or {}).items():
-            check(key in {t["id"] for t in model["transformers"]}, f"运行方式 {name} 中性点设置引用了未知变压器 {key}")
+            key = parents[key]["windings"]["H"] if key in parents else key
+            check(key in {t["id"] for t in model["transformers"] if not t.get("parent") or t["id"].endswith("-H")},
+                  f"运行方式 {name} 中性点设置引用了未知变压器 {key}")
             neutral[key] = _neutral(value, "open")
+        grounded = _list(m.get("grounded_out"))
+        check(set(grounded) <= set(out), f"运行方式 {name} 的 grounded_out 须是本方式停运的线路")
+        check(set(grounded) <= coupled, f"运行方式 {name} 的 grounded_out 只对有零序互感的线路有意义")
         check(name not in {x["name"] for x in model["modes"]}, f"运行方式重名 {name}")
-        model["modes"].append(dict(name=name, kind=kind, source_level=level, out=out, neutral=neutral))
+        model["modes"].append(dict(name=name, kind=kind, source_level=level, out=out, neutral=neutral,
+                                   grounded_out=grounded))
     if not model["modes"]:
-        model["modes"] = [dict(name="最大运行方式", kind="max", source_level="max", out=[], neutral={}),
-                          dict(name="最小运行方式", kind="min", source_level="min", out=[], neutral={})]
+        model["modes"] = [dict(name="最大运行方式", kind="max", source_level="max", out=[], neutral={},
+                               grounded_out=[]),
+                          dict(name="最小运行方式", kind="min", source_level="min", out=[], neutral={},
+                               grounded_out=[])]
         model["assumptions"].append("未给出运行方式，按全部投运的最大、最小两种方式计算")
 
     lines = {x["id"]: x for x in model["lines"]}
-    trs = {x["id"]: x for x in model["transformers"]}
+    trs = {x["id"]: x for x in model["transformers"] if not x.get("parent")}
+    trs.update(parents)
     for n, p in enumerate(raw.get("protections") or [], 1):
         pid = ident(p, "保护", n)
         w = f"保护 {pid}"
@@ -378,6 +430,66 @@ def normalize(raw: dict) -> dict:
         model["protections"].append(item)
     model["assumptions"].extend(str(a) for a in raw.get("assumptions") or [])
     return model
+
+
+def _winding(value, where):
+    m = re.fullmatch(r"(YN|Y|D|Z|ZN)\s*(yn|y|d|z|zn)\s*(\d{1,2})\s*(yn|y|d|z|zn)\s*(\d{1,2})", value, re.I)
+    check(m is not None, f"{where} 三绕组接线组别应形如 YNyn0d11，实际 {value}")
+    return m.group(1).upper(), m.group(2).lower(), int(m.group(3)), m.group(4).lower(), int(m.group(5))
+
+
+def _three_winding(model, t, tid, w, bus, buses):
+    """Expand a three-winding transformer into a star point and three winding branches.
+
+    Short-circuit voltages are pair values on the rated capacity sn_mva. Winding resistance is
+    neglected, as DL/T 584-2017 7.1.2 a) allows for transformers.
+    """
+    hv, mv, lv = bus(t, "hv", w), bus(t, "mv", w), bus(t, "lv", w)
+    check(len({hv, mv, lv}) == 3, f"{w} 三侧母线不能相同")
+    check(buses[hv]["kv"] > buses[mv]["kv"] > buses[lv]["kv"] or buses[hv]["kv"] > buses[lv]["kv"] > buses[mv]["kv"],
+          f"{w} 高压侧电压须高于中、低压侧")
+    group = str(t.get("vector_group") or "YNyn0d11").strip()
+    hw, mw, mclock, lw, lclock = _winding(group, w)
+    sn = _f(t, "sn_mva", positive=True, where=w)
+    hm, hl, ml = (_f(t, k, positive=True, where=w) for k in ("uk_hm_pct", "uk_hl_pct", "uk_ml_pct"))
+    for v in (hm, hl, ml):
+        check(v < 50, f"{w} 短路电压百分数应小于 50")
+    star_uk = dict(H=(hm + hl - ml) / 2, M=(hm + ml - hl) / 2, L=(hl + ml - hm) / 2)
+    for side, value in star_uk.items():
+        if abs(value) < 0.01:
+            model["assumptions"].append(f"{w} {side} 侧星形等值短路电压 {value:.3f}% 接近 0，按 0.01% 计")
+            star_uk[side] = 0.01 if value >= 0 else -0.01
+    star = f"{tid}.N"
+    check(star not in buses, f"{w} 星形点编号 {star} 与已有母线冲突")
+    node = dict(id=star, name=f"{t.get('name') or tid} 星形点", kv=buses[hv]["kv"], un_kv=buses[hv]["un_kv"],
+                pt=None, internal=True)
+    buses[star] = node
+    model["buses"].append(node)
+    hv_n = _neutral(t.get("hv_neutral"), "solid" if hw.endswith("N") else "open")
+    mv_n = _neutral(t.get("mv_neutral"), "solid" if mw.endswith("n") else "open")
+    lv_n = _neutral(t.get("lv_neutral"), "solid" if lw.endswith("n") else "open")
+    check(hw != "D" or hv_n == "open", f"{w} 三角形绕组没有中性点")
+    x0 = _f(t, "x0_x1", 1.0, positive=True, where=w)
+    on = _flag(t.get("in_service"))
+    common = dict(sn_mva=sn, pk_kw=0.0, x0_x1=x0, in_service=on, parent=tid, ct_hv=None, ct_lv=None)
+    parts = [
+        dict(id=f"{tid}-H", hv=hv, lv=star, uk_pct=star_uk["H"], vector_group=f"{hw}yn0", hv_winding=hw,
+             lv_winding="yn", clock=0, hv_neutral=hv_n, lv_neutral="solid", winding="H"),
+        dict(id=f"{tid}-M", hv=star, lv=mv, uk_pct=star_uk["M"], vector_group=f"YN{mw}{mclock}", hv_winding="YN",
+             lv_winding=mw, clock=mclock, hv_neutral="solid", lv_neutral=mv_n, winding="M"),
+        dict(id=f"{tid}-L", hv=star, lv=lv, uk_pct=star_uk["L"], vector_group=f"YN{lw}{lclock}", hv_winding="YN",
+             lv_winding=lw, clock=lclock, hv_neutral="solid", lv_neutral=lv_n, winding="L"),
+    ]
+    for part in parts:
+        part.update(common, name=f"{t.get('name') or tid} {part['winding']} 绕组")
+        model["transformers"].append(part)
+    model["transformers3"].append(dict(
+        id=tid, name=str(t.get("name") or tid), hv=hv, mv=mv, lv=lv, star=star, sn_mva=sn,
+        uk_hm_pct=hm, uk_hl_pct=hl, uk_ml_pct=ml, star_uk_pct=star_uk, vector_group=group,
+        hv_winding=hw, mv_winding=mw, lv_winding=lw, hv_neutral=hv_n, mv_neutral=mv_n, lv_neutral=lv_n,
+        ct_hv=_ratio(t.get("ct_hv"), w), ct_mv=_ratio(t.get("ct_mv"), w), ct_lv=_ratio(t.get("ct_lv"), w),
+        x0_x1=x0, in_service=on, windings={p["winding"]: p["id"] for p in parts}))
+    model["assumptions"].append(f"{w} 按星形等值展开为 {star} 与三个绕组支路，短路电压按额定容量归算，忽略绕组电阻")
 
 
 def load_model(path: Path) -> dict:

@@ -39,8 +39,8 @@ def setting_book(model, setting, path, sc_summary=None):
     doc.bullets([DLT584, GBT14285, GBT15544, "本计算书各系数取值见“整定系数表”，来源逐项标注"])
     doc.heading("二、系统概况与运行方式", 1)
     doc.paragraph(f"基准容量 SB = {model['base_mva']:g} MVA，各电压等级取平均额定电压为基准电压。")
-    doc.table(["运行方式", "类型", "电源水平", "停运设备"],
-              [[m["name"], m["kind"], m["source_level"], "、".join(m["out"]) or "无"] for m in model["modes"]])
+    _modes(doc, model)
+    _special(doc, model)
     if sc_summary:
         doc.heading("三、短路电流计算结果（摘要）", 1)
         doc.table(["运行方式", "故障位置", "类型", "短路电流 kA", "3I0 kA"],
@@ -77,7 +77,8 @@ def setting_book(model, setting, path, sc_summary=None):
                 lines.append(f"结果：{value}，t = {_f(s.get('t_s'), 2)} s")
                 if s.get("where"):
                     w = s["where"]
-                    lines.append(f"取值工况：{w.get('mode')}，{w.get('location')}，{w.get('type')}")
+                    lines.append(f"取值工况：{w.get('mode')}，{w.get('location')}，{w.get('type')}"
+                                 + ("（相继动作）" if w.get("sequential") else ""))
                 if "range_min" in s:
                     lines.append(f"保护范围：最小 {s['range_min'] * 100:.1f}%"
                                  + (f"，最大 {s['range_max'] * 100:.1f}%" if s.get("range_max") is not None else ""))
@@ -97,6 +98,11 @@ def setting_book(model, setting, path, sc_summary=None):
     doc.table(["上级", "下级", "类型", "校验项", "结论", "说明"],
               [[r["upstream"], r["downstream"] or "—", r["kind"], r["item"], _f(r["ok"]), r["detail"]]
                for r in setting["coordination"]])
+    if setting.get("sequential"):
+        doc.paragraph("下列校验在部分运行方式下本侧无故障电流（本侧无电源），按 DL/T 584-2017 7.1.6 "
+                      "对侧断路器先跳后的相继动作方式校核：")
+        doc.table(["校验项", "运行方式", "故障位置", "类型"],
+                  [[x["item"], x["mode"], x["location"], x["type"]] for x in setting["sequential"][:60]])
     doc.heading("七、结论", 1)
     if setting["failed"]:
         doc.paragraph(f"共有 {len(setting['failed'])} 项校验未通过，已保留不通过结论，处理建议见各保护说明。")
@@ -106,21 +112,45 @@ def setting_book(model, setting, path, sc_summary=None):
     return doc.save(path)
 
 
+def _modes(doc, model):
+    doc.table(["运行方式", "类型", "电源水平", "停运设备", "检修两端接地"],
+              [[m["name"], m["kind"], m["source_level"], "、".join(m["out"]) or "无",
+                "、".join(m.get("grounded_out", [])) or "无"] for m in model["modes"]])
+
+
+def _special(doc, model):
+    if model.get("mutuals"):
+        doc.paragraph("平行线路零序互感（按全线平行计入）：")
+        doc.table(["编号", "线路", "R0m Ω", "X0m Ω", "同向"],
+                  [[m["id"], "、".join(m["pair"]), _f(m["r0m_ohm"]), _f(m["x0m_ohm"]), _f(m["same_direction"])]
+                   for m in model["mutuals"]])
+    if model.get("transformers3"):
+        doc.paragraph("三绕组变压器按星形等值计算，绕组电阻忽略（DL/T 584-2017 7.1.2 a）：")
+        doc.table(["编号", "高/中/低", "容量 MVA", "Uk高中/高低/中低 %", "星形等值 H/M/L %", "接线组别"],
+                  [[t["id"], f"{t['hv']}/{t['mv']}/{t['lv']}", _f(t["sn_mva"], 1),
+                    f"{t['uk_hm_pct']:g}/{t['uk_hl_pct']:g}/{t['uk_ml_pct']:g}",
+                    "/".join(f"{t['star_uk_pct'][k]:.2f}" for k in "HML"), t["vector_group"]]
+                   for t in model["transformers3"]])
+
+
 def explanation(model, setting, path):
     doc = Document(f"{model['name']} 定值编制说明")
     doc.heading("一、编制依据", 1)
     doc.bullets([DLT584, GBT14285, "电网参数表、运行方式及设备铭牌参数"])
     doc.heading("二、适用范围", 1)
     doc.paragraph("本定值适用于下列运行方式。运行方式超出范围或设备参数变更时须重新校核。")
-    doc.table(["运行方式", "类型", "电源水平", "停运设备"],
-              [[m["name"], m["kind"], m["source_level"], "、".join(m["out"]) or "无"] for m in model["modes"]])
+    _modes(doc, model)
     doc.heading("三、整定原则", 1)
     doc.bullets(["电流Ⅰ段按躲过本线路末端最大三相短路电流整定，校验最小保护范围",
                  "电流Ⅱ段与相邻线路Ⅰ段配合，灵敏度不足时改与相邻Ⅱ段配合并延长时限",
                  "电流Ⅲ段按躲过最大负荷电流整定，校验近、远后备灵敏度，时限按阶梯原则",
                  "零序电流保护按接地故障 3I0 整定，最末段不大于规程上限",
                  "距离保护Ⅰ段按线路阻抗的可靠系数整定，Ⅱ段计及最小分支系数，Ⅲ段躲最小负荷阻抗",
-                 "变压器纵差按躲不平衡电流整定，复压过流作为后备"])
+                 "变压器纵差按躲不平衡电流整定，复压过流作为后备",
+                 "有零序互感的平行线路，零序Ⅰ段还躲过另一回线一侧断开时断口处接地故障及检修线路两端接地的情况",
+                 "环网及平行双回线的保护配合环路在双回线之间或预定点打开，作为不配合点备案",
+                 "本侧无电源的弱馈侧保护，灵敏度按对侧先跳后的相继动作校核，电流Ⅰ段不能整定时退出",
+                 "距离保护按 DL/T 584-2017 7.1.8 判定各段是否经振荡闭锁"])
     doc.heading("四、整定系数及来源", 1)
     doc.table(["名称", "取值", "范围内", "来源", "依据"],
               [[c["name"], _f(c["value"]), "是" if c["within_range"] else "否",

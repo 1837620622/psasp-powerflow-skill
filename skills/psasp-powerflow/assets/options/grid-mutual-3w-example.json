@@ -1,0 +1,48 @@
+{
+  "name": "110kV 双回线与三绕组变压器整定示例",
+  "base_mva": 100,
+  "description": "合成算例，演示平行双回线零序互感、检修线路两端接地和三绕组变压器，参数不代表任何实际电网",
+  "buses": [
+    {"id": "A", "name": "甲站110kV", "kv": 115},
+    {"id": "B", "name": "乙站110kV", "kv": 115},
+    {"id": "C", "name": "丙站110kV", "kv": 115},
+    {"id": "C35", "name": "丙站35kV", "kv": 37},
+    {"id": "C10", "name": "丙站10kV", "kv": 10.5}
+  ],
+  "sources": [
+    {"id": "SYS", "name": "系统等值", "bus": "A", "sk_max_mva": 3000, "sk_min_mva": 2000, "x0_x1": 1.1}
+  ],
+  "lines": [
+    {"id": "L1", "name": "甲乙Ⅰ线", "from": "A", "to": "B", "length_km": 30, "r1_ohm_km": 0.132, "x1_ohm_km": 0.401,
+     "r0_ohm_km": 0.33, "x0_ohm_km": 1.203, "max_load_a": 400, "ct": "600/5"},
+    {"id": "L2", "name": "甲乙Ⅱ线", "from": "A", "to": "B", "length_km": 30, "r1_ohm_km": 0.132, "x1_ohm_km": 0.401,
+     "r0_ohm_km": 0.33, "x0_ohm_km": 1.203, "max_load_a": 400, "ct": "600/5"},
+    {"id": "L3", "name": "乙丙线", "from": "B", "to": "C", "length_km": 25, "r1_ohm_km": 0.132, "x1_ohm_km": 0.401,
+     "r0_ohm_km": 0.33, "x0_ohm_km": 1.203, "max_load_a": 300, "ct": "400/5"}
+  ],
+  "mutuals": [
+    {"id": "M12", "pair": ["L1", "L2"], "r0m_ohm_km": 0.15, "x0m_ohm_km": 0.55}
+  ],
+  "transformers": [
+    {"id": "T1", "name": "丙站1号主变", "hv": "C", "mv": "C35", "lv": "C10", "sn_mva": 50,
+     "uk_hm_pct": 10.5, "uk_hl_pct": 17.5, "uk_ml_pct": 6.5, "vector_group": "YNyn0d11",
+     "hv_neutral": "solid", "mv_neutral": "open", "ct_hv": "300/5", "ct_mv": "1000/5", "ct_lv": "3000/5"}
+  ],
+  "loads": [
+    {"id": "LD1", "bus": "C35", "p_mw": 22, "q_mvar": 7},
+    {"id": "LD2", "bus": "C10", "p_mw": 15, "q_mvar": 5}
+  ],
+  "modes": [
+    {"name": "最大运行方式", "kind": "max", "source_level": "max"},
+    {"name": "最小运行方式", "kind": "min", "source_level": "min"},
+    {"name": "Ⅱ线检修两端接地", "kind": "maintenance", "source_level": "max", "out": ["L2"], "grounded_out": ["L2"]}
+  ],
+  "protections": [
+    {"id": "P1", "name": "甲乙Ⅰ线甲侧", "line": "L1", "at": "A", "types": ["overcurrent", "zero_sequence", "distance", "recloser"]},
+    {"id": "P2", "name": "甲乙Ⅱ线甲侧", "line": "L2", "at": "A", "types": ["overcurrent", "zero_sequence", "distance", "recloser"]},
+    {"id": "P1B", "name": "甲乙Ⅰ线乙侧", "line": "L1", "at": "B", "types": ["distance", "zero_sequence", "directional", "recloser"]},
+    {"id": "P2B", "name": "甲乙Ⅱ线乙侧", "line": "L2", "at": "B", "types": ["distance", "zero_sequence", "directional", "recloser"]},
+    {"id": "P3", "name": "乙丙线乙侧", "line": "L3", "at": "B", "types": ["overcurrent", "zero_sequence", "distance", "recloser"]},
+    {"id": "PT1", "name": "丙站1号主变保护", "transformer": "T1", "types": ["transformer"], "t_downstream": 0.5}
+  ]
+}

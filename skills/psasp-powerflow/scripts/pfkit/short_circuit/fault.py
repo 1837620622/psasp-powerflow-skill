@@ -102,6 +102,12 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
             cache[name] = seq_v(name)
         return cache[name]
 
+    def zero(br, vi, vj):
+        coupled = net.zero_current(br["id"], lambda name: vseq(name)[0]) if br["kind"] == "line" else None
+        if coupled is not None:
+            return coupled
+        return (vi[0] - vj[0]) / br["z0"] if br.get("z0") is not None else 0j
+
     branches = []
     for br in net.branches:
         if observe is not None and br["id"] not in observe and br["id"].split("#")[0] not in observe:
@@ -111,7 +117,7 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
         q = rot(br["i"]) / rot(br["j"])
         c1 = (vi[1] - vj[1] * q) / br["z1"]
         c2 = (vi[2] - vj[2] / q) / br["z2"]
-        c0 = (vi[0] - vj[0]) / br["z0"] if br.get("z0") is not None else 0j
+        c0 = zero(br, vi, vj)
         base_i = i_base_ka(net.buses[br["i"]]["kv"], net.base)
         pa, pb, pc = phases(c0, c1, c2)
         extra = {}
@@ -138,7 +144,7 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
         for br in net.branches:
             vi, vj = vseq(br["i"]), vseq(br["j"])
             q = rot(br["i"]) / rot(br["j"])
-            c0 = (vi[0] - vj[0]) / br["z0"] if br.get("z0") is not None else 0j
+            c0 = zero(br, vi, vj)
             complex_i[br["id"]] = dict(i=br["i"], j=br["j"], seq=(c0, (vi[1] - vj[1] * q) / br["z1"],
                                                                   (vi[2] - vj[2] / q) / br["z2"]),
                                        base_ka=i_base_ka(net.buses[br["i"]]["kv"], net.base))
