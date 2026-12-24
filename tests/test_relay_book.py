@@ -62,3 +62,22 @@ class CurrentFormulas(unittest.TestCase):
         ws = book["电流保护"]
         self.assertIsNone(ws["I3"].value)
         self.assertIn("未复算", ws["F3"].value)
+
+
+def distance(key, **kwargs):
+    return dict(stage=key, key=key, zset_ohm=99, zset_sec_ohm=0, t_s=0, **kwargs)
+
+
+class DistanceFormulas(unittest.TestCase):
+    def test_revised_zone_two_and_transformer_use_selected_inputs(self):
+        first = distance("Z1", values=dict(ZL_ohm=10))
+        end = distance("Z2", partner=None, values=dict(ZL_ohm=10, Ksen_required=1.4))
+        parent = distance("Z2", partner="Q", partner_stage="Z2", values=dict(ZL_ohm=10, Kb_min=0.75))
+        side = distance("Z2", partner="T", partner_stage="LV", values=dict(ZL_ohm=10, Kb_min=0.5, Zt_ohm=40))
+        book = workbook(dict(id="P", distance=dict(stages=[first, parent])),
+                        dict(id="Q", distance=dict(stages=[first, end])),
+                        dict(id="R", distance=dict(stages=[first, side])))
+        cell = _evaluate(book)
+        self.assertAlmostEqual(cell("距离保护", "H3"), 0.8 * (10 + 0.75 * 14))
+        self.assertAlmostEqual(cell("距离保护", "H7"), 0.7 * (10 + 0.5 * 40))
+        self.assertGreater(cell("距离保护", "J3"), 0)
