@@ -75,6 +75,8 @@ while offset is not None:
 
 ### PSASP 7.4.1
 
+双工况可先调用 psasp_collect_drawings(max_temp="大负荷/Temp", min_temp="小负荷/Temp", check_only=true) 核对两套已保存结果，再传同样的目录与新建的两条原图路径执行收图。完整入口见[双工况核对](native.md#双工况核对)。
+
 第一次在 Windows 上先按[实机步骤](field.md)绑定程序。`discover` 只读，不启动 EXE。`doctor` 中 `capabilities.engine.adjacent_dll_versions` 只列出程序同目录能识别的部分相关 DLL，不加载文件，也不据此认定缺少必需组件。安装版本与项目来源分别核实。若主程序和引擎的已知主、次或补丁版本相互冲突，先确认安装。版本第四段构建号可分别记录。
 
 以下示例不截图，未传 `profile` 时保留原始单位。把 `{"capture":false,"timeout":180}` 保存到工作区里的 `field.json`。在技能目录由本人单独执行这条确认命令。

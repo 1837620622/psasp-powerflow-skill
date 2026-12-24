@@ -140,7 +140,9 @@ def _jobs(root):
         for child in folder.iterdir():
             visited += 1
             check(visited <= 5000, "工作区项目过多，请明确指定工程路径")
-            if child.name.startswith(".") or child.name.casefold() in {"runs", "client-configs", "exports"}:
+            if child.name.startswith(".") or child.name.casefold() in {
+                "runs", "client-configs", "exports", "临时文件", "__pycache__"
+            }:
                 continue
             info = child.lstat()
             if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
@@ -378,7 +380,7 @@ def _choose(root, path, text, result, named):
 
 def _flow_cases(text):
     # “最大、最小负荷”省略了前一个“负荷”。排除明确不要的工况。
-    expanded = re.sub(r"(最大|最小)\s*(?:、|,|和|与|及|/)\s*(?=最[大小]负荷)", r"\1负荷,", text)
+    expanded = re.sub(r"(最大|最小)\s*(?:、|,|和|与|及|/)?\s*(?=最[大小]负荷)", r"\1负荷,", text)
     return [name for name in ("最大负荷", "最小负荷") if name in expanded and not re.search(
         r"(?:不要|除去|取消|不需要|不用|不做|不算|不含|跳过|别做|去掉)\s*(?:做|算|导出)?\s*" + name, expanded)]
 

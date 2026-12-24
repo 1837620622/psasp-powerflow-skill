@@ -66,7 +66,8 @@ def sources():
                 "README.md", "LICENSE", "selfcheck.py", "install.py", "tools/package.py",
                 "requirements.txt", "requirements-powsybl.txt", "tools/clients.py", "tools/bootstrap.ps1",
                 "01-install.cmd", "01-install.sh", "02-test.cmd", "03-collect.cmd", "04-update.cmd", "04-update.sh", "tools/auto_install.py",
-                SKILL + "scripts/windows_test.py", SKILL + "scripts/collect_drawings.py"}
+                SKILL + "scripts/windows_test.py", SKILL + "scripts/collect_drawings.py",
+                SKILL + "scripts/organize_scripts.py", SKILL + "scripts/pfkit/flowpair.py"}
     if not required <= files.keys():
         raise ValueError(f"Required release paths missing: {sorted(required - files.keys())}")
     return files

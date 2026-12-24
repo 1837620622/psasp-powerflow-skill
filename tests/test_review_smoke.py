@@ -31,9 +31,16 @@ class ProtectionSmokeTests(unittest.TestCase):
         args = SimpleNamespace(root=self.root, protection=True, capture=False, live=None)
         report = {}
         cli = dict(version=selfcheck.VERSION, actions=selfcheck.ACTIONS, python_solver=False, capabilities={})
+        run_process = selfcheck.subprocess.run
+
+        def launch(command, **options):
+            if len(command) >= 4 and command[3] == str(selfcheck.SCRIPTS / "pf.py"):
+                return SimpleNamespace(stdout=json.dumps(cli))
+            return run_process(command, **options)
+
         with (patch.object(selfcheck, "Service", return_value=service),
-              patch.object(selfcheck.subprocess, "run", return_value=SimpleNamespace(stdout=json.dumps(cli))),
-              patch.object(selfcheck, "smoke", return_value=11)):
+              patch.object(selfcheck.subprocess, "run", side_effect=launch),
+              patch.object(selfcheck, "smoke", side_effect=lambda root, profile="inspect": 11 if profile == "inspect" else 37)):
             selfcheck.run(args, report)
         return report
 

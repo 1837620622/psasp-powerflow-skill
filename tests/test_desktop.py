@@ -207,6 +207,26 @@ class DesktopTests(unittest.TestCase):
                 ui._dispatch(api, "screenshot", {}, self.temp)
             self.assertEqual(list(self.temp.iterdir()), [])
 
+    def test_full_window_capture_rejects_overlay_and_modal(self):
+        api = Mock()
+        api.GetForegroundWindow.return_value = 7
+        api.inspect.return_value = state(enabled=False)
+        for action in ("screenshot", "capture_view"):
+            with self.assertRaisesRegex(Problem, "对话框"):
+                ui._dispatch(api, action, {}, self.temp)
+        api.inspect.return_value = state()
+        api.view_rect.side_effect = Problem("视图区被遮挡")
+        for action in ("screenshot", "capture_view"):
+            with self.assertRaisesRegex(Problem, "遮挡"):
+                ui._dispatch(api, action, {}, self.temp)
+        api.capture.assert_not_called()
+        self.assertEqual(list(self.temp.iterdir()), [])
+        api.view_rect.side_effect = [state()["client_rect"], Problem("视图区被遮挡")]
+        api.capture.return_value = (b"", 2)
+        with self.assertRaisesRegex(Problem, "遮挡"):
+            ui._dispatch(api, "screenshot", {}, self.temp)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
     def test_external_receipt_identity_and_dpi_restore(self):
         api = Mock()
         api.path = self.temp / "OpenDSS.exe"

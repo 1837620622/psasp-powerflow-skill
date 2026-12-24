@@ -17,6 +17,7 @@ _DRAWINGS = {".pdf", ".svg", ".emf", ".wmf", ".png", ".bmp", ".jpg", ".jpeg", ".
 _LIMIT = 64_000_000
 _TOTAL = 512_000_000
 _SETTLE = .4
+FLOW_PAIR_STEMS = frozenset({"最大负荷潮流分布图", "最小负荷潮流分布图"})
 
 
 def _key(name):
@@ -129,6 +130,23 @@ def _verify_raster(blob, ext):
         raise Problem(f"{fmt} 尺寸或像素数据无法验证") from exc
 
 
+def _flow_pixels(blob, ext):
+    """核对两工况位图的实际像素，避开 BMP 文件头或 PNG 元数据差异。"""
+    from io import BytesIO
+    from PIL import Image
+
+    fmt = {".bmp": "BMP", ".png": "PNG"}.get(ext)
+    if not fmt:
+        return None
+    with Image.open(BytesIO(blob), formats=[fmt]) as image:
+        with image.convert("RGBA") as pixels:
+            extrema = pixels.getextrema()
+            check(extrema[3][1] > 0 and any(low != high for low, high in extrema), "潮流图为纯色空图")
+            checksum = hashlib.sha256(f"{pixels.width}x{pixels.height}:".encode("ascii"))
+            checksum.update(pixels.tobytes())
+            return checksum.hexdigest()
+
+
 def _read(path, stamp):
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as stream:
@@ -163,11 +181,12 @@ def collect(root: Path, dest: Path, options: dict) -> dict:
     root, dest = root.resolve(), dest.resolve()
     start, started_ns = time.monotonic(), time.time_ns()
     paths, parents = _prepare(root, options.get("files"), dest)
+    pair = len(paths) == 2 and {path.stem for path in paths.values()} == FLOW_PAIR_STEMS
     deadline = start + timeout
     store = dest / "exports"
     store.mkdir()
     states, invalid, reasons = {}, {}, {}
-    done, duplicate, warnings = {}, {}, []
+    done, duplicate, pixels, accepted_stamps, warnings = {}, {}, {}, {}, []
     total = 0
     while len(done) < len(paths) and time.monotonic() < deadline:
         for name, path in paths.items():
@@ -193,6 +212,7 @@ def collect(root: Path, dest: Path, options: dict) -> dict:
                 check(matches == [path.name], "出现近似同名或名称不完全匹配")
                 try:
                     blob = _read(path, stamp)
+                    pixel_hash = _flow_pixels(blob, path.suffix.lower()) if pair else None
                 except (Problem, UnicodeError, ET.ParseError):
                     invalid[name] = stamp
                     raise
@@ -228,23 +248,44 @@ def collect(root: Path, dest: Path, options: dict) -> dict:
             if first:
                 warnings.append(f"{name} 与 {first} 的原始字节完全一致，请核实图层及工况")
             duplicate.setdefault(sha, name)
+            if pair and pixel_hash:
+                original = pixels.get(pixel_hash)
+                if original and not first:
+                    warnings.append(f"{name} 与 {original} 的解码像素完全一致，请核实工况")
+                pixels.setdefault(pixel_hash, name)
+                first = first or original
             done[name] = dict(requested=name, status="received",
                               file=target.relative_to(dest).as_posix(), bytes=len(blob),
                               mtime_ns=st.st_mtime_ns, sha256=sha, duplicate_of=first)
+            if pair and pixel_hash:
+                done[name]["pixel_sha256"] = pixel_hash
+            accepted_stamps[name] = stamp
         if len(done) < len(paths):
             time.sleep(max(0, min(.1, deadline - time.monotonic())))
     missing = [name for name in paths if name not in done]
     records = [done.get(name, dict(requested=name, status="missing",
                                    reason=reasons.get(name, "尚未收到"))) for name in paths]
     table(dest / "index.csv", records)
-    pair = {path.stem for path in paths.values()} == {"最大负荷潮流分布图", "最小负荷潮流分布图"}
-    repeated = pair and len(duplicate) != len(done)
+    repeated = pair and any(row["duplicate_of"] for row in done.values())
     if repeated:
         warnings.append("最大、最小负荷图内容完全相同，请检查是否切换了作业并重新导出")
-    receipt = dict(source="observed-exports", ok=not missing and not repeated, timed_out=bool(missing),
+    changed = []
+    if pair:
+        for name, row in done.items():
+            path = paths[name]
+            try:
+                check(_parent(root, path.parent) == parents[path.parent], "另存目录发生变化")
+                check(_stamp(_physical(path)) == accepted_stamps[name] and digest(path) == row["sha256"],
+                      "已接收的原图发生变化")
+            except (OSError, Problem):
+                changed.append(name)
+        if changed:
+            warnings.append("收图期间存在已接收的原图被修改或移走，请重新导出核对")
+    receipt = dict(source="observed-exports", ok=not missing and not repeated and not changed, timed_out=bool(missing),
                    producer_verified=False, verified_simulation=False, ready_for_delivery=False,
                    count=len(done), requested=len(paths), bytes=total,
                    received=[done[name] for name in paths if name in done], missing=missing,
+                   changed_sources=changed,
                    reasons={k: reasons.get(k, "尚未收到") for k in missing}, warnings=warnings,
                    index="index.csv", index_sha256=digest(dest / "index.csv"),
                    elapsed_seconds=round(time.monotonic() - start, 3))

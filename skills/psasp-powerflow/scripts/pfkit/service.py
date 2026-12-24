@@ -180,8 +180,30 @@ def _scan(req):
 
 
 def _collect(req):
-    from . import deliver
-    return deliver.collect(req.service.root, req.dest, req.opt)
+    from . import deliver, flowpair
+
+    options = req.opt
+    check(set(options) <= {"files", "timeout", "max_temp", "min_temp", "check_only"}, "未知收图参数")
+    maximum, minimum = options.get("max_temp"), options.get("min_temp")
+    preflight = options.get("check_only", False)
+    check(type(preflight) is bool, "check_only 应为布尔值")
+    collect_options = {k: v for k, v in options.items() if k in ("files", "timeout")}
+    if not ({"max_temp", "min_temp"} & options.keys() or preflight):
+        return deliver.collect(req.service.root, req.dest, collect_options)
+
+    cases = flowpair.inspect_pair(req.service.root, maximum, minimum)
+    if preflight:
+        return dict(source="psasp-flow-pair-check", ok=True, expected_cases=cases,
+                    units_verified=False, producer_verified=False, ready_for_delivery=False)
+    names = collect_options.get("files")
+    check(isinstance(names, list) and len(names) == 2 and all(isinstance(name, str) for name in names),
+          "双工况收图需要两个独立的原图保存路径")
+    paths = [Path(name.replace("\\", "/")) for name in names]
+    check({path.stem for path in paths} == deliver.FLOW_PAIR_STEMS
+          and all(path.suffix.lower() in (".bmp", ".emf") for path in paths),
+          "双工况保存名应为最大负荷潮流分布图、最小负荷潮流分布图，格式 BMP 或 EMF")
+    receipt = deliver.collect(req.service.root, req.dest, collect_options)
+    return flowpair.recheck_pair(req.service.root, maximum, minimum, cases, receipt)
 
 
 def _observe(req):
