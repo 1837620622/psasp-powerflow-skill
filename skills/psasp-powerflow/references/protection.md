@@ -49,7 +49,7 @@ python scripts/pf.py simulate grid.json --root "$HOME/PSASP-Work" --json '{"even
 
 `shortcircuit` 选项：`modes`、`types`（3ph、2ph、1ph、2phg）、`buses`（默认全部）、`lines`（{线路: [位置%]}）、`positions`（对全部线路）、`zf_ohm`（数值或列表）、`prefault_v`、`include_charging`、`voltages`。故障位置也可写成 `L1@50%`。
 
-`setting` 选项：`coefficients`（覆盖任一整定系数）、`criteria`（覆盖灵敏度判据）、`modes`、`scan_step`（保护范围扫描步长，默认 0.05）、`protections`（只算部分保护）、`adaptive`（按运行方式给出Ⅰ段自适应定值）、`directional`（判断是否需要方向元件）、`hand_buses`（手算的母线）、`compare_run`（`sccompare` 运行目录）、`powerflow_run`（已核对的潮流运行目录）、`short_circuit`（短路汇总表的选项）。
+`setting` 选项：`coefficients`（覆盖任一整定系数）、`criteria`（覆盖灵敏度判据）、`modes`、`scan_step`（保护范围扫描步长，默认 0.05）、`protections`（只算部分保护）、`adaptive`（按运行方式给出Ⅰ段自适应定值）、`directional`（判断是否需要方向元件）、`reclose_all`（为所选线路保护启用重合闸计算，默认关闭）、`hand_buses`（手算的母线）、`compare_run`（`sccompare` 运行目录）、`powerflow_run`（已核对的潮流运行目录）、`short_circuit`（短路汇总表的选项）。
 
 ## 三、短路计算方法
 
@@ -101,7 +101,7 @@ PSASP 的短路计算（SC）与潮流计算（LF）是独立模块，不同版�
 
 1. 在可信主机设置 `PSASP_SC_EXE` 指向已授权安装目录中的短路计算程序，可加 `PSASP_SC_SHA256` 固定摘要。
 2. 由本人在独立终端运行 `python scripts/approve.py scnative Job/Temp --root "$HOME/PSASP-Work"`，再执行 `python scripts/pf.py scnative Job/Temp --root "$HOME/PSASP-Work" --confirm`。默认复制 LF.L*、ST.L*、SC.L* 和 SC.DAT，可用 `inputs` 指定文件名。
-3. 程序生成的新文件原样保存在 `native-sc/`，不解析数值。出现失败或许可提示时停止。
+3. 运行前复核程序和复制后输入的摘要。程序删除或改写输入卡、出现失败或许可提示时停止。缺少完成标志时返回 `ok=false`，未核实数值始终保留 `verified=false`。程序生成的新文件原样保存在 `native-sc/`，不解析数值。
 4. 在原软件中把短路结果导出成表格，用 `scimport` 导入。映射示例：
 
 ```json
@@ -115,6 +115,16 @@ PSASP 的短路计算（SC）与潮流计算（LF）是独立模块，不同版�
 ```
 
 5. 用 `sccompare` 对比：`python scripts/pf.py sccompare runs/shortcircuit-xxxx --other runs/scimport-yyyy --root "$HOME/PSASP-Work" --json '{"tolerance": 0.05}'`。偏差超出时给出可能来源（故障前电压、基准电压、负荷、零序参数、单位）。把对比运行目录传给 `setting` 的 `compare_run`，复核报告会收录对比表。
+
+### 读表和复核范围
+
+- 短路表须显式指定 `units.current`，取 `A`、`kA` 或 `pu`。使用 `pu` 时，`units.base_mva` 和 `kv_base` 列都须为正。位置和类型必填，电流用 `fault_ka`，或同时映射 `ia_ka`、`ib_ka`、`ic_ka` 后取最大相电流幅值。多工作表请指定 `sheet`。文本可用 `encoding` 指定编码。
+- 请在副本中将需要导入的公式结果另存为数值。映射字段中的空白、公式或无效值进入 `problems`，包含原表行号。实际的 0 保留。若整表没有有效行，停止导入。模型表要求字面值，拒绝公式和错误单元格。
+- 比较范围为导入表中的金属性故障，数值项逐列核对。没有运行方式时仅在唯一匹配时自动关联。重复键拒绝核对，未匹配点进入 `missing`，问题行或缺项使 `ok=false`。报告分别给出已匹配的故障点数 `matched_fault_count` 和未抽查的独立计算点数 `unchecked_theory_count`，`passed` 与 `failed` 统计已核对的数值项。
+- 同一份整定报告要求 `compare_run` 关联的规范化模型摘要、运行方式范围、故障前电压和充电设置与本次整定相符。原生导出表摘要只能标识文件，请另行核对 PSASP 作业身份和单位。旧版本的封存结果保留在原目录，升级后请用同版本重建所需记录。
+- `setting` 的短路汇总继承选定运行方式和故障前电压，手算取所选方式中的前两种。未整定的设备与段别列在校验表和计算书中。只剩参考项、未整定、手算失败或数值校验失败时，整体不报通过。无从判别支路方向时，结果表相应单元格留空。
+- 批量短路结果里的 `requested`、`completed` 和 `skipped_fault_count` 统计故障组合。因停运、失电跳过的位置在 `skipped` 中列明。全部跳过时返回 `ok=false`。动作模拟达到步数上限仍无法确认隔离时，`cleared_s` 为空。
+
 
 ## 七、候选 PSASP 卡片
 

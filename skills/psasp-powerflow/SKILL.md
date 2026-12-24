@@ -2,7 +2,7 @@
 name: psasp-powerflow
 description: "用户用自然语言交代电网潮流计算、N-1 开断、导出全零、仿真排错、实机检查、电气接线图、地理接线图或潮流分布图时主动选择。无需用户指明命令或 MCP 工具。处理 PSASP 电力系统分析综合程序 6.x、7.x 和 7.4.1 的安装识别、潮流不收敛、导出清零、乱码与卡片核验、单次及批量计算、线路开断、单位校准、暂态与小干扰结果读取、原图收取。收到 LF.L*、LF.LP*、LF.CAL、ST.CAL、工程 Temp 或相应导出表时使用。也用于电网建模、短路电流计算、继电保护整定（电流、零序、距离、变压器、重合闸）、灵敏度与配合校验、定值单和整定计算书、保护动作仿真，以及与 PSASP 原生短路结果的交叉验证。也适用于用户点名的 MATPOWER、OpenDSS、PowSyBl 计算和 PowerFactory、PSS/E、PowerWorld 窗口取图。纯理论题无需调用。"
 metadata:
-  version: "2.3.0"
+  version: "2.3.1"
   author: "传康Kk"
   repository: "https://github.com/1837620622/psasp-powerflow-skill"
 ---
@@ -73,6 +73,8 @@ python scripts/pf.py diagnose Job/Temp --root "$HOME/PSASP-Work"
 
 用户给出电网参数（JSON、Excel 或 CSV 目录）后，先 `model` 检查孤岛、缺参数、重复编号和电压等级冲突，再按任务调用 `shortcircuit`、`setting` 或 `simulate`。MCP 工具组为 `protect`。参数格式、系数、判据和交付文件见[建模、短路与整定](references/protection.md)。
 
+- 用户只要求看结果时，不安排重算。用户点名 PSASP 原生短路时，直接定位作业目录，缺少接口就说明缺项。导入已有报表可直接用 `scimport`，只有明确要求生成卡片才传 `write_cards=true`。
+- 导入电流要确认单位和列名，空白不能填零。报告先看 `problems`、`missing`、`skipped` 和 `unchecked_theory_count`。匹配的数值项数、跳过的工况数和本次结论分开说，核对范围以导入表为准。
 - 独立计算来源为 `theory-python`、`setting-python`，与 PSASP 原生结果分开保存。原生短路只经 `scnative` 留存原始文件，数值必须由 `scimport` 按明确映射导入，再用 `sccompare` 对比，偏差只作解释。
 - `scnative` 与 native 一样需要本人运行 `approve.py` 确认，并设置 `PSASP_SC_EXE`。程序名和报表格式未在 7.4.1 实机核对，不要猜测字段。
 - 整定系数、灵敏度判据可通过 `coefficients`、`criteria` 覆盖，交付文件逐项注明来源。灵敏度不足时先按规则修正并记录前后定值，仍不满足时保留不通过结论，不要为了通过而放宽判据。
@@ -83,7 +85,7 @@ python scripts/pf.py diagnose Job/Temp --root "$HOME/PSASP-Work"
 ## 计算与交付
 
 - 仅用本机授权的 PSASP 求解 PSASP 作业。缺引擎就报告缺项。准备 `profile` 时，核对 `expected_input_hash` 与本次 `temp` 的 `input_hash`。没有校准值时用[实机检查](references/field.md)留存原始单位。
-- 运行 native、batch、bridge、fieldtest 前说明对象和影响，由用户本人在独立终端运行 `scripts/approve.py`，或使用 Windows 实机脚本的交互确认。严禁代填随机串。`confirm` 仅表达执行意图。申请与执行的 `timeout`、工况及配置必须相同。见[本机单次确认](references/consent.md)。
+- 运行 native、batch、bridge、fieldtest、scnative 前说明对象和影响，由用户本人在独立终端运行 `scripts/approve.py`，或使用 Windows 实机脚本的交互确认。严禁代填随机串。`confirm` 仅表达执行意图。申请与执行的 `timeout`、工况及配置必须相同。见[本机单次确认](references/consent.md)。
 - 把改动前后值和理由给用户复核。`load_factors` 只按比例改 LF.L6 投运恒功率负荷，不调整发电。`n1` 和 `outages` 只开断 LF.L2 线路，不含变压器。同母线多机布局未适配。先 prepare，展示逐项计划和 `plan_hash`，用 `plan_run` 指向该计划。NOT_CONVERGED 或 ISLANDED 有明确证据才继续。核对 `status_counts`、`completed` 和 `unexecuted`，未执行不能算通过。见[原生计算与工况](references/native.md)。
 - [动态结果](references/dynamics.md)先查结构，核实成功码和单位后才确认。外部引擎只在用户点名时按[独立算例](references/bridges.md)运行，注明真实来源。
 - 正式图纸先让软件原生另存，截图仅说明当前画面。窗口写入默认关闭，只有缺接口、对话框独占或人工恢复时才经用户同意设置 `PSASP_ALLOW_UI=1` 和 `fallback_reason`。出现弹窗或超时先核实现场，避免重复点击。见[窗口](references/desktop.md)与[菜单](references/navigation.md)。
