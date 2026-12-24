@@ -39,3 +39,19 @@ class WorkbookTests(unittest.TestCase):
                     self.assertEqual(ws["G2"].value, "=D2*E2")
                     for cell in ("D2", "G2", "I2", "K2"):
                         self.assertEqual(ws[cell].data_type, "f")
+
+    def test_ct_ratio_comes_from_configuration_not_rounded_secondary_current(self):
+        for ct, expected, primary in (("600/5", 120, 123.456), ("600 A:5 A", 120, 123.456),
+                                      ("120", 120, 123.456), ("4000/1", 4000, 1.8), (None, None, 123.456)):
+            with self.subTest(ct=ct):
+                setting = current_setting()
+                entry = setting["settings"][0]
+                entry["ct"] = ct
+                stage = entry["overcurrent"]["stages"][0]
+                stage.update(iset_a=primary, iset_ka=primary / 1000, iset_sec_a=round(primary / expected, 3)
+                             if expected else None, values={"Ik_max_ka": primary / 1200})
+                output = BytesIO()
+                setting_sheet.calculation_book(setting, output)
+                ws = load_workbook(output)["电流保护"]
+                self.assertEqual(ws["J2"].value, expected)
+                self.assertEqual(ws["K2"].value, "=G2*1000/J2" if expected else None)
