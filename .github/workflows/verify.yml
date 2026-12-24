@@ -54,8 +54,10 @@ jobs:
           pkg="$test_root/安装 包 !"
           mkdir -p "$HOME" "$pkg"
           git archive HEAD | tar -x -C "$pkg"
+          python tools/package.py --output "$test_root/bundle"
           cd "$test_root"
-          sh "$pkg/01-install.sh"
+          python -I -X utf8 "$pkg/tools/auto_install.py" --from-dir "$test_root/bundle"
+          python -c 'import json, sys; r=json.load(open(sys.argv[1], encoding="utf-8")); assert r["ok"] and not r["native_tested"] and len(r["clients"]) >= 2 and all(c["files"] and c["cli"] and c["mcp"] for c in r["clients"])' "$XDG_DATA_HOME/psasp-powerflow/install-check.json"
           sh "$pkg/01-install.sh"
           test -f "$PSASP_WORKSPACE/client-configs/cursor-mcp.json"
           test -f "$HOME/.claude/skills/psasp-powerflow/SKILL.md"
@@ -88,9 +90,10 @@ jobs:
           python tools/package.py --output "$RUNNER_TEMP/rebuilt"
           diff dist/SHA256SUMS.txt "$RUNNER_TEMP/rebuilt/SHA256SUMS.txt"
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          python -I -X utf8 tools/auto_install.py --from-dir dist --check-only
           unzip -q dist/*.zip -d "$RUNNER_TEMP/package test"
           cd "$RUNNER_TEMP/package test"/psasp-powerflow-skill-v*
-          python selfcheck.py --root work
+          python selfcheck.py --root "$RUNNER_TEMP/package smoke"
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets

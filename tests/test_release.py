@@ -87,3 +87,9 @@ class ReleaseChecks(unittest.TestCase):
                 if "://" not in path and not path.startswith("#"):
                     ref = (doc.parent / path.split("#")[0]).resolve()
                     self.assertTrue(ref.is_relative_to(ROOT) and ref.exists(), f"{doc}: {path}")
+
+    def test_automatic_install_is_exercised_on_both_os_families(self):
+        for path in (ROOT / "tools/windows_ci.py", ROOT / ".github/workflows/verify.yml"):
+            text = path.read_text("utf-8")
+            for marker in ("auto_install.py", "--from-dir", "install-check.json"):
+                self.assertIn(marker, text)
