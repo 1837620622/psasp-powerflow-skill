@@ -147,6 +147,22 @@ def expand_plan(folder, options):
     return initial, items
 
 
+def _compute_case(folder, before, sub, record, profile, timeout):
+    try:
+        result = native.run_native(sub / "inputs", sub,
+                                   dict(profile, expected_input_hash=record["input_hash"]),
+                                   timeout=timeout)
+        check(isinstance(result, dict), "原生求解器未返回可核验的结果")
+    except (native.NotConverged, native.Islanded) as exc:
+        record.update(status=exc.status, detail=str(exc))
+        result = None
+    check(native._input_hash(native._source(folder)[1]) == before, "运行时原始输入发生变化")
+    if result is not None:
+        write_result(sub, result)
+        record.update(status="WARNING" if result["warnings"] else "CONVERGED",
+                      detail=" / ".join(result["warnings"]), **result["summary"])
+
+
 def batch(folder, dest, options, profile=None):
     from .common import fingerprint
     execute = profile is not None
@@ -166,30 +182,31 @@ def batch(folder, dest, options, profile=None):
     rows = []
     for num, item in enumerate(items, 1):
         sub = dest / f"case-{num:03d}"
-        receipt = native.stage_patch(folder, sub, item["patches"])
-        check(receipt["before_hash"] == before, "源工程已变动，请重新生成计划")
-        record = dict(name=item["name"], folder=sub.name, input_hash=receipt["after_hash"],
-                      changes=len(receipt["patches"]), status="PREPARED")
-        if execute:
-            check(item["after_hash"] == receipt["after_hash"], "本次输入与计划不一致")
-            try:
-                result = native.run_native(sub / "inputs", sub,
-                                           dict(profile, expected_input_hash=receipt["after_hash"]),
-                                           timeout=options.get("timeout", 120))
-                write_result(sub, result)
-                record.update(status="WARNING" if result["warnings"] else "CONVERGED",
-                              detail=" / ".join(result["warnings"]), **result["summary"])
-            except (ValueError, OSError) as exc:
-                record.update(status="FAILED", detail=str(exc))
-                rows.append(record)
-                # Stop on a failed launch or incomplete results. Avoid repeated license prompts.
-                break
-        else:
-            item["after_hash"] = receipt["after_hash"]
+        record = dict(name=item["name"], folder=sub.name, status="PREPARED")
+        try:
+            receipt = native.stage_patch(folder, sub, item["patches"])
+            check(receipt["before_hash"] == before, "源工程已变动，请重新生成计划")
+            record.update(input_hash=receipt["after_hash"], changes=len(receipt["patches"]))
+            if execute:
+                check(item["after_hash"] == receipt["after_hash"], "本次输入与计划不一致")
+                _compute_case(folder, before, sub, record, profile, options.get("timeout", 120))
+            else:
+                item["after_hash"] = receipt["after_hash"]
+        except (ValueError, OSError) as exc:
+            if not execute:
+                raise
+            record.update(status="FAILED", detail=str(exc))
         rows.append(record)
-    check(native._input_hash(native._source(folder)[1]) == before, "运行时原始输入发生变化")
+        if record["status"] == "FAILED":
+            break
+    if not execute:
+        check(native._input_hash(native._source(folder)[1]) == before, "运行时原始输入发生变化")
     plan = dict(input_hash=before, cases=items)
     save(dest / "plan.json", plan)
-    return dict(ok=len(rows) == len(items) and not any(x["status"] == "FAILED" for x in rows),
+    statuses = ("CONVERGED", "WARNING", "NOT_CONVERGED", "ISLANDED", "FAILED") if execute else ("PREPARED",)
+    counts = Counter(r["status"] for r in rows)
+    unexecuted = [item["name"] for item in items[len(rows):]]
+    return dict(ok=not unexecuted and not (counts.keys() & {"FAILED", "NOT_CONVERGED", "ISLANDED"}),
                 source="psasp-batch" if execute else "psasp-plan", rows=rows, requested=len(items),
+                status_counts={name: counts[name] for name in statuses}, unexecuted=unexecuted,
                 input_hash=before, plan_hash=fingerprint(plan), completed=len(rows), executed=execute)
