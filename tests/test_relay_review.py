@@ -196,3 +196,19 @@ class FailureEvidence(unittest.TestCase):
             self.assertIn("合并重复提示后为 11 项", xml)
             self.assertIn("不配合点，未计入通过项", xml)
             self.assertIn("反向", xml)
+
+
+class RelaySubsets(unittest.TestCase):
+    def test_only_report_selected_protections_but_keep_their_grading_checks(self):
+        model = normalize(example())
+        whole = coordination.run(model)
+        subset = coordination.run(model, {"protections": ["P1"]})
+        self.assertEqual([s["id"] for s in subset["settings"]], ["P1"])
+        for name, field in (("coordination", "upstream"), ("curves", "protection")):
+            with self.subTest(name=name):
+                self.assertEqual([r for r in whole[name] if r[field] == "P1"], subset[name])
+
+    def test_reclosing_does_not_lose_remote_timing_in_partial_study(self):
+        model = normalize(example("grid-mutual-3w-example"))
+        subset = coordination.run(model, {"protections": ["P1"]})
+        self.assertAlmostEqual(subset["settings"][0]["recloser"]["stages"][0]["t_s"], 1.60)
