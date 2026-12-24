@@ -58,3 +58,41 @@ class CoupledReturn(unittest.TestCase):
         study = Study(normalize(raw))
         r = study.fault("Ⅱ线检修两端接地", "L1@85%", "1ph")
         self.assertAlmostEqual(r["i3i0_ka"], 3.7665178406, places=7)
+
+
+class Reach(unittest.TestCase):
+    def test_arbitrary_step_and_first_gap(self):
+        from pfkit.protection.overcurrent import scan_reach
+
+        class Query:
+            scan_step = 0.18
+
+            def modes_with(self, ids):
+                return ["base"]
+
+            def along(self, p, f):
+                return f
+
+            def fault(self, mode, spot, kind):
+                return spot
+
+            def through(self, p, place, quantity):
+                return 0.1 if 0.4 < place < 0.75 else 2.0
+
+        length, _ = scan_reach(Query(), {"line": "L"}, 1, "3ph", "max")
+        self.assertAlmostEqual(length, 0.4, places=4)
+
+    def test_step_invariance_and_no_overshoot(self):
+        from pfkit.protection.context import Context
+        from pfkit.protection.overcurrent import scan_reach
+        from pfkit.standards.coefficients import Coefficients
+        model = normalize(example())
+        for step in [0.05, 0.18, 0.24]:
+            with self.subTest(step=step):
+                ctx = Context(model, Coefficients(), scan_step=step)
+                p = ctx.prot["P1"]
+                spot = ctx.along(p, 0.51425)
+                limit = ctx.through(p, ctx.fault("最小运行方式", spot, "2ph"))
+                length, _ = scan_reach(ctx, p, limit, "2ph", "min")
+                self.assertAlmostEqual(length, 0.51425, places=4)
+                self.assertEqual(scan_reach(ctx, p, 0.01, "2ph", "min")[0], 1.0)
