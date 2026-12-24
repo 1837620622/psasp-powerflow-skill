@@ -137,7 +137,8 @@ def capture(journal, label, hwnd=None, previous=None):
         return None
 
 
-def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=120):
+def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=120,
+            before_execute=None):
     from .service import ensure_native
     j.step("project")
     folder = selected_folder(source)
@@ -159,6 +160,8 @@ def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=
         check(cfg.get("expected_input_hash") == snap["input_hash"], "配置与当前输入指纹不符")
         cfg = guard
         save(j.folder / "profile.json", cfg)
+    if before_execute is not None:
+        before_execute(snap["input_hash"], cfg)
     j.local["probe"] = probe()
     # The script never sends input, launches the GUI or changes a live project.
     first = capture(j, "before", hwnd) if capture_window else None
@@ -221,7 +224,13 @@ def run(service, job, profile, options):
         j.step("project")
         src = service.resolve(job)
         cfg = service.resolve(profile) if profile else None
-        execute(j, src, profile=cfg, capture_window=options.get("capture", True),
+        def authorize(input_hash, calibration):
+            from . import consent
+            grant = consent.consume(service, "fieldtest", job, profile=profile, options=options,
+                                    calibration=calibration)
+            check(grant["input_hash"] == input_hash, "作业快照与本机授权不一致")
+
+        execute(j, src, profile=cfg, before_execute=authorize, capture_window=options.get("capture", True),
                 hwnd=options.get("hwnd"), timeout=options.get("timeout", 120))
     except Exception as exc:
         j.note(exc)

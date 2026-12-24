@@ -192,6 +192,10 @@ class Service:
         if command in ("audit", "diff", "batch"):
             check(other, "需要另一份文件或计划运行目录 --other")
             second = self.resolve(other)
+        if command in ("native", "batch", "bridge"):
+            from . import consent
+            consent.consume(self, command, path, options=opt, profile=profile, other=other,
+                            engine=engine, calibration=calibration if command != "bridge" else None)
         if command == "export":
             check(path, "指定还不存在的工作区导出路径")
             target = inside(self.root, path, existing=False)

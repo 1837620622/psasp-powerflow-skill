@@ -60,6 +60,8 @@ class NativeIntegration(unittest.TestCase):
         self.service = Service(Path(tmp.name) / "原生试验")
 
     def solve(self, options):
+        from pfkit.consent import approve
+        approve(self.service, "bridge", engine="powsybl", options=options)
         result = self.service.call("bridge", engine="powsybl", options=options, confirm=True)
         self.assertTrue(self.service.call("verify", result["run"])["ok"])
         self.assertEqual(result["source"], "powsybl-native")
