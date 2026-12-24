@@ -38,10 +38,16 @@ def check(ctx, results):
                 if not a or not b:
                     continue
                 up2, dn1, dn2 = _stage(a, keys[1]), _stage(b, keys[0]), _stage(b, keys[1])
-                if up2 and dn1:
-                    # A stage revised to coordinate with the downstream Ⅱ stage is checked against every Ⅱ stage.
-                    revised = "Ⅱ段配合" in up2.get("basis", "") and dn2 is not None
-                    ref = dn2 if revised else dn1
+                ref = None
+                if up2:
+                    # The transformer can set the limit while the line target is still stage II.
+                    target = up2.get("line_stage", up2.get("partner_stage"))
+                    if "line_stage" not in up2 and "partner_stage" not in up2:
+                        # Legacy results carry only a fixed sentence ending. Relay names may include Ⅱ段配合.
+                        if (up2.get("basis") or "").endswith("Ⅱ段配合"):
+                            target = keys[1]
+                    ref = dn2 if target == keys[1] else dn1
+                if ref:
                     add(pid, q["id"], a["name"], "Ⅱ段时间级差", up2["t_s"] - ref["t_s"] >= dt - TOL,
                         f"t2={up2['t_s']:.2f}s，下级{ref['stage']} {ref['t_s']:.2f}s")
                     if kind != "distance":
