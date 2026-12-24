@@ -91,6 +91,23 @@ class RelayArt(unittest.TestCase):
         self.assertTrue(all(float(e.get("x1")) == float(e.get("x2")) for e in segments[::2]))
         self.assertLess(float(segments[3].get("x2")), float(segments[1].get("x2")))
 
+    def test_legacy_next_and_unset_stages(self):
+        curves = example_curves()["curves"]
+        c = curves[0]
+        del c["next_length_km"]
+        del c["next_line"]
+        c["steps"].append({"stage": "未整定Ⅲ段", "skipped": True})
+        q = dict(kind=c["kind"], protection="P2", line="L2", length_km=14, at="B",
+                 steps=[dict(stage="下级瞬时速断保护Ⅰ段", t_s=.000125, reach=.5)])
+        diagrams.coordination_curves({"curves": [c, q]}, self.path)
+        root = self.read()
+        txt = "".join(root.itertext())
+        self.assertNotIn("未整定Ⅲ段", txt)
+        self.assertIn("17 km", txt)
+        self.assertIn("0.000125 s", txt)
+        self.assertIn("下级瞬时速断保护Ⅰ段", txt)
+        self.assertIsNotNone(root.find(".//*[@data-distance-km][@stroke-dasharray]"))
+
     def test_no_numeric_extent_if_downstream_length_is_missing(self):
         cases = example_curves()
         del cases["curves"][0]["next_length_km"]

@@ -332,8 +332,12 @@ def _extent(reach, length, following):
 
 def coordination_curves(setting, path):
     """One distance axis per ordered pair, including forks and legacy single-next data."""
-    curves = [c for c in setting["curves"] if c["steps"]]
-    by_id = {c["protection"]: c for c in curves}
+    by_id = {c["protection"]: c for c in setting["curves"]}
+    curves = []
+    for c in setting["curves"]:
+        steps = [s for s in c["steps"] if not s.get("skipped")]
+        if steps:
+            curves.append(dict(c, steps=steps))
     by_kind = {(c["protection"], c["kind"]): c for c in curves}
     body = []
     top, width = 127, 1180
@@ -383,7 +387,9 @@ def coordination_curves(setting, path):
             body.append(_line(x, y0, x, y0 - ph - 9, SLATE, 1.5, ' stroke-dasharray="4 4"'))
             body.append(_text(x, top + 62, "本线末端", 13, SLATE))
         legend = 762
-        time_x = max(963, legend + 97 + max(_width(s["stage"]) for s, _ in rows))
+        stage_width = max(_width("下级 " + s["stage"]) for s, _ in rows)
+        time_width = max(_width(f'{s["t_s"]:g} s') for s, _ in rows)
+        time_x = max(963, int(legend + 64 + stage_width + time_width))
         width = max(width, time_x + 214)
         body.extend([_text(legend, top + 66, "保护段", 14, SLATE, "start"),
                      _text(time_x, top + 66, "时限", 14, SLATE, "end"),
