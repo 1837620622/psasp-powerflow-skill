@@ -163,10 +163,11 @@ def _formula(v):
 
 def _audit_fields(kind, mapping):
     check(kind in ("buses", "branches"), "只接受母线表或支路表")
-    fields = {"vm", "deg", "kv", "pd", "qd", "pg", "qg"} if kind == "buses" else {
-        "pi", "pj", "qi", "qj", "loss", "load_pct"}
-    cols = mapping.get("columns", {"vm": "vm"} if kind == "buses" else {"pi": "pi"})
-    check(isinstance(cols, dict) and cols and set(cols) <= fields, "列映射无效")
+    fields = (("vm", "deg", "kv", "pd", "qd", "pg", "qg") if kind == "buses" else
+              ("pi", "pj", "qi", "qj", "loss", "load_pct"))
+    cols = mapping.get("columns")
+    check(isinstance(cols, dict) and cols and set(cols) <= set(fields),
+          f"请显式填写非空 columns 映射，{kind} 可选字段为 {', '.join(fields)}")
     eps = number(mapping.get("atol", 0.0001))
     check(eps >= 0, "容差不可为负")
     scale, digits = mapping.get("scale", {}), mapping.get("decimals", {})
@@ -241,6 +242,12 @@ def audit_export(path, result, mapping):
               "表头缺失或重名，需显式指定 id_column 与 columns")
     else:
         header = []
+    # Do not guess localised labels. Only report unused headers that also name
+    # a numeric reference field. IDs and topology keys identify records.
+    numeric = {field.casefold() for row in source.values() for field, value in row.items()
+               if type(value) in (int, float) and field not in ("id", "i", "j", "circuit")}
+    unchecked = [name for name in dict.fromkeys(header)
+                 if name not in names and name.casefold() in numeric]
     seen, issues = set(), []
     stats = {field: dict(checked=0, zeros=0, unexpected_zeros=0,
                          tolerance=tol, scale=mult) for field, (_, mult, tol) in rules.items()}
@@ -253,7 +260,7 @@ def audit_export(path, result, mapping):
         if all(_blank(v) for v in raw):
             continue
         populated += 1
-        rec = dict(zip(header, raw))
+        rec = dict(zip(header, raw, strict=False))
         if any(not _blank(v) for v in raw[len(header):]):
             issues.append(dict(row=i, code="EXTRA_COLUMNS"))
         if _formula(rec.get(id_col)):
@@ -314,7 +321,7 @@ def audit_export(path, result, mapping):
     else:
         status = "MISMATCH" if issues else "MATCH"
     return dict(status=status, checked=count, expected=expected, text_format=metadata,
-                excluded_virtual_kv=sorted(exempt),
+                unchecked_columns=unchecked, excluded_virtual_kv=sorted(exempt),
                 zero_fields=zero_fields, field_stats=stats, source_sha256=initial,
                 issues=issues, ok=status == "MATCH")
 

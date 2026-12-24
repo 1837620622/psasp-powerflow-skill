@@ -21,6 +21,8 @@ python scripts/pf.py audit runs/RUN --root work --other exported.xlsx --options 
 python scripts/pf.py diff runs/RUN --root work --other runs/RUN2
 ```
 
+- 必须填写非空的 `columns`，左边是基准字段，右边是导出表头。缺少映射会直接报错并列出可选字段。上例只核对电压和相角。若要排查功率清零，还要按实际标题加入 `pg`、`qg`、`pd`、`qd`，支路表单独核对。
+- `unchecked_columns` 按表头顺序列出未选中、与基准数值字段同名的列，忽略英文大小写，保留原表头。编号、端点、回路号和基准全空的字段不在其中。自定义标题和中文别名需要手动核对，列表为空也不能证明整份报表正确。
 - CSV、TSV 或单工作表 XLSX 可省略 sheet。header 从 1 起，key 可用唯一 id 或 name。母线可选 vm、deg、kv、pd、qd、pg、qg。支路选 branches，使用 pi、qi、pj、qj、loss、load_pct。空值、公式、重复和遗漏会影响判定。源表的原始百分比数值若已为 1.02，省略 0.01 换算。
 - 导出数值乘 scale 后比较。容差取 atol 和末位半单位乘换算系数绝对值的较大者。只在表的输出精度明确时指定 decimals。
 - MATCH 表示本次映射字段通过。EMPTY 表示缺少有效数据。ALL_ZERO、ZERO_COLUMN、PARTIAL_ZERO 分别提示全表所选量、某整列或部分值出现异常零。MISMATCH 包括缺项和其他差异。检查 summary.json 与存在时的 issues.csv。核对状态不能直接推出软件故障。

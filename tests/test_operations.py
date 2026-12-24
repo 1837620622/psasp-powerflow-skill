@@ -187,10 +187,13 @@ class TestOperations(unittest.TestCase):
         for filename in ("result.json", "buses.csv", "branches.csv", "results.xlsx"):
             self.assertTrue((folder / filename).is_file())
         run = report["run"]
-        audit = self.call("audit", run, other=run + "/results.xlsx", options={"sheet": "Buses"})
+        columns = {"vm": "vm"}
+        audit = self.call("audit", run, other=run + "/results.xlsx",
+                          options={"sheet": "Buses", "columns": columns})
         self.assertEqual(audit["status"], "MATCH")
         (self.root / "export.csv").write_text("id,vm\n1,0\n2,0\n")
-        self.assertEqual(self.call("audit", run, other="export.csv")["status"], "ALL_ZERO")
+        report = self.call("audit", run, other="export.csv", options={"columns": columns})
+        self.assertEqual(report["status"], "ALL_ZERO")
         other = self.call("import", "Temp", profile="units.json")
         self.assertEqual(self.call("diff", run, other=other["run"])["changed"], 0)
         (folder / "result.json").write_text("{}")
