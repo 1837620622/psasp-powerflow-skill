@@ -5,7 +5,9 @@ records whether each value came from the defaults or from the user.
 """
 from __future__ import annotations
 
-from ..common import check, number
+from collections.abc import Mapping
+
+from ..common import Problem, check, number
 from .references import DLT584, NOTICE, TEXTBOOK
 
 # Each entry holds the default, the usual low and high bounds, a label and its basis.
@@ -64,6 +66,29 @@ CRITERIA = {
 }
 
 
+def _bands(key, rows):
+    check(isinstance(rows, (list, tuple)) and rows, f"{key} 须提供非空的判据分段表")
+    bands = []
+    lower = 0.0
+    for index, row in enumerate(rows, 1):
+        label = f"{key} 第 {index} 段"
+        check(isinstance(row, (list, tuple)) and len(row) == 2, f"{label} 须为 [里程上限, 判据值]")
+        upper, value = row
+        # A deliberate final infinity is the existing catch-all convention.
+        # Numerical overflow such as 1e999 must never create a catch-all band.
+        unbounded = str(upper).strip().lower() in {"inf", "+inf", "infinity", "+infinity"}
+        try:
+            upper = float("inf") if unbounded and index == len(rows) else number(upper)
+            value = number(value)
+        except ValueError as exc:
+            raise Problem(f"{label} 需要有效数字，只有最后一段的里程上限可为正无穷") from exc
+        check(upper > lower, f"{label} 里程上限须为正且严格递增")
+        check(value > 0, f"{label} 判据值须为正数")
+        bands.append((upper, value))
+        lower = upper
+    return bands
+
+
 class Coefficients:
     """Resolved values plus where each came from."""
 
@@ -75,7 +100,7 @@ class Coefficients:
         for key, (default, low, high, text, basis) in DEFAULTS.items():
             if key in overrides:
                 value = number(overrides[key])
-                check(low * 0.5 <= value <= high * 2 or (low == 0 and value <= high * 2),
+                check(low * 0.5 <= value <= high * 2,
                       f"{text} {value} 明显超出常用范围 {low}～{high}")
                 origin = "user"
             else:
@@ -84,11 +109,11 @@ class Coefficients:
             self.records.append(dict(key=key, name=text, value=value, low=low, high=high,
                                      origin=origin, basis=basis,
                                      within_range=low <= value <= high))
+        check(criteria is None or isinstance(criteria, Mapping), "criteria 须为判据对象")
         crit = dict(criteria or {})
         unknown = set(crit) - set(CRITERIA)
-        check(not unknown, f"未知校验判据 {sorted(unknown)}")
-        self.criteria = {k: [(float(u), number(v)) for u, v in crit[k]] if k in crit else v
-                         for k, v in CRITERIA.items()}
+        check(not unknown, f"未知校验判据 {sorted(map(str, unknown))}")
+        self.criteria = {k: _bands(k, crit[k]) if k in crit else list(v) for k, v in CRITERIA.items()}
         self.notice = NOTICE
 
     def __getitem__(self, key):

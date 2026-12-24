@@ -234,3 +234,33 @@ class RelayOptions(unittest.TestCase):
         for value in ("false", "true", 0, 1, None):
             with self.subTest(value=value), self.assertRaisesRegex(Problem, "permanent"):
                 simulate(self.model, result, [{"location": "B", "permanent": value}], Coefficients())
+
+
+class SettingInputBounds(unittest.TestCase):
+    def test_zero_lower_time_bound_allows_zero_but_not_negative_delays(self):
+        for key in ("t_accel", "t_i1"):
+            with self.subTest(key=key):
+                self.assertEqual(Coefficients({key: 0})[key], 0)
+                with self.assertRaises(Problem):
+                    Coefficients({key: -0.001})
+
+    def test_invalid_criteria_fail_during_setup(self):
+        invalid = (
+            [], None, "12", [1], [[10]], [[10, 1, 2]], [[True, 1]], [[10, False]],
+            [[float("nan"), 1]], [[10, float("nan")]], [[10, float("inf")]], [[10, None]],
+            [[-1, 1]], [[0, 1]], [[10, -1]], [[10, 0]], [[20, 1.5], [20, 1.4]],
+            [[50, 1.4], [20, 1.5]], [[float("inf"), 1.5], [10, 1.4]], [["1e999", 1.4]],
+        )
+        for bands in invalid:
+            with self.subTest(bands=bands), self.assertRaisesRegex(Problem, "ksen_i2"):
+                Coefficients(criteria={"ksen_i2": bands})
+        with self.assertRaises(Problem):
+            Coefficients(criteria=[])
+
+    def test_length_band_boundaries_and_finite_last_band_are_preserved(self):
+        settings = Coefficients(criteria={"ksen_i2": [[5, 1.6], ["15", "1.4"], [float("inf"), 1.2]],
+                                          "ksen_z2": ((10, 1.8), (40, 1.3))})
+        self.assertEqual([settings.required("ksen_i2", km) for km in (5, 10, 15, 100)], [1.6, 1.4, 1.4, 1.2])
+        self.assertEqual(settings.required("ksen_z2", 90), 1.3)
+        self.assertEqual(settings.required("ksen_0_2", 90), 1.3)
+        self.assertEqual(Coefficients().required("ksen_i2", 20), 1.5)
