@@ -150,3 +150,15 @@ class NotApplicable(unittest.TestCase):
         self.assertFalse(out["ok"])
         self.assertTrue(out["problems"])
         self.assertEqual(out["not_applicable"], [])
+
+class MalformedRows(unittest.TestCase):
+    def test_fault_identity_never_raises_keyerror_or_infers_an_unusable_match(self):
+        from pfkit.common import Problem
+        for side, field in (("theory", "mode"), ("native", "type"), ("native", "location")):
+            with self.subTest(side=side, field=field):
+                ref = dict(mode="A", location="B", type="3ph", fault_ka=1)
+                imported = dict(ref)
+                del (ref if side == "theory" else imported)[field]
+                with self.assertRaisesRegex(Problem, field):
+                    comparison.compare(dict(source="theory-python", faults=[ref]),
+                                       dict(source="psasp-sc-import", faults=[imported]))

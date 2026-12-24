@@ -22,6 +22,14 @@ def compare(theory, native, *, tolerance=0.05, mode=None, quantities=None):
     tol = number(tolerance)
     check(0 < tol < 1, "tolerance 应在 0 与 1 之间")
     check(mode is None or (isinstance(mode, str) and mode.strip()), "mode 须为非空运行方式名")
+    for data, required, label in ((theory, ("mode", "location", "type"), "独立计算"),
+                                  (native, ("location", "type"), "导入表")):
+        check(isinstance(data.get("faults"), list), f"{label} 缺少故障记录 faults")
+        for n, row in enumerate(data["faults"], 1):
+            check(isinstance(row, dict), f"{label} 第 {n} 条故障记录须为对象")
+            for key in required:
+                check(isinstance(row.get(key), str) and row[key].strip(), f"{label} 第 {n} 条 {key} 为空或格式错误")
+            check(row.get("mode") is None or isinstance(row.get("mode"), str), f"{label} 第 {n} 条 mode 格式错误")
     if quantities is None:
         # scimport always supplies the maximum phase magnitude, even if derived.
         # Compare one column contract for the table, not a different subset per row.
