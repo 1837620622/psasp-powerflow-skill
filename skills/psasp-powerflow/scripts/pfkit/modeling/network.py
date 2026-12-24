@@ -228,7 +228,7 @@ def _list(value):
     return [s.strip() for s in re.split(r"[,，;；、\s]+", str(value)) if s.strip()]
 
 
-def _ratio(value, where):
+def _ratio(value, where, *, voltage=False):
     """CT/PT ratio as primary/secondary, e.g. 600/5 -> 120."""
     if value is None:
         return None
@@ -237,9 +237,17 @@ def _ratio(value, where):
     else:
         text = str(value).replace("：", ":").replace("／", "/").strip()
         decimal = r"(?:\d+(?:\.\d*)?|\.\d+)"
-        m = re.fullmatch(rf"({decimal})\s*(?:kv|a)?\s*[/:]\s*({decimal})\s*(?:kv|v|a)?", text, re.I)
+        part = rf"({decimal})\s*(k?[va])?"
+        m = re.fullmatch(rf"{part}\s*[/:]\s*{part}", text, re.I)
         check(m is not None, f"{where} 互感器变比格式应为 600/5 或 110/0.1")
-        p, s = number(m.group(1)), number(m.group(2))
+        p, s = number(m[1]), number(m[3])
+        # A single unit annotation expresses a common unit for the pair.
+        u = (m[2] or m[4] or "").lower()
+        v = (m[4] or m[2] or "").lower()
+        dim = "v" if voltage else "a"
+        check(not u or (u.endswith(dim) and v.endswith(dim)), f"{where} 互感器变比的电压、电流单位不一致")
+        p = number(p * (1000 if u.startswith("k") else 1))
+        s = number(s * (1000 if v.startswith("k") else 1))
         check(s > 0, f"{where} 互感器变比必须为正")
         ratio = number(p / s)
     check(ratio > 0, f"{where} 互感器变比必须为正")
@@ -274,7 +282,7 @@ def normalize(raw: dict) -> dict:
         kv = _f(b, "kv", positive=True, where=f"母线 {bid}")
         buses[bid] = dict(id=bid, name=str(b.get("name") or bid), kv=kv,
                           un_kv=_f(b, "un_kv", NOMINAL.get(round(kv, 2), kv), positive=True, where=f"母线 {bid}"),
-                          pt=_ratio(b.get("pt"), f"母线 {bid}"))
+                          pt=_ratio(b.get("pt"), f"母线 {bid}", voltage=True))
         model["buses"].append(buses[bid])
     check(buses, "至少需要一条母线")
 
@@ -462,7 +470,7 @@ def normalize(raw: dict) -> dict:
             check(at in (lines[lid]["from"], lines[lid]["to"]), f"{w} 安装母线须为线路端点")
             item.update(line=lid, at=at, far=lines[lid]["to"] if at == lines[lid]["from"] else lines[lid]["from"],
                         ct=_ratio(p.get("ct"), w) or lines[lid]["ct"],
-                        pt=_ratio(p.get("pt"), w) or buses[at]["pt"],
+                        pt=_ratio(p.get("pt"), w, voltage=True) or buses[at]["pt"],
                         max_load_a=_f(p, "max_load_a", lines[lid]["max_load_a"] or lines[lid]["rated_a"],
                                       required=False, positive=True, where=w),
                         downstream=_list(p.get("downstream")) or None,
