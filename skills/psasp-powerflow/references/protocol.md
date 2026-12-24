@@ -7,9 +7,9 @@
 在技能根目录执行下面的命令。这里假定副本在 `work/Job` 下，潮流卡片在 `work/Job/Temp`。只有 Temp 副本时直接指定该目录。
 
 ```powershell
-python scripts/pf.py discover --root work
-python scripts/pf.py doctor --root work
-python scripts/pf.py detect Job --root work
+python scripts/pf.py discover --root "$HOME/PSASP-Work"
+python scripts/pf.py doctor --root "$HOME/PSASP-Work"
+python scripts/pf.py detect Job --root "$HOME/PSASP-Work"
 ```
 
 `doctor` 分开报告 `PSASP_UI_EXE` 和 `PSASP_LF_EXE` 指定的本机程序版本。可选的 `PSASP_INSTALL_DIR` 仅在安装根目录、bin、.program 下查找候选文件。只读 Windows 版本资源，不执行文件。程序名和目录名均不用于判定版本。文件版本 7.4.1 或 7.4.1 加一段构建号会标为 `target-file-version`，7.41 单独标为 `7.41-hint-only`。`discover` 另查注册表、运行程序及有限的常见安装路径。两端文件资源的前三段冲突时，`version_conflict` 为真。两个程序的大版本冲突时，`family_conflict` 为真。未核对本机关于页、模块授权和同版作业之前，不能据此声称通过兼容性验收。
@@ -45,7 +45,7 @@ python scripts/pf.py detect Job --root work
 ```
 
 ```powershell
-python scripts/pf.py calibrate Job/Temp --root work --options reference.json
+python scripts/pf.py calibrate Job/Temp --root "$HOME/PSASP-Work" --options reference.json
 ```
 
 可增加 `expected_case` 和 `expected_input_hash` 限定预期作业。默认 `max_age_hours` 为 168，`require_trace` 为 true。归档经核对可调整时效。确实没有可识别的迭代轨迹时，核实原生报告后可以显式设 `require_trace=false`，报告仍保留警告。已有末次失配超限、状态失败或新旧卡片混用时均停止。

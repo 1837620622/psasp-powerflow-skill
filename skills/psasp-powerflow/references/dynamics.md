@@ -3,8 +3,8 @@
 先从 PSASP 保存同一方案、同一次作业的文件，复制时保留原始时间。工具只读这份副本，不运行程序、不生成波形或特征值。目录下只有一组记录时会自动选择，同时有两组时请用 `kind` 明确指定。
 
 ```powershell
-python scripts/pf.py dynamics Job/Temp --root work
-python scripts/pf.py dynamics Job/Temp --root work --options read-sst.json
+python scripts/pf.py dynamics Job/Temp --root "$HOME/PSASP-Work"
+python scripts/pf.py dynamics Job/Temp --root "$HOME/PSASP-Work" --options read-sst.json
 ```
 
 首次检查只读结构和时间，记录 `cal_code_raw`、`records`、`snapshot` 和文件摘要。`status=structure-only` 时不会导出 CSV 或判定稳定性，`ok` 仅说明这次检查通过。需要导出时，先根据本机同版本帮助和原生报表核实成功码、字段顺序、单位、作业名和时间。在工作区保存对应的 JSON，再把 `confirmed` 设为 `true`。下方的 1 仅示意成功码位置，不是预设的厂商返回值。请用本机已知成功作业的码值核对，不能直接把待查文件首行当成成功码。

@@ -39,3 +39,16 @@ class Contract(unittest.TestCase):
         self.assertNotIn("--profile native-profile.json", guide)
         self.assertRegex(guide, "native Temp .*--profile profile.json")
         self.assertIn("input_hash", guide)
+
+    def test_workspace_rejected_before_writing_into_skill(self):
+        from pfkit.common import Problem
+        from pfkit.service import Service
+        with tempfile.TemporaryDirectory(dir=SKILL) as tmp:
+            root = Path(tmp)
+            with self.assertRaises(Problem):
+                Service(root / "client" / "nested")
+            self.assertFalse((root / "client").exists())
+            with self.assertRaises(Problem):
+                Service(SKILL)
+        for doc in [SKILL / "SKILL.md", *(SKILL / "references").glob("*.md")]:
+            self.assertNotIn("--root work", doc.read_text("utf-8"), str(doc))

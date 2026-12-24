@@ -66,7 +66,7 @@ def run_xiidm(network, *, authorized=False):
 `reference` 是已映射的 PSASP 母线。按同一同步分区选至少两条母线。角度先减去各自的参考角，再处理 ±180° 边界。线路和双绕组变压器要同时映射两端，端点相反时交换两侧数值，均按母线流入支路为正。三绕组虚拟星点、未连接支路和直流结果不能直接使用该映射。
 
 ```bash
-python scripts/pf.py diff runs/PSASP_RUN --other runs/POWSYBL_RUN --options mapping.json --root work
+python scripts/pf.py diff runs/PSASP_RUN --other runs/POWSYBL_RUN --options mapping.json --root "$HOME/PSASP-Work"
 ```
 
 MCP 调用 `psasp_compare(left, right, mapping)`，或 Python 调用 `svc.call("diff", left, other=right, options=mapping)`。不提供映射时仍按原方式比较两份 PSASP 结果。读取 `measurements.csv` 的两侧原值、差值、容差、端点交换标记和 `exceeds`。`changed` 是超出容差的字段数，`unmapped_psasp_buses` 和 `unmapped_psasp_branches` 表示未覆盖的范围。零差异仅适用于已比对的量，不能据此认定整个模型等价。
