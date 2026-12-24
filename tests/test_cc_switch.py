@@ -121,3 +121,15 @@ class Check(unittest.TestCase):
             self.assertNotEqual(rc, 0)
             self.assertFalse(json.loads(body)["ok"])
             self.assertEqual(launch.call_count, 1)
+
+    def test_alias_for_same_venv_parent_keeps_standard_launcher(self):
+        alias = self.base / "别名"
+        try:
+            alias.symlink_to(self.exe.parent, target_is_directory=True)
+        except OSError:
+            self.skipTest("No symlink privilege")
+        self.write(python=str(alias / self.exe.name))
+        self.assertEqual(self.module["runtime"](), (self.exe, self.version))
+        self.write(python=str(self.exe.parent / ".." / self.exe.parent.name / self.exe.name))
+        with self.assertRaises(ValueError):
+            self.module["runtime"]()

@@ -60,7 +60,10 @@ def runtime():
     # Never run a command from the receipt. Keep the venv launcher path intact
     # even when bin/python is a symlink to the system interpreter.
     recorded = record.get("python")
-    if not isinstance(recorded, str) or Path(recorded) != exe:
+    candidate = Path(recorded) if isinstance(recorded, str) else Path()
+    if (not candidate.is_absolute() or ".." in candidate.parts
+            or str(candidate).startswith(("//", chr(92))) or candidate.name != exe.name
+            or not candidate.parent.samefile(exe.parent) or not candidate.samefile(exe)):
         raise ValueError("安装回执的解释器路径与标准运行环境不符")
     if not (folder / "venv/pyvenv.cfg").is_file() or not exe.is_file():
         raise ValueError("虚拟环境不完整，请重新安装")
