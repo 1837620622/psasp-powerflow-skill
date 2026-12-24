@@ -104,3 +104,18 @@ class Contract(unittest.TestCase):
                 if "approve.py" in block and "--confirm" in block:
                     chain = block.split("approve.py", 1)[1].split("--confirm", 1)[0]
                     self.assertRegex(chain, r"\$LASTEXITCODE -ne 0\) \{ throw", path)
+
+    def test_cli_consumes_only_the_selected_option_form(self):
+        import pf
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pf.Service, "call", return_value={}) as handler, \
+                patch("pfkit.service.binding.restore"), patch("sys.stdout"), patch("sys.stderr"):
+            for argv in (["route", "--request", "查清零"], ["temp", "Job", "--max-age-hours", "96"],
+                         ["doctor"]):
+                with self.subTest(argv=argv), patch.object(pf.json, "loads") as parse:
+                    self.assertEqual(pf.main([*argv, "--root", tmp]), 0)
+                    parse.assert_not_called()
+            handler.reset_mock()
+            for option in ("--json", "--options"):
+                with self.subTest(option=option):
+                    self.assertEqual(pf.main(["doctor", "--root", tmp, option, ""]), 1)
+            handler.assert_not_called()
