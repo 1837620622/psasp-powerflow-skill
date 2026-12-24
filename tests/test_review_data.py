@@ -148,3 +148,48 @@ class BranchDirection(unittest.TestCase):
                 self.assertEqual(rows[2][col], "否")
             finally:
                 book.close()
+
+
+def with_transformer():
+    raw = radial()
+    raw["buses"].append({"id": "C", "kv": 37})
+    raw["transformers"] = [{"id": "T", "hv": "B", "lv": "C", "sn_mva": 60, "uk_pct": 10}]
+    return raw
+
+
+class EquipmentParameters(unittest.TestCase):
+    def test_neutral_resistance_must_be_finite_and_nonnegative(self):
+        for value in ("-2", "-0.01", -2, float("nan"), float("inf"), "1e999"):
+            for override in (False, True):
+                raw = with_transformer()
+                if override:
+                    raw["modes"][0]["neutral"] = {"T": value}
+                else:
+                    raw["transformers"][0]["hv_neutral"] = value
+                with self.subTest(value=value, override=override), self.assertRaises(Problem):
+                    normalize(raw)
+
+    def test_neutral_aliases_and_resistance_units_are_preserved(self):
+        for value, expected in ((0, {"ohm": 0}), (1, {"ohm": 1}), ("2.5", {"ohm": 2.5}),
+                                ("0", "open"), ("1", "solid"), ("间隙", "open"), (True, "solid")):
+            raw = with_transformer()
+            raw["transformers"][0]["hv_neutral"] = value
+            with self.subTest(value=value):
+                self.assertEqual(normalize(raw)["transformers"][0]["hv_neutral"], expected)
+
+    def test_reject_nonfinite_or_malformed_instrument_ratios(self):
+        for value in (float("inf"), float("nan"), "9" * 309 + "/5", "600/" + "9" * 309,
+                      "9" * 308 + "/0.1", "1..2/1"):
+            for kind, key in (("lines", "ct"), ("buses", "pt")):
+                raw = radial()
+                raw[kind][0][key] = value
+                with self.subTest(key=key, value=value), self.assertRaises(Problem):
+                    normalize(raw)
+
+    def test_valid_ct_and_pt_ratios(self):
+        raw = radial()
+        raw["lines"][0]["ct"] = 120
+        raw["buses"][0]["pt"] = "110 kV／.1 kV"
+        model = normalize(raw)
+        self.assertEqual(model["lines"][0]["ct"]["ratio"], 120)
+        self.assertEqual(model["buses"][0]["pt"]["ratio"], 1100)
