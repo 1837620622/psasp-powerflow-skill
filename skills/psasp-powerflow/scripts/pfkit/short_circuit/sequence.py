@@ -47,7 +47,7 @@ def split_line(model, line_id, fraction):
         second = {line_id: line_id + "#2", other: other + ("#2" if mu["same_direction"] else "#1")}
         new["mutuals"].remove(mu)
         for names, share, tag in ((first, fraction, "#1"), (second, 1 - fraction, "#2")):
-            new["mutuals"].append(dict(mu, id=mu["id"] + tag, pair=[names[p] for p in mu["pair"]],
+            new["mutuals"].append(dict(mu, id=mu["id"] + tag, split_parent=mu["id"], pair=[names[p] for p in mu["pair"]],
                                        r0m_ohm=mu["r0m_ohm"] * share, x0m_ohm=mu["x0m_ohm"] * share))
         break
     return new, node
@@ -203,6 +203,7 @@ class Network:
         everything = {x["id"]: x for x in model["lines"]}
         grounded = set((mode or {}).get("grounded_out", []))
         coupled = set()
+        return_loops = {}
         for mu in model.get("mutuals", []):
             ends = []
             for lid in mu["pair"]:
@@ -222,11 +223,29 @@ class Network:
             zm = complex(mu["r0m_ohm"], mu["x0m_ohm"]) / (kv * kv / self.base)
             if not mu["same_direction"]:
                 zm = -zm
+            if mu.get("split_parent") and any(e[1] is None for e in ends):
+                # Splitting the live conductor does not ground the *middle* of
+                # the companion. Both companion sections carry the same current.
+                i = 0 if ends[0][1] is not None else 1
+                key = mu["split_parent"]
+                return_loops.setdefault(key, []).append((ends[i][:3], zs[i], zm, zs[1 - i]))
+                continue
             det = zs[0] * zs[1] - zm * zm
             check(abs(det) > EPS, f"零序互感 {mu['id']} 使耦合阻抗矩阵奇异")
             yb = [[zs[1] / det, -zm / det], [-zm / det, zs[0] / det]]
             self._pairs.append(dict(id=mu["id"], ends=[(e[0], e[1], e[2]) for e in ends], y=yb))
             coupled.update(e[0] for e in ends if e[1] is not None)
+        for name, parts in return_loops.items():
+            check(len(parts) == 2, f"接地回线 {name} 的耦合区段不完整")
+            (a, za, ma, ga), (b, zb, mb, gb) = parts
+            # Eliminate the single closed return circuit from the 3x3
+            # impedance matrix. Its off-diagonal term couples both live spans.
+            zg = ga + gb
+            check(abs(zg) > EPS, f"接地回线 {name} 阻抗为零")
+            ab = -ma * mb / zg
+            yb = invert([[za - ma * ma / zg, ab], [ab, zb - mb * mb / zg]])
+            self._pairs.append(dict(id=name, ends=[a, b], y=yb))
+            coupled.update((a[0], b[0]))
         return coupled
 
     def _stamp_pair(self, y0, pair):
