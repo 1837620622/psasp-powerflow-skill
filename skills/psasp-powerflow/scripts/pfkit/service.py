@@ -269,7 +269,7 @@ def _dynamics(req):
 def _bridge(req):
     if req.engine == "powsybl":
         from . import powsybl
-        payload = powsybl.run(req.src, req.dest, req.opt)
+        payload = powsybl._launch(req)
     else:
         payload = bridges.run(req.engine, req.src, req.dest, req.opt)
     payload["ok"] = payload.get("converged") is True

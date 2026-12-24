@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,14 @@ class ClientAdapters(unittest.TestCase):
 
     def read(self, name):
         return json.loads((self.folder / name).read_text(encoding="utf-8"))
+
+    def test_codex_is_disabled_until_the_operator_requests_a_session(self):
+        generate(self.work, self.launch)
+        cfg = tomllib.loads((self.folder / "codex-mcp.toml").read_text(encoding="utf-8"))
+        entry = cfg["mcp_servers"][NAME]
+        self.assertIs(entry["enabled"], False)
+        self.assertEqual([entry["command"], *entry["args"]], self.launch)
+        self.assertGreater(entry["tool_timeout_sec"], 120)
 
     def test_local_stdio_layouts(self):
         original = self.launch[:]

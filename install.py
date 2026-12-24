@@ -1,10 +1,11 @@
-"""Install local skills, export stdio settings and optionally register user-level clients."""
+"""Install local skills or inspect and remove user-level MCP registrations."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -130,28 +131,46 @@ def _cli(client, home, work):
     return None
 
 
-def _existing(client, home, launch):
+def _client_config(client, home):
     if client == "codex":
-        path = Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml"
-        section = "mcp_servers"
-    else:
-        path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home) / ".claude.json"
-        section = "mcpServers"
-    if not path.is_absolute() or _linked_destination(path):
+        return Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml"
+    if client == "claude":
+        return Path(os.environ.get("CLAUDE_CONFIG_DIR") or home) / ".claude.json"
+    if client == "antigravity":
+        return home / ".gemini/config/mcp_config.json"
+    raise ValueError("Unknown client")
+
+
+def _server(client, home, work):
+    """Inspect just the user entry. Do not log settings or probe a configured command."""
+    path = _client_config(client, home)
+    if (not path.is_absolute() or ".." in path.parts or path.as_posix().startswith("//")
+            or _linked_destination(path) or path.is_relative_to(work)
+            or path.is_relative_to(SOURCE.parent.parent)):
         raise ValueError("Unsupported client configuration path")
     try:
-        text = path.read_text("utf-8-sig")
+        info = path.lstat()
     except FileNotFoundError:
         return None
-    data = tomllib.loads(text) if client == "codex" else json.loads(text)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 8_000_000:
+        raise ValueError("Unsupported client configuration file")
+    text = path.read_text("utf-8-sig")
+    data = tomllib.loads(text) if client == "codex" else json.loads(text, object_pairs_hook=_unique)
+    section = "mcp_servers" if client == "codex" else "mcpServers"
     if not isinstance(data, dict) or not isinstance(data.get(section, {}), dict):
         raise ValueError("Invalid client configuration")
     records = data.get(section, {})
-    if NAME not in records:
+    if NAME in records and not isinstance(records[NAME], dict):
+        raise ValueError("Invalid MCP server")
+    return records.get(NAME)
+
+
+def _existing(client, home, work, launch):
+    existing = _server(client, home, work)
+    if existing is None:
         return None
-    existing = records[NAME]
-    if (isinstance(existing, dict) and existing.get("command") == launch[0]
-            and existing.get("args") == launch[1:] and existing.get("enabled", True) is True):
+    if (existing.get("command") == launch[0] and existing.get("args") == launch[1:]
+            and existing.get("enabled", True) is True):
         return "already_registered"
     return "name_conflict"
 
@@ -164,7 +183,7 @@ def _add_args(client, launch):
 def register_client(client, home, work, launch):
     """Never overwrite a known registration. Verify the user record after CLI execution."""
     try:
-        status = _existing(client, home, launch)
+        status = _existing(client, home, work, launch)
         if status:
             return status
         command = _cli(client, home, work)
@@ -183,13 +202,13 @@ def register_client(client, home, work, launch):
                     return "check_failed"
                 if any(r["name"] == NAME for r in rows):
                     return "name_conflict"
-            status = _existing(client, home, launch)
+            status = _existing(client, home, work, launch)
             if status:
                 return status
             response = run(_add_args(client, launch)[1:])
             if response.returncode:
                 return "registration_failed"
-        status = _existing(client, home, launch)
+        status = _existing(client, home, work, launch)
         return "registered" if status == "already_registered" else status or "unverified"
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         return "check_failed"
@@ -202,17 +221,18 @@ def _unique(pairs):
     return data
 
 
-def _antigravity(home, launch):
-    """Merge the user's Antigravity map, preserving conflicts and backing up original bytes."""
-    folder = home / ".gemini" / "config"
-    path = folder / "mcp_config.json"
+def _antigravity(home, launch, *, remove=None):
+    """Edit one Antigravity entry, preserving conflicts and backing up original bytes."""
+    path = _client_config("antigravity", home)
+    folder = path.parent
     backup = None
     temporary = None
     try:
-        if any(_link(p) for p in (folder.parent, folder, path)):
+        if _linked_destination(path):
             return "check_failed", None
-        folder.mkdir(parents=True, exist_ok=True)
-        if path.exists() and (not path.is_file() or path.stat().st_size > 8_000_000):
+        if remove is None:
+            folder.mkdir(parents=True, exist_ok=True)
+        if path.exists() and (not path.is_file() or path.stat().st_nlink != 1 or path.stat().st_size > 8_000_000):
             return "check_failed", None
         raw = path.read_bytes() if path.exists() else None
         data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique) if raw is not None else {}
@@ -221,10 +241,15 @@ def _antigravity(home, launch):
         servers = data.setdefault("mcpServers", {})
         if not isinstance(servers, dict) or any(not isinstance(v, dict) for v in servers.values()):
             return "check_failed", None
-        new = dict(command=launch[0], args=launch[1:], env={})
-        if NAME in servers:
-            return ("already_registered" if servers[NAME] == new else "name_conflict"), None
-        servers[NAME] = new
+        if remove is not None:
+            if servers.get(NAME) != remove:
+                return "changed", None
+            del servers[NAME]
+        else:
+            new = dict(command=launch[0], args=launch[1:], env={})
+            if NAME in servers:
+                return ("already_registered" if servers[NAME] == new else "name_conflict"), None
+            servers[NAME] = new
         encoded = (json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode()
         if json.loads(encoded) != data:
             raise ValueError("Configuration could not be preserved")
@@ -247,7 +272,8 @@ def _antigravity(home, launch):
             os.replace(temporary, path)
         else:
             os.link(temporary, path)  # Atomic create-only, never replace a concurrent writer.
-        return ("registered" if path.read_bytes() == encoded else "unverified"), backup
+        success = "removed" if remove is not None else "registered"
+        return (success if path.read_bytes() == encoded else "unverified"), backup
     except (OSError, ValueError, RuntimeError):
         return "check_failed", backup
     finally:
@@ -258,6 +284,54 @@ def _antigravity(home, launch):
 def _skill_bases(home):
     return {"codex": home / ".agents" / "skills", "claude": home / ".claude" / "skills",
             "antigravity": home / ".gemini" / "config" / "skills"}
+
+
+def _clients(client):
+    if client == "all":
+        return ["codex", "claude", "antigravity"]
+    return ["codex", "claude"] if client == "both" else [client]
+
+
+def _registration(client, home, work, *, remove=False):
+    """Match the installer's stdio layout, including old venv/workspace paths."""
+    try:
+        entry = _server(client, home, work)
+        if entry is None:
+            return "absent"
+        exe, args = entry.get("command"), entry.get("args")
+        script = _skill_bases(home)[client] / NAME / "scripts/mcp_server.py"
+        if (entry.get("type", "stdio") != "stdio" or "url" in entry or "serverUrl" in entry
+                or not isinstance(exe, str) or not Path(exe).is_absolute()
+                or not re.fullmatch(r"python(?:3(?:[.]\d+)?)?(?:[.]exe)?", Path(exe).name.lower())
+                or not isinstance(args, list) or len(args) != 3 or args[1] != "--root"
+                or not all(isinstance(a, str) and a.isprintable() for a in args)
+                or Path(args[0]) != script or not Path(args[2]).is_absolute()
+                or _linked_destination(script)):
+            return "name_conflict"
+        if not remove:
+            disabled = entry.get("enabled") is False or entry.get("disabled") is True
+            return "disabled" if disabled else "registered"
+        if client == "antigravity":
+            return _antigravity(home, None, remove=entry)[0]
+        command = _cli(client, home, work)
+        if not command:
+            return "cli_missing"
+        scope = ["--scope", "user"] if client == "claude" else []
+        with tempfile.TemporaryDirectory() as tmp:
+            if _server(client, home, work) != entry:
+                return "changed"
+            result = subprocess.run([*command, "mcp", "remove", NAME, *scope], cwd=tmp,
+                                    shell=False, stdin=subprocess.DEVNULL, capture_output=True, timeout=25)
+        if result.returncode:
+            return "remove_failed"
+        return "removed" if _server(client, home, work) is None else "unverified"
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return "check_failed"
+
+
+def _registrations(args, *, remove=False):
+    home, work = Path.home().resolve(), args.workspace.expanduser().resolve()
+    return {c: _registration(c, home, work, remove=remove) for c in _clients(args.client)}
 
 
 def _managed_paths(home):
@@ -278,8 +352,7 @@ def install(args):
     if work.parent == work or home.is_relative_to(work):
         raise ValueError("Use an isolated project directory.")
     bases = _skill_bases(home)
-    clients = (list(bases) if args.client == "all" else
-               ["codex", "claude"] if args.client == "both" else [args.client])
+    clients = _clients(args.client)
     managed, secondary = _managed_paths(home)
     if _link(managed) or (managed / "SKILL.md").is_file():
         raise _managed_warning(managed)
@@ -308,6 +381,7 @@ def install(args):
     python = os.path.abspath(sys.executable)  # Preserve the virtual environment launcher.
     configs = None
     records = []
+    previous = _registrations(args)
     for client in clients:
         if client == "antigravity" and skip_agy:
             record = dict(client=client, registration="not_detected", client_configs=configs,
@@ -337,6 +411,13 @@ def install(args):
                 record["next"] = ("同名服务已保留，请在客户端核对原有配置。" if status == "name_conflict"
                                   else "请检查客户端是否安装并核对配置，按 mcp_argv（如有）注册，"
                                        "或将模板中的服务条目合并到现有配置。")
+        record["existing_mcp"] = previous[client]
+        if record["registration"] == "manual":
+            if previous[client] in {"registered", "disabled"}:
+                record["next"] = (f"已保留原配置。用 python install.py unregister --client {client} 预览，"
+                                  "仅在明确同意移除该客户端的条目后追加 --confirm。")
+            elif previous[client] in {"name_conflict", "check_failed"}:
+                record["next"] = "无法确认旧配置，已保留原文件。请在客户端内核对同名服务。"
         records.append(record)
         # A redirected Windows console may default to a code page without these path characters.
         encoding = (getattr(sys.stdout, "encoding", None) or "utf-8").lower()
@@ -402,7 +483,6 @@ def _runtime_only(args):
 
 def install_and_verify(args):
     """Check each deployed copy, without opening a user project or retaining a server."""
-    import re
     path = _receipt_path(args.workspace)
     runtime = _runtime_only(args)
     report = dict(ok=False, native_tested=False, python=os.path.abspath(sys.executable),
@@ -421,7 +501,13 @@ def install_and_verify(args):
         report["version"] = versions[0]
         original = _contents(SOURCE)
         step = "install"
-        records = [] if runtime else install(args)
+        if runtime:
+            records = []
+            report["existing_mcp"] = _registrations(args)
+            print(json.dumps({"existing_mcp": report["existing_mcp"]}))
+        else:
+            records = install(args)
+            report["existing_mcp"] = {item["client"]: item["existing_mcp"] for item in records}
         for item in records:
             if not item.get("skill"):
                 continue
@@ -457,9 +543,13 @@ def install_and_verify(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("action", nargs="?", choices=["install", "unregister"], default="install",
+                        help="unregister previews user MCP entries unless --confirm is given")
+    parser.add_argument("--confirm", action="store_true", help="remove one matching user MCP entry")
     parser.add_argument("--client", choices=["codex", "claude", "both", "antigravity", "all"], required=True)
-    parser.add_argument("--workspace", type=Path, default=Path.home() / "PSASP-Work")
+    parser.add_argument("--workspace", type=Path,
+                        default=Path(os.environ.get("PSASP_WORKSPACE") or Path.home() / "PSASP-Work"))
     parser.add_argument("--upgrade", action="store_true", help="back up and replace a changed copy")
     parser.add_argument("--runtime-only", action="store_true",
                         help="verify the runtime only, leaving all skills and MCP settings to CC Switch")
@@ -470,6 +560,19 @@ def main():
     flags.add_argument("--auto-register", action="store_true", help="register where a client is available")
     try:
         args = parser.parse_args()
+        if args.action == "unregister":
+            if args.upgrade or args.verify_installed or args.register or args.auto_register or args.runtime_only:
+                parser.error("unregister cannot be combined with installation flags")
+            if args.confirm and (args.client in {"all", "both"} or _runtime_only(args)):
+                parser.error("choose one client outside runtime-only mode to confirm removal")
+            statuses = _registrations(args, remove=args.confirm)
+            print(json.dumps({"removal" if args.confirm else "existing_mcp": statuses}))
+            if "check_failed" in statuses.values() or (
+                    args.confirm and not set(statuses.values()) <= {"removed", "absent"}):
+                parser.exit(1)
+            return
+        if args.confirm:
+            parser.error("--confirm requires unregister")
         if args.verify_installed or _runtime_only(args):
             install_and_verify(args)
         else:

@@ -45,10 +45,12 @@ class PowSyBlOptions(unittest.TestCase):
     def test_no_external_references(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "不受信任.xiidm"
-            for xml in ('<!DOCTYPE network><network/>', '<other/>',
-                        '<network xmlns:e="http://www.w3.org/2001/XInclude"><e:include/></network>'):
+            for xml, reason in (('<!DOCTYPE network><network/>', "拒绝含外部内容"),
+                                ('<other/>', "不是 IIDM 网络"),
+                                ('<network xmlns:e="http://www.w3.org/2001/XInclude"><e:include/></network>',
+                                 "不允许引用外部 XML")):
                 path.write_text(xml, encoding="utf-8")
-                with self.assertRaises(Problem):
+                with self.assertRaisesRegex(Problem, reason):
                     powsybl.run(path, Path(d), {})
             self.assertEqual(list(Path(d).iterdir()), [path])
 

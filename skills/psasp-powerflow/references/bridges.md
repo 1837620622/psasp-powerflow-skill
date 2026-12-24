@@ -6,7 +6,7 @@
 
 每次运行先由操作者在本机交互终端执行 `approve.py`，核实输入、引擎、选项和软件使用许可。按[单次确认说明](consent.md)手动完成确认，成功后在 180 秒内按相同参数执行 `pf.py`。取消、过期或输入变化时停止。`--confirm` 只表达执行意图，不能签发许可。MCP 入口 `psasp_bridge` 和 Python 接口共用同一次许可，任选一个执行入口。
 
-MATPOWER 和 OpenDSS 的输入限 16 MB 以内的单个文本文件，优先 UTF-8，兼容 GB18030。超时默认 120 秒，允许 1 至 3600 的整数。自定义时在工作区保存 `timeout.json`，内容如 `{"timeout":300}`，确认和执行两条命令都加上 `--options timeout.json`。软件缺失、许可失败、超时或结果文件不完整时停止，保留存在的 `engine.log` 和错误说明。出现 `converged=false` 时只报告未收敛，不沿用别的作业数值。
+MATPOWER 和 OpenDSS 的输入限 16 MB 以内的单个文本文件，优先 UTF-8，兼容 GB18030。三个引擎的超时默认都是 120 秒，允许 1 至 3600 的整数。自定义时在工作区保存 `timeout.json`，内容如 `{"timeout":300}`，确认和执行两条命令都加上 `--options timeout.json`。软件缺失、许可失败、超时或结果文件不完整时停止，保留存在的 `engine.log` 和错误说明。出现 `converged=false` 时只报告未收敛，不沿用别的作业数值。
 
 ## MATPOWER 交流潮流
 
@@ -61,6 +61,10 @@ python scripts/pf.py bridge feeder.json --root "$HOME/PSASP-Work" --engine opend
 ## PowSyBl 与 OpenLoadFlow
 
 单独安装 `python -m pip install pypowsybl==1.16.1`。选择此引擎时，Python 负责向 PowSyBl 的原生库传递数据和收集结果，实际求解由 OpenLoadFlow 完成。省略文件名会明确选择内置 IEEE 14 节点网络并导出 VL4，不能拿它替代用户工程。传入单个 UTF-8 XIIDM 网络时默认只计算。要导出指定电压等级或变电站，在工作区准备 `diagram.json`，写入 `{"method":"ac","container":"实际设备标识"}`。method 也可选 dc。
+
+每次调用单独启动一个短时 Python 子进程。子进程在导入原生库前复核本次运行目录、输入摘要、选项、解释器和引擎文件，完成或超时后退出。主进程不加载 PyPowSyBl。请把组件装进运行技能的虚拟环境，隔离模式不使用 `PYTHONPATH` 或用户级包目录。启动失败或超时后先看本次运行的 `engine.log` 和 `error.json`，需要重试时重新确认。
+
+需要延长计算和导图的总时限时，在 `diagram.json` 中加入 `"timeout":300`。MCP 使用 `psasp_bridge` 的 `options.timeout`，与本机确认时的选项保持一致。客户端的等待时限要另行配置，预留进程启动、排队与封存时间。每个 MCP 服务实例串行执行工具，等待期间仍可响应 ping。客户端取消等待后，已经开始的同步操作可能继续到完成或超时，先核对运行目录再决定是否重试。
 
 仅测试内置 IEEE 14 时，确认本次独立算例。
 

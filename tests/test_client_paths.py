@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import tomllib
 import venv
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +55,9 @@ class ClientPaths(unittest.TestCase):
         work = PureWindowsPath(r"D:\方案 #1 !&\工作目录")
         launch = [str(python), str(scripts / "mcp_server.py"), "--root", str(work)]
         files = _templates(work, launch)
+        codex = tomllib.loads(files["codex-mcp.toml"])["mcp_servers"][NAME]
+        self.assertIs(codex["enabled"], False)
+        self.assertEqual([codex["command"], *codex["args"]], launch)
         command = files["cli-argv.json"]["doctor"]
         self.assertEqual(command, [str(python), str(scripts / "pf.py"), "doctor",
                                    "--root", str(work)])

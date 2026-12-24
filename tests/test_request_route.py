@@ -32,7 +32,7 @@ class TaskRouting(unittest.TestCase):
     def ask(self, request, path=None):
         before = set(self.svc.root.rglob("*"))
         with patch("pfkit.native.run_native") as native, patch("pfkit.bridges.run") as bridge, \
-                patch("pfkit.desktop.desktop") as gui, patch("pfkit.powsybl.run") as external:
+                patch("pfkit.desktop.desktop") as gui, patch("pfkit.powsybl._launch") as external:
             result = self.svc.call("route", path, options={"request": request})
             for fn in (native, bridge, gui, external):
                 fn.assert_not_called()
