@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from hashlib import sha256
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import re
@@ -129,6 +130,34 @@ def default_root():
     return base / "psasp-powerflow/releases"
 
 
+def _version_key(value):
+    component = r"(?:0|[1-9][0-9]{0,8})"
+    require(isinstance(value, str) and re.fullmatch(rf"{component}\.{component}\.{component}", value),
+            "无法识别正式版本号")
+    return tuple(map(int, value.split(".")))
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "版本信息字段重复")
+    return result
+
+
+def local_state():
+    """An older copy of this installer must respect the latest local install record."""
+    record = default_root().parent / "install-check.json"
+    if not os.path.lexists(record):
+        return VERSION, False
+    _ordinary(record)
+    require(record.stat().st_size <= 1_000_000, "本机安装记录异常")
+    info = json.loads(record.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique)
+    require(isinstance(info, dict) and type(info.get("ok")) is bool
+            and info.get("mode") in ("runtime-only", "installed"), "请核对本机 install-check.json")
+    # A failed check does not prove that an older installation is safe to overwrite.
+    version = max(VERSION, info.get("version"), key=_version_key)
+    return version, info["mode"] == "runtime-only"
+
+
 def _reuse(folder, files):
     pending = [folder]
     found = set()
@@ -176,9 +205,10 @@ def stage(root, files):
     return folder
 
 
-def install(folder):
+def install(folder, runtime_only=False):
     env = dict(os.environ, PSASP_NONINTERACTIVE="1", PSASP_REGISTER_MCP="0", PSASP_WITH_POWSYBL="0",
-               PSASP_ALLOW_UI="0", PSASP_LIVE_TESTS="0", PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
+               PSASP_ALLOW_UI="0", PSASP_LIVE_TESTS="0", PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1",
+               PSASP_RUNTIME_ONLY="1" if runtime_only else "0", PYTHONIOENCODING="utf-8")
     for name in ("PYTHONPATH", "PYTHONHOME", "BASH_ENV", "ENV", "CDPATH"):
         env.pop(name, None)
     if os.name == "nt":
@@ -195,13 +225,16 @@ def main(argv=None):
     parser.add_argument("--from-dir", type=Path, help="从本地目录读取发行 ZIP 和 SHA256SUMS.txt")
     parser.add_argument("--install-dir", type=Path, help="发行包保存目录，内部按版本分开")
     parser.add_argument("--check-only", action="store_true", help="只校验，不解压到磁盘，不启动安装")
+    parser.add_argument("--runtime-only", action="store_true", help="仅准备运行环境和自检，技能由 CC Switch 管理")
     args = parser.parse_args(argv)
     try:
         files = verified_release(args.from_dir)
         if not args.check_only:
+            current, runtime_only = local_state()
+            require(_version_key(VERSION) >= _version_key(current), f"检测到更高版本 {current}，拒绝降级")
             folder = stage(args.install_dir or default_root(), files)
             print(f"发行包保存位置 {folder}", flush=True)
-            install(folder)
+            install(folder, args.runtime_only or runtime_only)
             print(f"安装完成，版本 {VERSION}。Windows 实机入口 {folder / '02-test.cmd'}")
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, BadZipFile, ZipDataError, EOFError) as exc:
@@ -210,4 +243,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(main())
