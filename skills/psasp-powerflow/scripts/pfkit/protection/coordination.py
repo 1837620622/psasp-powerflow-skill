@@ -76,6 +76,11 @@ def run(model, options=None):
     chosen = opt.get("protections") or list(ctx.prot)
     unknown = set(chosen) - set(ctx.prot)
     check(not unknown, f"未知保护 {sorted(unknown)}")
+    skipped = [dict(id=pid, reason="元件在所选运行方式下均停运")
+               for pid in chosen if not ctx.protection_modes(ctx.prot[pid])]
+    inactive = {row["id"] for row in skipped}
+    chosen = [pid for pid in chosen if pid not in inactive]
+    check(chosen, "所选保护对应的元件均停运，无法整定")
     results = {}
     for pid in _order(ctx, chosen):
         p = ctx.prot[pid]
@@ -121,7 +126,7 @@ def run(model, options=None):
                  for b in (r.get(k) for k in ("overcurrent", "zero_sequence", "distance")) if b
                  for rev in b.get("revisions", [])]
     failed = [c for c in checks if not c["ok"]] + [c for c in coord if not c["ok"]]
-    return dict(source="setting-python", settings=ordered, checks=checks, coordination=coord,
+    return dict(source="setting-python", settings=ordered, skipped=skipped, checks=checks, coordination=coord,
                 curves=selectivity.curves(ctx, {pid: results[pid] for pid in chosen}),
                 revisions=revisions, failed=failed, ok=not failed, coefficients=coeffs.table(),
                 notice=coeffs.notice, trace=ctx.trace, modes=ctx.mode_names, cut_points=ctx.cut_notes,

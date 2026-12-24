@@ -3,8 +3,13 @@ from __future__ import annotations
 
 import math
 
-from ..common import check
-from ..short_circuit.batch import Study
+from ..common import Problem, check
+from ..modeling.topology import active
+from ..short_circuit.batch import Study, parse_location
+
+
+class NoAvailableFault(Problem):
+    """All applicable cases were unavailable, dead or had no measurable current."""
 
 
 def _fmt(value, digits=3):
@@ -26,6 +31,7 @@ class Context:
         self.prot = {p["id"]: p for p in model["protections"]}
         self.scan_step = scan_step
         self._cache = {}
+        self._online = {}
         self.trace = []
         self.cut, self.cut_notes = set(), []
         self.sequential = []
@@ -41,9 +47,22 @@ class Context:
             return line["to"]
         return f"{line['id']}@{f * 100:g}%"
 
+    def _online_ids(self, name):
+        if name not in self._online:
+            equipment = active(self.model, self.study.mode(name))
+            ids = {x["id"] for group in equipment.values() for x in group}
+            # Transformer protection measures the high-voltage branch of a three-winding unit.
+            ids.update(x["parent"] for x in equipment["transformers"] if x.get("winding") == "H")
+            self._online[name] = ids
+        return self._online[name]
+
     def modes_with(self, element_ids):
-        return [m for m in self.mode_names
-                if not set(element_ids) & set(self.study.mode(m)["out"])]
+        required = set(element_ids)
+        return [m for m in self.mode_names if required <= self._online_ids(m)]
+
+    def protection_modes(self, *protections):
+        elements = (p.get("line") or p.get("transformer") for p in protections)
+        return self.modes_with(x for x in elements if x is not None)
 
     # ---- fault queries ---------------------------------------------------------
     def fault(self, mode, location, ftype, zf=0.0, keep_complex=False):
@@ -55,12 +74,11 @@ class Context:
     def through(self, p, result, quantity="imax_ka"):
         """Current measured by a line protection at its own bus."""
         parts = [b for b in result["branches"] if b["id"] == p["line"] or b["id"].split("#")[0] == p["line"]]
-        if not parts:
-            return 0.0
         for b in parts:
             if p["at"] in (b["i"], b["j"]):
                 return b[quantity]
-        return parts[0][quantity]
+        # A split line may still carry fault current at the opposite terminal.
+        return 0.0
 
     def tr_side(self, tr, result, side="hv"):
         """Maximum phase current through a transformer on its hv or lv side."""
@@ -92,9 +110,16 @@ class Context:
                         continue
                     if best is None or (value > best[0] if mode_kind == "max" else value < best[0]):
                         best = (value, dict(mode=mode, location=str(loc), type=t))
-        check(best is not None, f"{label} 没有可用的运行方式或故障点")
+        if best is None:
+            raise NoAvailableFault(f"{label} 没有可用的运行方式或故障点")
         self.trace.append(dict(item=label, value=_fmt(best[0], 4), **best[1], kind=mode_kind))
         return best
+
+    def _open_terminal(self, base, name, line, end):
+        original = self.study.mode(base)
+        opened = [*original.get("open_ends", []), [line, end]]
+        mode = dict(original, name=name, open_ends=opened)
+        check(self.study.modes.setdefault(name, mode) == mode, f"模拟断开方式与已有方式重名 {name}")
 
     def end_min(self, p, measure, types, label):
         """Minimum at the far end of the protected line; falls back to sequential tripping.
@@ -106,22 +131,22 @@ class Context:
         try:
             return self.extreme(measure, [self.along(p, 1.0)], types, mode_kind="min", elements=[p["line"]],
                                 label=label)
-        except ValueError:
+        except NoAvailableFault:
             pass
         far, spot = p["far"], self.along(p, 0.999)
         names = []
         for base in self.modes_with([p["line"]]):
             name = f"{base}｜{p['line']} {far} 侧先跳"
-            if name not in self.study.modes:
-                self.study.modes[name] = dict(self.study.mode(base), name=name, open_ends=[[p["line"], far]])
+            self._open_terminal(base, name, p["line"], far)
             names.append(name)
         best = None
+        _, line, frac = parse_location(self.model, spot)
         for name in names:
+            net, node = self.study.network(name, line, frac)
+            if node not in net.index:
+                continue
             for t in types:
-                try:
-                    value = measure(self.fault(name, spot, t))
-                except ValueError:
-                    break  # the fault point is dead with the far end open in this mode
+                value = measure(self.fault(name, spot, t))
                 if value is not None and value > 1e-6 and (best is None or value < best[0]):
                     best = (value, dict(mode=name, location=spot, type=t, sequential=True))
         check(best is not None, f"{label} 在各运行方式及相继动作下都没有故障电流")
@@ -130,7 +155,8 @@ class Context:
 
     # ---- structure -------------------------------------------------------------
     def downstream(self, p):
-        return [q for q in self._downstream(p) if (p["id"], q["id"]) not in self.cut]
+        return [q for q in self._downstream(p)
+                if (p["id"], q["id"]) not in self.cut and self.protection_modes(p, q)]
 
     def _downstream(self, p):
         if p.get("downstream"):
@@ -175,9 +201,7 @@ class Context:
         for base in self.modes_with([line_id, other]):
             for end, spot in ((line["to"], f"{other}@99.9%"), (line["from"], f"{other}@0.1%")):
                 name = f"{base}｜{other} {end} 侧断开"
-                if name not in self.study.modes:
-                    self.study.modes[name] = dict(self.study.mode(base), name=name,
-                                                  open_ends=[[other, end]])
+                self._open_terminal(base, name, other, end)
                 out.append((name, spot))
         return out
 

@@ -2,9 +2,13 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/psasp-powerflow/scripts"))
+from pfkit.common import Problem
 from pfkit.modeling.network import normalize
+from pfkit.protection import advanced, coordination, overcurrent
+from pfkit.protection.context import Context
 from pfkit.protection.simulation import simulate
 from pfkit.standards.coefficients import Coefficients
 
@@ -91,3 +95,103 @@ class BreakerState(unittest.TestCase):
         result = simulate(model, entries, [{"location": "L0@50%"}], Coefficients())
         self.assertTrue(result["ok"])
         self.assertEqual(mode["open_ends"], [["L0", "B"]])
+
+
+class SolverErrors(unittest.TestCase):
+    def setUp(self):
+        raw, _ = feeders()
+        raw["lines"][0]["max_load_a"] = 200
+        raw["buses"].append({"id": "C", "kv": 115})
+        raw["lines"].append({"id": "LB", "from": "B", "to": "C", "length_km": 10, "x1_ohm_km": 0.4})
+        raw["protections"].append({"id": "PB", "line": "LB", "types": ["overcurrent"]})
+        self.ctx = Context(normalize(raw), Coefficients())
+        self.p = self.ctx.prot["P0"]
+
+    def test_solver_exception_is_not_a_reason_to_retry_with_open_breaker(self):
+        original = self.ctx.fault
+
+        def fail_first(mode, location, fault_type):
+            if location == "B":
+                raise Problem("synthetic solve error")
+            return original(mode, location, fault_type)
+
+        with patch.object(self.ctx, "fault", side_effect=fail_first), self.assertRaisesRegex(Problem, "solve error"):
+            self.ctx.end_min(self.p, lambda r: self.ctx.through(self.p, r), ["2ph"], "test")
+
+    def test_sequential_fault_solver_exception_is_not_a_dead_bus(self):
+        original = self.ctx.fault
+
+        def fail_after_opening(mode, location, fault_type):
+            if location == "B":
+                return {"branches": []}
+            if mode.startswith("最大"):
+                raise Problem("synthetic solve error")
+            return original(mode, location, fault_type)
+
+        with patch.object(self.ctx, "fault", side_effect=fail_after_opening), self.assertRaisesRegex(Problem, "solve error"):
+            self.ctx.end_min(self.p, lambda r: self.ctx.through(self.p, r), ["2ph"], "test")
+
+    def test_remote_backup_and_bus_checks_propagate_fault_errors(self):
+        original = self.ctx.fault
+
+        def fail_remote(mode, location, fault_type):
+            if location == "C":
+                raise Problem("synthetic solve error")
+            return original(mode, location, fault_type)
+
+        with patch.object(self.ctx, "fault", side_effect=fail_remote):
+            with self.assertRaisesRegex(Problem, "solve error"):
+                overcurrent.stage3(self.ctx, self.p, {})
+            with self.assertRaisesRegex(Problem, "solve error"):
+                advanced.bus_differential(self.ctx, {"bus": "B", "id": "BUS"})
+
+
+class AvailableElements(unittest.TestCase):
+    def test_skip_outaged_protection_and_disconnected_downstream(self):
+        raw, _ = feeders()
+        raw["buses"].append({"id": "C", "kv": 115})
+        raw["lines"].append({"id": "LB", "from": "B", "to": "C", "length_km": 10,
+                             "x1_ohm_km": 0.4, "in_service": False})
+        raw["protections"].append({"id": "PB", "line": "LB", "types": ["distance"]})
+        model = normalize(raw)
+        ctx = Context(model, Coefficients())
+        self.assertEqual(ctx.modes_with(["LB"]), [])
+        self.assertEqual(ctx.downstream(ctx.prot["P0"]), [])
+        result = coordination.run(model)
+        self.assertEqual([p["id"] for p in result["settings"]], ["P0"])
+        self.assertEqual([p["id"] for p in result["skipped"]], ["PB"])
+        with self.assertRaisesRegex(Problem, "停运"):
+            coordination.run(model, {"protections": ["PB"]})
+
+    def test_do_not_pair_feeders_that_are_never_in_service_together(self):
+        raw, _ = feeders()
+        raw["buses"].append({"id": "C", "kv": 115})
+        raw["lines"].append({"id": "LB", "from": "B", "to": "C", "length_km": 10, "x1_ohm_km": 0.4})
+        raw["protections"].append({"id": "PB", "line": "LB", "types": ["distance"]})
+        raw["modes"] = [{"name": "one", "out": ["LB"]}, {"name": "two", "out": ["L0"]}]
+        ctx = Context(normalize(raw), Coefficients())
+        self.assertEqual(ctx.modes_with(["L0"]), ["one"])
+        self.assertEqual(ctx.modes_with(["LB"]), ["two"])
+        self.assertEqual(ctx.downstream(ctx.prot["P0"]), [])
+
+    def test_open_local_terminal_never_borrows_a_remote_branch_current(self):
+        raw, _ = feeders()
+        raw["sources"].append({"id": "SB", "bus": "B", "sk_max_mva": 1000})
+        raw["protections"][0]["at"] = "B"
+        model = normalize(raw)
+        model["modes"][0]["open_ends"] = [["L0", "B"]]
+        ctx = Context(model, Coefficients())
+        result = ctx.fault(ctx.mode_names[0], "L0@50%", "3ph")
+        self.assertGreater(result["fault_ka"], 0)
+        self.assertEqual(ctx.through(ctx.prot["P0"], result), 0.0)
+
+    def test_sequential_fault_never_restores_an_already_open_terminal(self):
+        raw, _ = feeders()
+        raw["sources"].append({"id": "SB", "bus": "B", "sk_max_mva": 1000})
+        model = normalize(raw)
+        for mode in model["modes"]:
+            mode["open_ends"] = [["L0", "A0"]]
+        ctx = Context(model, Coefficients())
+        p = ctx.prot["P0"]
+        with self.assertRaisesRegex(Problem, "没有故障电流"):
+            ctx.end_min(p, lambda r: ctx.through(p, r), ["2ph"], "test")

@@ -4,12 +4,14 @@ from __future__ import annotations
 import math
 
 from ..verification.sensitivity import judge
+from .context import NoAvailableFault
 
 
 def bus_differential(ctx, p):
     k = ctx.k
     bus = p["bus"]
-    feeders = [x for x in ctx.model["lines"] if bus in (x["from"], x["to"])]
+    feeders = [x for x in ctx.model["lines"]
+               if bus in (x["from"], x["to"]) and ctx.modes_with([x["id"]])]
     ext = 0.0
     for x in feeders:
         other = x["to"] if x["from"] == bus else x["from"]
@@ -17,7 +19,7 @@ def bus_differential(ctx, p):
         try:
             v, _ = ctx.extreme(lambda r, q=q: ctx.through(q, r), [other], ["3ph"], mode_kind="max",
                                elements=[x["id"]], label=f"{p['id']} 区外故障穿越电流 {x['id']}")
-        except ValueError:
+        except NoAvailableFault:
             continue
         ext = max(ext, v)
     loads = [x.get("max_load_a") or x.get("rated_a") or 0.0 for x in feeders]
@@ -72,8 +74,10 @@ def directional_need(ctx, p, result):
     """Does a reverse fault drive more current through the relay than its non-directional settings?"""
     out = []
     behind = [x for x in ctx.model["lines"] if p["at"] in (x["from"], x["to"]) and x["id"] != p["line"]]
-    locs = [x["to"] if x["from"] == p["at"] else x["from"] for x in behind] or []
-    locs = locs + [p["at"]]
+    locations = {m: [p["at"]] for m in ctx.modes_with([p["line"]])}
+    for x in behind:
+        for m in ctx.modes_with([p["line"], x["id"]]):
+            locations[m].append(x["to"] if x["from"] == p["at"] else x["from"])
     oc = result.get("overcurrent")
     if not oc:
         return []
@@ -81,7 +85,7 @@ def directional_need(ctx, p, result):
         if stage.get("skipped"):
             continue
         worst = 0.0
-        for mode in ctx.modes_with([p["line"]]):
+        for mode, locs in locations.items():
             for loc in locs:
                 if loc in ctx.buses and not ctx.study.energized(mode, loc):
                     continue
