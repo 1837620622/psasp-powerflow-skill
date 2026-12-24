@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from . import VERSION, audit, binding, bridges, computer, deliver, discovery, dynamics, field, native, operations, protocol, route, textcodec
-from .common import check, fingerprint, inside, load, new_run, save, seal, table, verify, workspace_root
+from .common import check, digest, fingerprint, inside, load, new_run, save, seal, table, verify, workspace_root
 from .desktop import desktop
 from .probe import probe
 
@@ -52,13 +52,16 @@ def doctor():
 
 def summarize(data):
     out = {}
+    shortened = []
     for k, v in data.items():
         if isinstance(v, list) and len(v) > 20:
+            shortened.append(k)
             out[k], out[k + "_total"] = v[:20], len(v)
         elif k == "files" and isinstance(v, dict):
             out["file_count"] = len(v)
         else:
             out[k] = v
+    out.update(truncated=bool(shortened), truncated_tables=shortened)
     return out
 
 
@@ -119,6 +122,28 @@ class Service:
 
     def resolve(self, value):
         return inside(self.root, value)
+
+    def page(self, run, table, offset=0, limit=20):
+        """Return a bounded slice of a top-level array in a verified run."""
+        check(type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= 100,
+              "offset 须为非负整数，limit 须为 1 到 100 的整数")
+        check(isinstance(table, str) and table.isidentifier() and len(table) <= 80, "表名无效")
+        path = self.resolve(run)
+        check(path.parent == self.root / "runs", "仅接受 runs 下的单次运行目录")
+        meta = sealed(path, *ACTIONS)
+        for name in ("summary.json", "result.json"):
+            if name not in meta["files"]:
+                continue
+            file = inside(path, name)
+            data = load(file)
+            check(digest(file) == meta["files"][name], "读取过程中运行文件有变化")
+            rows = data.get(table)
+            if isinstance(rows, list):
+                end = offset + limit
+                return dict(run=run, table=table, offset=offset, limit=limit,
+                            total=len(rows), rows=rows[offset:end], truncated=end < len(rows),
+                            next_offset=end if end < len(rows) else None)
+        check(False, "运行中没有此列表，请用 truncated_tables 中的名称或 buses、branches")
 
     def call(self, command, path=None, *, options=None, profile=None, other=None,
              engine=None, confirm=False):

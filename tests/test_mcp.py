@@ -29,7 +29,7 @@ class MCPTests(unittest.TestCase):
                 async with ClientSession(*streams) as client:
                     await client.initialize()
                     items = {tool.name: tool for tool in (await client.list_tools()).tools}
-                    self.assertEqual(len(items), 32)
+                    self.assertEqual(len(items), 33)
                     self.assertIsNotNone(items["psasp_doctor"].outputSchema)
                     self.assertTrue(items["psasp_native"].annotations.destructiveHint)
                     self.assertTrue(items["psasp_temp"].annotations.readOnlyHint)
