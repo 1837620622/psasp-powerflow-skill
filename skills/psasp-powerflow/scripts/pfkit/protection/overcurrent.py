@@ -65,7 +65,7 @@ def stage1(ctx, p):
     ik, where = ctx.extreme(lambda r: ctx.through(p, r), [far], ["3ph"], mode_kind="max",
                             elements=[p["line"]], label=f"{p['id']} 末端三相短路最大电流")
     if ik < WEAK_KA:
-        return dict(stage="Ⅰ段", key="I1", skipped=True, checks=[], where=where,
+        return dict(stage="Ⅰ段", key="I1", skipped=True, status="NOT_APPLICABLE", checks=[], where=where,
                     reason="本侧无电源（弱馈侧），末端短路时本保护几乎无电流，电流Ⅰ段无法按躲末端短路整定，宜退出，"
                            "由距离保护或纵联保护承担")
     iset = k["krel_i1"] * ik

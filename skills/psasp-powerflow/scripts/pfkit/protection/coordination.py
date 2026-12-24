@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..common import check, number
 from ..standards.coefficients import Coefficients
-from ..verification import selectivity, sensitivity
+from ..verification import operating, selectivity, sensitivity
 from . import advanced, direction, distance, overcurrent, recloser, transformer, zero_sequence
 from .context import Context
 
@@ -160,13 +160,16 @@ def run(model, options=None):
                 continue
             for item in ([block] if block.get("skipped") else block.get("stages", [])):
                 if item.get("skipped"):
-                    incomplete.append(dict(id=entry["id"], stage=item.get("stage", ""), kind=block.get("name"),
+                    incomplete.append(dict(id=entry["id"], status=item.get("status", "INCOMPLETE"),
+                                           stage=item.get("stage", ""), kind=block.get("name"),
                                            reason=item.get("reason") or "；".join(block.get("suggestions", []))))
-    return dict(source="setting-python", settings=ordered, skipped=skipped, checks=checks, coordination=coord,
+    review_result = operating.review(ctx, ordered)
+    return dict(**review_result, source="setting-python", settings=ordered, skipped=skipped, checks=checks, coordination=coord,
                 curves=selectivity.curves(ctx, results, selected=chosen),
                 revisions=revisions, failed=failed, checked_count=checked, skipped_stages=incomplete,
                 findings=findings, finding_count=len(findings), duplicate_count=len(failed) - len(findings),
-                ok=checked > 0 and not (failed or skipped or incomplete), coefficients=coeffs.table(),
+                ok=checked > 0 and review_result["operating_ok"] and not (failed or skipped or incomplete),
+                coefficients=coeffs.table(),
                 notice=coeffs.notice, trace=ctx.trace, modes=ctx.mode_names, cut_points=ctx.cut_notes,
                 sequential=ctx.sequential,
                 assumptions=model["assumptions"])
