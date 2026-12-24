@@ -91,3 +91,14 @@ class OperatingReview(unittest.TestCase):
         self.assertIn("10.019884", doc)
         self.assertIn("L1@10%", doc)
         self.assertIn("误切", doc)
+
+    def test_no_ground_path_and_missing_service_are_not_reported_as_failure_or_success(self):
+        from pfkit.protection import simulation
+        from pfkit.standards.coefficients import Coefficients
+        model = normalize(case("grid-pass"))
+        result = simulation.simulate(model, coordination.run(model),
+                                     [dict(location="C10", type="1ph"), dict(location="L2@50%", type="3ph")],
+                                     Coefficients())
+        self.assertEqual((result["not_applicable_count"], result["failed_count"], result["passed_count"]), (1, 0, 1))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "INCOMPLETE")
