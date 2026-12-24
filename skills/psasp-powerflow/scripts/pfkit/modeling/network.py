@@ -6,7 +6,7 @@ import io
 import re
 from pathlib import Path
 
-from ..common import Problem, check, load, number, text_file
+from ..common import Problem, _physical, check, inside, load, number, text_file
 
 KINDS = ("buses", "lines", "mutuals", "transformers", "sources", "generators", "loads", "modes", "protections")
 SHEETS = {
@@ -96,16 +96,21 @@ def _kind(name):
 def read_source(path: Path) -> dict:
     """Return raw model dict from .json, .xlsx or a folder of CSV files."""
     path = Path(path)
+    check(_physical(path) is not None, "模型文件或目录不存在")
     if path.is_dir():
         data = {}
         for item in sorted(path.iterdir()):
             kind = _kind(item.name) if item.suffix.lower() == ".csv" else None
             if kind:
                 check(kind not in data, f"重复的参数表 {kind}")
-                data[kind] = _records(csv.reader(io.StringIO(text_file(item))))
-        meta = path / "network.json"
-        if meta.is_file():
-            data.update({k: v for k, v in load(meta).items() if k not in data})
+                source = inside(path, item.name)
+                data[kind] = _records(csv.reader(io.StringIO(text_file(source))))
+        meta = inside(path, "network.json", existing=False)
+        if meta.exists():
+            check(meta.is_file(), "network.json 必须是文件")
+            extra = load(meta)
+            check(isinstance(extra, dict), "network.json 必须是对象")
+            data.update({k: v for k, v in extra.items() if k not in data})
         check(data.get("buses"), "目录中没有母线表 buses.csv 或 母线.csv")
         return data
     suffix = path.suffix.lower()
