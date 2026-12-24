@@ -208,6 +208,16 @@ try {
     Invoke-InstallStep $step $python $installArgs
     $report = Join-Path $base 'install-check.json'
     if (-not (Test-Path -LiteralPath $report -PathType Leaf)) { throw '未生成安装后自检记录。' }
+    # The automatic updater suppresses the installer log. Show only known status values.
+    if ($quiet) {
+        $previousMcp = ([IO.File]::ReadAllText($report, $utf8) | ConvertFrom-Json).existing_mcp
+        foreach ($client in 'codex', 'claude', 'antigravity') {
+            $state = $previousMcp.$client
+            if ($state -in 'registered', 'disabled', 'name_conflict', 'check_failed') {
+                Write-Host "MCP $client ($state) - review: python install.py unregister --client $client"
+            }
+        }
+    }
     if ($runtimeOnly) {
         Write-InstallLog "运行环境检查完成，未修改技能或客户端配置。自检记录 $report"
     } else {

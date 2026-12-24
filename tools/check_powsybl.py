@@ -12,18 +12,21 @@ if __name__ == "__main__":
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "psasp-powerflow" / "scripts"))
-from pfkit import consent, powsybl
+from pfkit import consent
 from pfkit.service import Service
 from pfkit.common import check, digest, load, save, seal, verify
 
 
-def run(source, dest, options):
-    service = Service(Path("out").resolve())
-    path = source.resolve().relative_to(service.root).as_posix() if source else None
+def run(source, report, options):
+    """Keep each solver run sealed. All additional checks live in the parent report."""
+    service = Service(report)
+    path = source.relative_to(report).as_posix() if source else None
     params = dict(engine="powsybl", options=options)
     consent.approve(service, "bridge", path, **params)
-    consent.consume(service, "bridge", path, **params)
-    return powsybl.run(source, dest, options)
+    result = service.call("bridge", path, confirm=True, **params)
+    dest = service.resolve(result["run"])
+    check(verify(dest)["ok"], "Invalid PowSyBl run manifest")
+    return load(dest / "powsybl.json"), dest
 
 
 def terminal_values(folder, levels=("VL4",)):
@@ -102,9 +105,7 @@ def verify_xiidm_limits(folder):
                                       acceptable_duration=-1, group_name="DEFAULT", value=400.)
     source = folder / "modified-tutorial.xiidm"
     source.write_text(example.save_to_string("XIIDM"), encoding="utf-8")
-    dest = folder / "tutorial-limits"
-    dest.mkdir()
-    result = run(source, dest, {"checks": True})
+    result, dest = run(source, folder, {"checks": True})
     c = result["validation"]
     check(result["input_hash"] == digest(source) and not result["diagrams"], "XIIDM identity lost")
     check(c["native_valid"] and c["voltage_violations"] == c["current_violations"] == 1,
@@ -115,18 +116,28 @@ def verify_xiidm_limits(folder):
     with (dest / "voltage-checks.csv").open(encoding="utf-8-sig", newline="") as stream:
         hits = [r["voltage_level"] for r in csv.DictReader(stream) if r["status"] == "low"]
     check(hits == ["VLHV1"], "Wrong voltage level on the low-voltage alarm")
+    return dest
+
+
+def seal_report(report, source, runs, actual, displayed):
+    for path in runs.values():
+        check(verify(path)["ok"], f"PowSyBl run changed during verification: {path.name}")
+    root = report.resolve()
+    save(report / "diagram-check.json", actual)
+    save(report / "stations-check.json", displayed)
+    save(report / "runs.json", {key: path.relative_to(root).as_posix() for key, path in runs.items()})
+    seal(report, "ieee14", source)
+    check(verify(report)["ok"], "Invalid PowSyBl manifest")
 
 
 if __name__ == "__main__":
-    dest = Path("out/powsybl")
-    dest.mkdir(exist_ok=False, parents=True)
-    result = run(None, dest, {"checks": True, "containers": ["VL4", "VL5"], "nad": True,
-                              "matrix": [["S1", "S2", "S3"]]})
+    report = Path("out/powsybl")
+    report.mkdir(exist_ok=False, parents=True)
+    result, dest = run(None, report, {"checks": True, "containers": ["VL4", "VL5"], "nad": True,
+                                      "matrix": [["S1", "S2", "S3"]]})
     verify_checks(dest, result)
-    verify_xiidm_limits(dest)
-    dc = dest / "ieee14-dc"
-    dc.mkdir()
-    dc_result = run(None, dc, {"method": "dc", "container": None})
+    tutorial = verify_xiidm_limits(report)
+    dc_result, dc = run(None, report, {"method": "dc", "container": None})
     check(dc_result["converged"] and dc_result["validation"] is None
           and not dc_result["diagrams"], "DC case incorrectly used AC post-processing")
     check(result["buses"] == 14 and result["converged"], "IEEE14 did not solve")
@@ -137,7 +148,6 @@ if __name__ == "__main__":
     check(load(original.with_suffix(".json"))["diagram_sha256"] == digest(original),
           "README SVG checksum differs")
     check(verify_diagram(original, expected) == actual, "README terminal values differ")
-    save(dest / "diagram-check.json", actual)
     stations = terminal_values(dest, ("VL1", "VL2", "VL3"))
     displayed = verify_diagram(dest / "multi-station.svg", stations)
     banner = media / "ieee14-s1-s3.svg"
@@ -150,7 +160,5 @@ if __name__ == "__main__":
                    if "sld-feeder-info" in g.get("class", "").split()}
         check(ids == markers and len(ids) == 26, "Incorrect multi-station feeder metadata")
         check(len(sheet["nodes"]) == 58 and len(sheet["wires"]) == 54, "Unexpected native layout")
-    save(dest / "stations-check.json", displayed)
-    seal(dest, "ieee14", result["source"])
-    check(verify(dest)["ok"], "Invalid PowSyBl manifest")
+    seal_report(report, result["source"], {"ac": dest, "tutorial": tutorial, "dc": dc}, actual, displayed)
     print(json.dumps(dict(result, verified_diagram_values=len(actual) + len(displayed)), ensure_ascii=False, indent=2))

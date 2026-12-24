@@ -4,6 +4,8 @@
 
 手动安装时把发行包完整解压到本机，按[使用授权](../LICENSE)确认使用范围。准备一个单独的工作区，只放获准处理的工程副本。安装程序会创建 Python 虚拟环境、安装依赖、自检 CLI 和 MCP，随后复制技能并生成本机接入模板。默认不注册 MCP，也不删除已有服务。安装和自检不启动 PSASP。
 
+日常检查用 CLI。需要 MCP 时参考[按任务启动](on-demand.md)。生成的 `client-configs/codex-mcp.toml` 默认停用，安装器不会将这个文件自动合并到用户配置。
+
 ## 直接安装
 
 | 系统 | 在解压目录操作 | 默认工作区 | 安装后使用的 Python |
@@ -53,7 +55,25 @@ work="${PSASP_WORKSPACE:-$HOME/PSASP-Work}"
 "$py" "$HOME/.agents/skills/psasp-powerflow/scripts/mcp_once.py" psasp_temp --root "$work" --json '{"folder":"Job/Temp"}'
 ```
 
-已有客户端启动的服务不会随单次命令退出。若要避免它下次自动加载，请在客户端里停用已有条目，重新安装不会替你移除旧配置。
+## 查看和移除旧 MCP 注册
+
+安装、重新安装和升级都会列出所选客户端本次安装前的用户级配置状态，见输出中的 `existing_mcp`。自动安装和 `--verify-installed` 还会把状态写入 `install-check.json`。仅运行环境模式也会列出状态，保留客户端配置和技能文件。已有的常驻进程不会因为升级或改用 CLI 而自行退出。
+
+在解压目录用 Python 3.11 至 3.13 执行下面这条命令。Windows 可将 `python` 换成 `py -3.12`，Linux 可换成 `python3`。保留安装时设置的 `CODEX_HOME`、`CLAUDE_CONFIG_DIR` 和 `PSASP_WORKSPACE`。预览只读用户级配置，按客户端列出状态，不输出原启动参数、环境变量或凭据。
+
+```console
+python install.py unregister --client all
+```
+
+`registered` 表示识别到安装器格式的条目，`disabled` 表示该条目已停用，`absent` 表示没有这个名称。状态只反映用户配置，不能用它判断进程是否在运行。只想按需使用时，停用已有条目即可。要移除时，先关闭相关客户端并核实条目归属。助手应先取得你对指定客户端的明确同意，再加 `--confirm`，该参数本身不能证明是谁给了授权。
+
+```console
+python install.py unregister --client codex --confirm
+```
+
+一次仅移除一个客户端，可把 `codex` 换成 `claude` 或 `antigravity`。只匹配本客户端标准技能路径下的 `scripts/mcp_server.py`、Python 绝对路径和 `--root` 工作区参数。解释器和工作区允许是旧路径。自定义命令、额外参数或无法确定归属的同名服务会保留，显示 `name_conflict`。项目、插件、其他服务、技能文件和工作区保持原样。仅运行环境模式下由 CC Switch 管理设置。
+
+[Codex](https://developers.openai.com/codex/cli/reference/) 和 [Claude Code](https://code.claude.com/docs/en/mcp) 通过各自的用户级 CLI 移除，随后复读配置。[Antigravity](https://antigravity.google/docs/mcp/) 在全局配置旁保留 `mcp_config-*.bak` 原文备份，备份可能含凭据，请留在本机。看到 `removed` 或 `absent` 后再重开客户端。缺少 CLI、配置读取失败、条目变化或复核失败时，先检查客户端设置，不要反复执行。移除注册不会强制终止已启动的进程。
 
 ## 按需接入客户端
 

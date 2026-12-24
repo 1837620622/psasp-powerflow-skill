@@ -80,6 +80,7 @@ def _request(service, command, path=None, *, options=None, profile=None, other=N
               "bridge 需指定引擎且不接受 profile")
         if engine == "powsybl":
             from .powsybl import _options
+            opt.setdefault("timeout", 120)
             _options(opt, src is None)
         else:
             check(src and set(opt) <= {"timeout"}, "请指定输入算例，参数只接受 timeout")
@@ -224,8 +225,10 @@ def consume(service, command, path=None, *, calibration=None, **params):
         check(cfg.get("require_trace", True) is True and
               fingerprint(calibration) == fingerprint(dict(cfg, require_trace=True)),
               "正在执行的配置与本次核对的文件不一致")
-    key = fingerprint(request)
-    folder = _store(service)
-    issued = _take(folder, key)
-    check(type(issued) in (int, float) and 0 <= time.time() - issued < TTL, _MISSING)
+    _consume_key(service, fingerprint(request))
     return request
+
+
+def _consume_key(service, key):
+    issued = _take(_store(service), key)
+    check(type(issued) in (int, float) and 0 <= time.time() - issued < TTL, _MISSING)

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial, wraps
 import os
 import sys
 from pathlib import Path
@@ -73,11 +76,21 @@ def server(root, *, profile=None, only=None):
         check(only in allowed, "工具未启用或名称无效，默认禁止窗口写入")
         allowed = {only}
 
+    # Lazy single worker per server. A cancelled client cannot interrupt a
+    # synchronous write or let the next operation race it in the same workspace.
+    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="psasp")
+
     def tool(**kwargs):
         def register(function):
-            if function.__name__ in allowed:
-                return app.tool(**kwargs)(function)
-            return function
+            if function.__name__ not in allowed:
+                return function
+
+            @wraps(function)
+            async def invoke(*args, **params):
+                task = partial(function, *args, **params)
+                return await asyncio.get_running_loop().run_in_executor(worker, task)
+
+            return app.tool(**kwargs)(invoke)
         return register
 
     svc = Service(root)
@@ -143,7 +156,7 @@ def server(root, *, profile=None, only=None):
     @tool(annotations=LIVE)
     def psasp_bridge(engine: Literal["matpower","opendss","powsybl"], path: str | None = None,
                      options: dict | None = None, confirm: bool = False) -> dict[str, Any]:
-        """Run a named external vendor or open-source engine. No PSASP fallback. PowSyBl with no file uses IEEE14."""
+        """Run a named engine. No PSASP fallback. PowSyBl without a file uses IEEE14. options.timeout: 1–3600 seconds (default 120)."""
         return svc.call("bridge", path, options=options, engine=engine, confirm=confirm)
 
     @tool(annotations=NEW)

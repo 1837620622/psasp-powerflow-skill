@@ -95,6 +95,9 @@ def _templates(work: PurePath, launch: list[str]) -> dict:
     commands["help"] = [*pf, "--help"]
     commands["mcp_stdio"] = launch
     return {
+        "codex-mcp.toml": (f"[mcp_servers.{NAME}]\nenabled = false\ntool_timeout_sec = 180\n"
+                           f"command = {json.dumps(launch[0], ensure_ascii=False)}\n"
+                           f"args = {json.dumps(launch[1:], ensure_ascii=False)}\n"),
         "mcpServers.json": common,
         "vscode-mcp.json": {"servers": {NAME: typed}},
         "cursor-mcp.json": {"mcpServers": {NAME: typed}},

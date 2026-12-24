@@ -3,17 +3,24 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import json
 import math
+import os
 from pathlib import Path
 import re
+import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
-from .common import Problem, check, digest, load, save, table
+from . import bridges, consent
+from .common import Problem, _physical, check, digest, fingerprint, inside, load, save, table
 
 
 def _options(options, example):
-    allowed = {"container", "containers", "matrix", "method", "nad", "checks", "validation_threshold"}
+    allowed = {"container", "containers", "matrix", "method", "nad", "checks", "validation_threshold", "timeout"}
     check(isinstance(options, dict) and set(options) <= allowed, "未知的 PowSyBl 参数")
+    timeout = options.get("timeout", 120)
+    check(type(timeout) is int and 1 <= timeout <= 3600, "timeout 为 1 至 3600 的整数")
     method = options.get("method", "ac")
     check(method in ("ac", "dc"), "PowSyBl 只接受 ac 或 dc")
     for key in ("nad", "checks"):
@@ -184,7 +191,47 @@ def _matrix_diagram(network, dest, matrix):
                 feeder_infos=len(data["feederInfos"]))
 
 
+def _worker_key(approval, dest):
+    # Separate namespace: a worker cannot consume the operator's original grant.
+    info = _physical(dest)
+    check(info and dest.is_dir(), "授权的运行目录不存在")
+    return fingerprint(dict(powsybl_worker=approval, run=str(dest), device=info.st_dev, inode=info.st_ino))
+
+
+def _launch(req):
+    """Transfer a consumed approval to exactly one isolated interpreter."""
+    approved = req.approval
+    check(approved and approved.get("engine") == "powsybl", "缺少 PowSyBl 授权")
+    root, dest = req.service.root, req.dest
+    check(dest.parent == root / "runs" and inside(root, dest.relative_to(root)) == dest
+          and not any(dest.iterdir()), "原生运行需新建空目录")
+    message = dict(root=str(root), run=dest.relative_to(root).as_posix(),
+                   path=req.src.relative_to(root).as_posix() if req.src else None, options=req.opt)
+    worker = Path(__file__).resolve().with_name("_powsybl_worker.py")
+    args = [sys.executable, "-I", "-B", "-X", "utf8", str(worker)]
+    folder, key = consent._store(req.service), _worker_key(approved, dest)
+    consent._publish(folder, key)
+    try:
+        with tempfile.TemporaryDirectory(prefix="powsybl-") as temp:
+            bridges._launch(args, Path(temp), dest, approved["options"]["timeout"], None,
+                            data=json.dumps(message, allow_nan=False).encode())
+    finally:
+        # A failed launch or a changed request may leave the ticket unclaimed.
+        consent._take(folder, key)
+    item = load(inside(dest, "powsybl.json"))
+    check(isinstance(item, dict) and item.get("source") == "powsybl-native"
+          and item.get("engine") == "OpenLoadFlow" and item.get("converged") is True
+          and item.get("binding_version") == approved["installation"]["version"]
+          and item.get("method") == req.opt.get("method", "ac")
+          and (item.get("input_hash") == approved["input_hash"] if req.src
+               else item.get("network") == "PowSyBl IEEE14"), "PowSyBl 输出与本次授权不一致")
+    return item
+
+
 def run(src: Path | None, dest: Path, options: dict) -> dict:
+    """Worker only. Recheck the exact installation and input before importing the binding."""
+    from .service import Service
+
     method, ids, threshold = _options(options, src is None)
     if src is not None:
         check(src.suffix.lower() == ".xiidm" and not src.is_symlink() and src.is_file()
@@ -197,6 +244,19 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
         check(document.tag.split("}")[-1] == "network", "不是 IIDM 网络")
         check(not any(e.tag == "{http://www.w3.org/2001/XInclude}include" for e in document.iter()),
               "不允许引用外部 XML")
+    check(dest.parent.name == "runs" and dest.is_dir(), "需使用授权的运行目录")
+    service = Service(dest.parent.parent)
+    path = src.relative_to(service.root).as_posix() if src else None
+    approved = consent._request(service, "bridge", path, engine="powsybl", options=options)
+    consent._consume_key(service, _worker_key(approved, dest))
+    # The launcher alone creates the log and the temporary directory. Never
+    # write over a file introduced while the interpreter was starting.
+    scratch = Path(os.environ["TMPDIR"])
+    check(scratch.parent == dest and scratch.name.startswith("scratch-")
+          and inside(dest, scratch.name).is_dir() and inside(dest, "engine.log").is_file()
+          and set(dest.iterdir()) == {scratch, dest / "engine.log"}, "启动期间运行目录发生变化")
+    if src is not None:
+        check(hashlib.sha256(raw).hexdigest() == approved["input_hash"], "输入在核对期间发生变化")
     try:
         import pypowsybl as pp
     except ImportError as exc:

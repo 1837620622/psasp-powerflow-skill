@@ -236,7 +236,7 @@ class LocalApproval(unittest.TestCase):
                     dict(self.request, command="batch", other=prepared["run"],
                          options={"plan_hash": prepared["plan_hash"]}),
                     dict(command="bridge", engine="powsybl")]
-        with patch.object(native, "run_native") as lf, patch("pfkit.powsybl.run") as external, \
+        with patch.object(native, "run_native") as lf, patch("pfkit.powsybl._launch") as external, \
                 patch.object(consent, "_bridge", return_value={"synthetic": True}):
             for request in requests:
                 with self.subTest(cmd=request["command"]), self.assertRaisesRegex(Problem, "单次授权"):
