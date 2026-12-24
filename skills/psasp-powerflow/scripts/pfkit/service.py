@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import importlib.util
+import json
 import os
 import platform
 import time
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import VERSION, audit, binding, bridges, native, operations, protocol, route
-from .common import check, digest, fingerprint, inside, load, new_run, save, seal, table, verify, workspace_root
+from .common import check, digest, fingerprint, inside, load, new_run, save, seal, table, unique, verify, workspace_root
 from .probe import probe
 
 ACTIONS = ("doctor", "route", "detect", "scan", "temp", "diagnose", "snapshot", "calibrate",
@@ -359,6 +360,17 @@ class Service:
 
     def resolve(self, value):
         return inside(self.root, value)
+
+    def cli_options(self, filename, inline):
+        """Both review and execution accept the same explicit JSON object."""
+        if filename is not None:
+            options = load(self.resolve(filename))
+        elif inline is not None:
+            options = json.loads(inline, object_pairs_hook=unique)
+        else:
+            return {}
+        check(isinstance(options, dict), "options 必须为 JSON 对象")
+        return options
 
     def page(self, run, table, offset=0, limit=20):
         """Return a bounded slice of a top-level array in a verified run."""
