@@ -16,6 +16,7 @@ from ..modeling.topology import active
 from ..short_circuit import fault as F
 from ..short_circuit.batch import parse_location
 from ..short_circuit.sequence import Network, split_line
+from . import direction
 
 
 # A relay that carries less than this (kA) does not start, so a relay with no source behind it,
@@ -34,20 +35,12 @@ def _mho(zm, zset, phi):
 
 def _measure(net, result, prot, k0, ftype, phi=75.0):
     """Phase current, 3I0, forward flag and loop impedance (ohm) at the relay."""
-    cx = result["_complex"]
-    entry = None
-    for bid, item in cx["i"].items():
-        if (bid == prot["line"] or bid.split("#")[0] == prot["line"]) and prot["at"] in (item["i"], item["j"]):
-            entry = item
-            break
-    if entry is None:
+    phasors = direction.terminal(result, prot)
+    if phasors is None:
         return None
-    sign = 1 if entry["i"] == prot["at"] else -1
-    c0, c1, c2 = (sign * c for c in entry["seq"])
-    v0, v1, v2 = cx["v"][prot["at"]]
+    (v0, v1, v2), (c0, c1, c2), base = phasors
     ia, ib, ic = F.phases(c0, c1, c2)
     zb = z_base(net.buses[prot["at"]]["kv"], net.base)
-    base = entry["base_ka"]
     va, vb, vc = F.phases(v0, v1, v2)
     comp = k0 * 3 * c0
 
@@ -67,13 +60,11 @@ def _measure(net, result, prot, k0, ftype, phi=75.0):
     # impedance angle behind the relay. Balanced faults use I1 against the pre-fault voltage.
     turn = cmath.exp(-1j * math.radians(phi))
 
-    def ahead(v, c):
-        return ((-v / c) * turn).real > 0 if abs(c) > 1e-9 else None
-    zero_forward = ahead(v0, c0)
+    zero_forward = direction.ahead(v0, c0, turn)
     if ftype == "3ph":
         forward = (c1 * net_rot(net, prot["at"], result["bus"]).conjugate() / turn).real > 0
     elif abs(c2) >= abs(c0):
-        forward = ahead(v2, c2)
+        forward = direction.ahead(v2, c2, turn)
     else:
         forward = zero_forward
     return dict(i_ka=max(abs(ia), abs(ib), abs(ic)) * base, i0_ka=3 * abs(c0) * base, zm=zm,
