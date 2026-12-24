@@ -7,6 +7,9 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "psasp-powerflow" / "scripts"))
 from pfkit import consent, powsybl
