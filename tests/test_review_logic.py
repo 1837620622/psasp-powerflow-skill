@@ -62,3 +62,32 @@ class IsolationEvidence(unittest.TestCase):
         result = simulate(normalize(raw), entries, [{"location": "B"}], Coefficients())
         self.assertTrue(result["ok"])
         self.assertEqual(result["events"][0]["cleared_s"], result["events"][0]["sequence"][-1]["t_s"])
+
+
+class BreakerState(unittest.TestCase):
+    def test_only_breakers_with_reclosers_reclose_and_accelerate(self):
+        raw, entries = feeders()
+        raw["sources"].append({"id": "SB", "bus": "B", "sk_max_mva": 1000})
+        raw["protections"][0]["types"].append("recloser")
+        raw["protections"].append({"id": "PB", "line": "L0", "at": "B", "types": ["overcurrent"]})
+        entries["settings"].append(dict(id="PB", overcurrent=dict(stages=[dict(stage="Ⅰ段", iset_ka=0.1, t_s=0)])))
+        entries["settings"][0]["recloser"] = {"stages": [{"t_s": 1.0}]}
+        events = [dict(location="L0@50%", permanent=v) for v in (True, False)]
+        result = simulate(normalize(raw), entries, events, Coefficients())
+        self.assertTrue(result["ok"])
+        for row in result["events"]:
+            operations = row["sequence"]
+            self.assertEqual([s["protection"] for s in operations if s["event"] == "重合闸"], ["P0"])
+            tripped = [s["protection"] for s in operations if s["event"] == "跳闸"]
+            self.assertEqual(tripped, ["P0", "PB", "P0"] if row["permanent"] else ["P0", "PB"])
+
+    def test_previously_open_end_remains_open(self):
+        raw, entries = feeders()
+        raw["sources"].append({"id": "SB", "bus": "B", "sk_max_mva": 1000})
+        model = normalize(raw)
+        mode = model["modes"][0]
+        mode["open_ends"] = [["L0", "B"]]
+        entries["settings"][0]["recloser"] = {"stages": [{"t_s": 1.0}]}
+        result = simulate(model, entries, [{"location": "L0@50%"}], Coefficients())
+        self.assertTrue(result["ok"])
+        self.assertEqual(mode["open_ends"], [["L0", "B"]])

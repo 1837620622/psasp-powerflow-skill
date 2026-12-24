@@ -134,9 +134,9 @@ def simulate(model, setting_result, events, coeffs):
         permanent = bool(ev.get("permanent", True))
         bus, line, frac = parse_location(model, ev.get("location"))
         work, node = (split_line(model, line, frac) if bus is None else (copy.deepcopy(model), bus))
-        state = dict(mode, open_ends=[], out=list(mode["out"]))
+        state = dict(mode, open_ends=[list(end) for end in mode.get("open_ends", [])], out=list(mode["out"]))
         seq, t_now, cleared, opened_by = [], 0.0, None, []
-        reclosed = False
+        reclosed = set()
         # One final network check is needed even after the last permitted operation.
         for step in range(MAX_ACTIONS + 1):
             if step == 0 and line is not None and not any(
@@ -154,17 +154,18 @@ def simulate(model, setting_result, events, coeffs):
                     seq.append(dict(t_s=0.0, event=message))
                     break
                 cleared = t_now
-                arc = [entries[pid]["recloser"] for pid in opened_by if entries[pid].get("recloser")]
+                arc = {pid: entries[pid]["recloser"] for pid in opened_by if entries[pid].get("recloser")}
                 if not arc or reclosed:
                     break
                 if step == MAX_ACTIONS:
                     cleared = None
                     seq.append(dict(t_s=round(t_now, 3), event="达到动作步数上限，重合闸尚未验证"))
                     break
-                t_now += max(a["stages"][0]["t_s"] for a in arc)
-                reclosed = True
-                state["open_ends"] = []
-                seq.append(dict(t_s=round(t_now, 3), event="重合闸", protection=",".join(opened_by)))
+                t_now += max(a["stages"][0]["t_s"] for a in arc.values())
+                reclosed.update(arc)
+                ends = {(prots[pid]["line"], prots[pid]["at"]) for pid in arc}
+                state["open_ends"] = [end for end in state["open_ends"] if tuple(end) not in ends]
+                seq.append(dict(t_s=round(t_now, 3), event="重合闸", protection=",".join(arc)))
                 if not permanent:
                     seq.append(dict(t_s=round(t_now, 3), event="瞬时故障已消失，重合成功"))
                     break
@@ -186,7 +187,7 @@ def simulate(model, setting_result, events, coeffs):
                     continue
                 directional = bool(entry.get("directional") and any(d["needs_direction"] for d in entry["directional"]))
                 hit = _operate(entry, m, dist.get("line_angle_deg", 75.0), ftype, directional)
-                if reclosed and hit and pid in opened_by:
+                if hit and pid in reclosed:
                     hit = (hit[0], dict(hit[1], t_s=coeffs["t_accel"], stage=hit[1]["stage"] + "（后加速）"))
                 if hit:
                     candidates.append((hit[1]["t_s"], pid, hit, m))
