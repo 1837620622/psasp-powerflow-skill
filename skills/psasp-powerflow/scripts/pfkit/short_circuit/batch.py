@@ -107,10 +107,15 @@ def run(model, options):
     check(isinstance(record_voltages, bool), "voltages 必须为布尔值")
     study = Study(model, prefault_v=opt.get("prefault_v", 1.0),
                   include_charging=opt.get("include_charging", False))
-    modes = opt.get("modes") or [m["name"] for m in model["modes"]]
+    modes = opt.get("modes", list(study.modes))
+    check(isinstance(modes, list) and modes and all(isinstance(m, str) for m in modes)
+          and len(set(modes)) == len(modes), "modes 须为非空且无重复的运行方式列表")
     for m in modes:
         study.mode(m)
-    types = [F.kind(t) for t in (opt.get("types") or list(F.TYPES))]
+    requested_types = opt.get("types", list(F.TYPES))
+    check(isinstance(requested_types, list) and requested_types, "types 须为非空的故障类型列表")
+    types = [F.kind(t) for t in requested_types]
+    check(len(set(types)) == len(types), "故障类型重复")
     buses = opt.get("buses", "all")
     check(buses == "all" or isinstance(buses, list), "buses 须为 all 或故障位置列表")
     locations = [b["id"] for b in model["buses"]] if buses == "all" else list(buses)
@@ -127,13 +132,16 @@ def run(model, options):
                 locations.append(f"{x['id']}@{frac * 100:g}%")
     zfs = opt.get("zf_ohm", 0.0)
     zfs = [F.fault_resistance(z) for z in (zfs if isinstance(zfs, list) else [zfs])]
-    check(len(modes) * len(locations) * len(types) * len(zfs) <= 20000, "单次短路批量不超过 20000 项")
+    check(zfs and len(set(zfs)) == len(zfs), "过渡电阻列表为空或重复")
+    requested = len(modes) * len(locations) * len(types) * len(zfs)
+    check(0 < requested <= 20000, "单次短路批量须为 1 至 20000 项")
+    parsed = [parse_location(model, loc) for loc in locations]
+    check(len(set(parsed)) == len(locations), "故障位置重复")
     faults, branches, voltages, skipped = [], [], [], []
     for mode in modes:
         on = study.active_lines(mode)
         live = {b for group in islands(model, study.mode(mode)) if group["energized"] for b in group["buses"]}
-        for loc in locations:
-            bus, line, _ = parse_location(model, loc)
+        for loc, (bus, line, _) in zip(locations, parsed, strict=True):
             if line is not None and line not in on:
                 skipped.append(dict(mode=mode, location=loc, reason="线路停运"))
                 continue
@@ -148,15 +156,16 @@ def run(model, options):
                 for zf in zfs:
                     r = study.fault(mode, loc, ftype, zf_ohm=zf)
                     r.pop("_complex", None)
-                    key = f"{mode}|{loc}|{ftype}|{zf:g}"
-                    faults.append(dict(key=key, mode=mode, location=loc, type=ftype, type_name=r["type_name"],
+                    label = r["location"]
+                    key = f"{mode}|{label}|{ftype}|{zf!r}"
+                    faults.append(dict(key=key, mode=mode, location=label, type=ftype, type_name=r["type_name"],
                                        zf_ohm=zf, kv_base=r["kv_base"], fault_ka=r["fault_ka"],
                                        ia_ka=r["ia_ka"], ib_ka=r["ib_ka"], ic_ka=r["ic_ka"],
                                        i1_ka=r["i1_ka"], i2_ka=r["i2_ka"], i0_ka=r["i0_ka"], i3i0_ka=r["i3i0_ka"],
                                        sk_mva=r["sk_mva"], z1_pu=r["z1_pu"]["mag"],
                                        z0_pu=r["z0_pu"]["mag"] if r["z0_pu"] else None))
                     for br in r["branches"]:
-                        branches.append(dict(key=key, mode=mode, location=loc, type=ftype, branch=br["id"],
+                        branches.append(dict(key=key, mode=mode, location=label, type=ftype, branch=br["id"],
                                              i=br["i"], j=br["j"], imax_ka=br["imax_ka"], ia_ka=br["ia_ka"],
                                              ib_ka=br["ib_ka"], ic_ka=br["ic_ka"], i1_ka=br["i1_ka"],
                                              i2_ka=br["i2_ka"], i3i0_ka=br["i3i0_ka"],
@@ -165,7 +174,8 @@ def run(model, options):
                         for name, v in r["voltages"].items():
                             voltages.append(dict(key=key, bus=name, va=v["va"], vb=v["vb"], vc=v["vc"],
                                                  v1=v["v1"], v2=v["v2"], v0=v["v0"]))
-    return dict(source="theory-python", method="对称分量法 + 节点阻抗矩阵", modes=modes, types=types,
+    return dict(source="theory-python", ok=bool(faults), requested=requested, completed=len(faults),
+                skipped_fault_count=requested - len(faults), method="对称分量法 + 节点阻抗矩阵", modes=modes, types=types,
                 prefault_v=study.prefault_v, faults=faults, branch_currents=branches,
                 bus_voltages=voltages, skipped=skipped,
                 assumptions=model["assumptions"] + [
