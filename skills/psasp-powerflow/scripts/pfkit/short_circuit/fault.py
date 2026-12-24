@@ -81,7 +81,9 @@ def _polar(c):
 def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_complex=False):
     """Fault at bus. observe: branch ids whose currents are reported (all when None).
 
-    direction_i_to_j is None when the positive-sequence current projection cannot resolve a sign.
+    The complex seq and transformer j_seq currents both point from i to j.
+    Each terminal uses its own base and phase frame. direction_i_to_j is None
+    when the positive-sequence current projection cannot resolve a sign.
     """
     ftype = kind(ftype)
     check(isinstance(keep_complex, bool), "keep_complex 必须为布尔值")
@@ -134,8 +136,10 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
         return (vi[0] - vj[0]) / br["z0"] if br.get("z0") is not None else 0j
 
     branches = []
+    complex_i = {}
     for br in net.branches:
-        if observe is not None and br["id"] not in observe and br["id"].split("#")[0] not in observe:
+        observed = observe is None or br["id"] in observe or br["id"].split("#")[0] in observe
+        if not (observed or keep_complex):
             continue
         vi, vj = vseq(br["i"]), vseq(br["j"])
         # Series currents in the i-side frame: undo the j-side rotation across a transformer.
@@ -144,19 +148,33 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
         c2 = (vi[2] - vj[2] / q) / br["z2"]
         c0 = zero(br, vi, vj)
         base_i = i_base_ka(net.buses[br["i"]]["kv"], net.base)
-        pa, pb, pc = phases(c0, c1, c2)
         extra = {}
         if br["kind"] == "transformer":
-            # The same series current seen from the j side, in that side's base and phase frame.
             base_j = i_base_ka(net.buses[br["j"]]["kv"], net.base)
-            ja, jb, jc = phases(0j, c1 / q, c2 * q)
+            # A series zero sequence passes through both grounded windings.
+            # A shunt belongs only to the grounded terminal. At j the bus-to-
+            # ground shunt current is opposite to our common i -> j reference.
+            j0, j1, j2 = c0, c1 / q, c2 * q
             if br.get("z0_shunt") is not None:
-                side = br["i"] if br["zero_path"] == "hv-shunt" else br["j"]
-                n0 = vseq(side)[0] / br["z0_shunt"]
-                extra["neutral_3i0_ka"] = 3 * abs(n0) * i_base_ka(net.buses[side]["kv"], net.base)
-                extra["neutral_side"] = side
-            extra.update(j_ia_ka=abs(ja) * base_j, j_ib_ka=abs(jb) * base_j, j_ic_ka=abs(jc) * base_j,
+                if br["zero_path"] == "hv-shunt":
+                    c0 = vi[0] / br["z0_shunt"]
+                    extra.update(neutral_3i0_ka=3 * abs(c0) * base_i, neutral_side=br["i"])
+                else:
+                    j0 = -vj[0] / br["z0_shunt"]
+                    extra.update(neutral_3i0_ka=3 * abs(j0) * base_j, neutral_side=br["j"])
+            ja, jb, jc = phases(j0, j1, j2)
+            extra.update(j_i0_ka=abs(j0) * base_j, j_i1_ka=abs(j1) * base_j, j_i2_ka=abs(j2) * base_j,
+                         j_i3i0_ka=3 * abs(j0) * base_j,
+                         j_ia_ka=abs(ja) * base_j, j_ib_ka=abs(jb) * base_j, j_ic_ka=abs(jc) * base_j,
                          j_imax_ka=max(abs(ja), abs(jb), abs(jc)) * base_j, j_base_ka=base_j)
+        if keep_complex:
+            item = dict(i=br["i"], j=br["j"], seq=(c0, c1, c2), base_ka=base_i)
+            if br["kind"] == "transformer":
+                item.update(j_seq=(j0, j1, j2), j_base_ka=base_j)
+            complex_i[br["id"]] = item
+        if not observed:
+            continue
+        pa, pb, pc = phases(c0, c1, c2)
         projection = (c1 * rot(br["i"]).conjugate()).real
         direction = projection > 0 if abs(projection) > EPS * max(1.0, abs(c1)) else None
         branches.append(dict(id=br["id"], kind=br["kind"], i=br["i"], j=br["j"],
@@ -167,14 +185,6 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
                              direction_i_to_j=direction,
                              base_ka=base_i, **extra))
     if keep_complex:
-        complex_i = {}
-        for br in net.branches:
-            vi, vj = vseq(br["i"]), vseq(br["j"])
-            q = rot(br["i"]) / rot(br["j"])
-            c0 = zero(br, vi, vj)
-            complex_i[br["id"]] = dict(i=br["i"], j=br["j"], seq=(c0, (vi[1] - vj[1] * q) / br["z1"],
-                                                                  (vi[2] - vj[2] / q) / br["z2"]),
-                                       base_ka=i_base_ka(net.buses[br["i"]]["kv"], net.base))
         keep = dict(v={name: vseq(name) for name in net.order}, i=complex_i)
     else:
         keep = None
