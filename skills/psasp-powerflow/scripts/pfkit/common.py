@@ -44,7 +44,7 @@ def load(path):
     path = Path(path)
     check(path.stat().st_size < 64_000_000, "单个 JSON 超过 64 MB")
     return json.loads(text_file(path), object_pairs_hook=unique,
-                      parse_constant=lambda v: number(v))
+                      parse_constant=number)
 
 
 def save(path, data):

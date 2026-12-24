@@ -57,8 +57,7 @@ class Contract(unittest.TestCase):
 
     def test_every_cli_action_has_a_dispatch_handler(self):
         from pfkit import service
-        self.assertEqual(set(service.HANDLERS), set(service.ACTIONS))
-        self.assertEqual(len(service.HANDLERS), len(service.ACTIONS))
+        self.assertEqual(tuple(service.HANDLERS), service.ACTIONS)
         self.assertTrue(all(callable(f) for f in service.HANDLERS.values()))
 
     def test_operator_guide_matches_current_commands_and_schema(self):

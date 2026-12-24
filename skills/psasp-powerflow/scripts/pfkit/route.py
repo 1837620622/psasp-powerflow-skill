@@ -13,7 +13,6 @@ from . import native, protocol
 from .common import check, digest, load, Problem
 from .desktop import GUI_APPLICATIONS
 
-APPLICATIONS = tuple(GUI_APPLICATIONS)
 EXPORT = {".png", ".jpg", ".jpeg", ".bmp", ".wmf", ".emf", ".pdf", ".svg",
           ".tif", ".tiff", ".csv", ".xlsx", ".txt"}
 EXTENSION = {".psasp":"psasp", ".pro":"psasp", ".slg":"psasp", ".m":"matpower",

@@ -474,7 +474,7 @@ def main():
             install_and_verify(args)
         else:
             install(args)
-    except (ValueError, OSError, subprocess.CalledProcessError) as e:
+    except (ValueError, OSError) as e:
         parser.exit(1, f"{e}\n")
 
 

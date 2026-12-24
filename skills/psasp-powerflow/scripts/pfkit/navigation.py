@@ -46,7 +46,6 @@ _CAPTIONS = {
                        "Export Diagram", "Export Current Diagram", "Export Picture", "Export Image",
                        "Export Graphics", "Save As Picture", "Save Diagram As", "Save As Image"),
 }
-INTENTS = tuple(_CAPTIONS)
 
 
 def _caption(text):

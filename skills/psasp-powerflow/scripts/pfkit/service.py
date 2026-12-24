@@ -14,10 +14,6 @@ from . import VERSION, audit, binding, bridges, native, operations, protocol, ro
 from .common import check, digest, fingerprint, inside, load, new_run, save, seal, table, unique, verify, workspace_root
 from .probe import probe
 
-ACTIONS = ("doctor", "route", "detect", "scan", "temp", "diagnose", "snapshot", "calibrate",
-           "import", "native", "batch", "prepare", "patch", "restore", "audit", "diff", "verify",
-           "desktop", "capture", "menu", "invoke", "export", "database", "dynamics", "bridge",
-           "discover", "encoding", "fieldtest", "observe", "act", "collect")
 WRITES = {"native", "batch", "invoke", "bridge", "act", "fieldtest"}
 FALLBACK = ("no_native_interface", "dialog_only", "manual_recovery")
 
@@ -139,7 +135,7 @@ def _doctor(req):
                 interface_priority=["native", "batch", "file_export", "manual_fallback"])
 
 
-def _discover(req):
+def _discover(_req):
     from . import discovery
     return discovery.discover()
 
@@ -346,7 +342,10 @@ HANDLERS = {
     "collect": _collect,
 }
 
-# The first four handlers validate their own inputs. These commands return directly
+# Preserve CLI help and doctor ordering without maintaining a second command list.
+ACTIONS = tuple(HANDLERS)
+
+# These handlers validate their own inputs. They return directly
 # without creating a generic result directory (fieldtest has its own journal).
 _SELF_MANAGED = {"doctor", "discover", "encoding", "fieldtest"}
 _READ_ONLY = {"verify", "route", "detect", "temp", "scan"}
