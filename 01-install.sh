@@ -43,9 +43,9 @@ if [ ! -f "$venv/pyvenv.cfg" ] || ! valid_python "$py" ||
     echo "Invalid virtual environment. Check $venv before continuing." >&2
     exit 2
 fi
-"$py" -I -X utf8 -m pip install -r "$src/requirements.txt"
+"$py" -I -X utf8 -m pip install --no-cache-dir -r "$src/requirements.txt"
 if [ "${PSASP_WITH_POWSYBL:-0}" = 1 ]; then
-    "$py" -I -X utf8 -m pip install --only-binary=:all: -r "$src/requirements-powsybl.txt"
+    "$py" -I -X utf8 -m pip install --no-cache-dir --only-binary=:all: -r "$src/requirements-powsybl.txt"
 fi
 "$py" -I -m pip check
 "$py" "$src/selfcheck.py" --root "$work"

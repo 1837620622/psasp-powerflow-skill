@@ -45,3 +45,13 @@ class InstallHygiene(unittest.TestCase):
             with self.subTest(original=original), patch.object(sys, "dont_write_bytecode", original):
                 runpy.run_path(str(ROOT / SCRIPTS / "cc_switch.py"))
                 self.assertIs(sys.dont_write_bytecode, original)
+
+    def test_each_installer_skips_pip_cache_only_on_install(self):
+        for script, invocation in (("01-install.sh", "-m pip install "),
+                                   ("tools/bootstrap.ps1", "'-m', 'pip', 'install', ")):
+            with self.subTest(script=script):
+                text = (ROOT / script).read_text("utf-8-sig")
+                installs = [line for line in text.splitlines() if invocation in line]
+                self.assertEqual(len(installs), 2)  # Base and optional PowSyBl wheels.
+                self.assertTrue(all("--no-cache-dir" in line for line in installs))
+                self.assertNotIn("PIP_NO_CACHE_DIR", text)
