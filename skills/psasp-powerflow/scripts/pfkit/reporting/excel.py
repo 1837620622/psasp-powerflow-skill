@@ -124,12 +124,54 @@ def powerflow_book(result, path):
     book.save(path)
 
 
+def _review_sheet(book, title, header, rows):
+    from openpyxl.styles import PatternFill
+
+    ws = sheet(book, title, header, rows)
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = ws.dimensions
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.print_title_rows = "1:1"
+    for i, row in enumerate(ws.rows, 1):
+        ws.row_dimensions[i].height = 31 if i == 1 else 46
+        for cell in row:
+            if i == 1:
+                cell.fill = PatternFill("solid", fgColor="14324D")
+                cell.font = Font(name="黑体", color="FFFFFF", bold=True)
+            elif i % 2 == 0:
+                cell.fill = PatternFill("solid", fgColor="EDF5F6")
+            cell.border = Border(bottom=Side(style="thin", color="BFCCD6"))
+            if i > 1 and isinstance(cell.value, float):
+                cell.number_format = "0.000000"
+    return ws
+
+
 def checks_book(setting, path):
+    from .review import direction_rows, finding_rows
+
     book = new_book()
+    if setting.get("findings"):
+        _review_sheet(book, "异常定位", [
+            ("保护", "protection"), ("段别", "stage"), ("校验项", "check"), ("运行方式", "mode"),
+            ("故障点", "location"), ("类型", "fault"), ("电流取点", "sample"), ("本侧 / kA", "measured_ka"),
+            ("动作值 / kA", "iset_ka"), ("计算值", "actual"), ("要求", "required"), ("裕度", "margin"),
+            ("原记录序号", "records"), ("依据", "basis")], finding_rows(setting))
+    directions = list(direction_rows(setting))
+    if directions:
+        _review_sheet(book, "方向复核", [
+            ("保护", "id"), ("运行方式", "mode"), ("故障点", "location"), ("类型", "type"),
+            ("控制方向", "direction"), ("原Ⅰ段 / kA", "original_iset_ka"),
+            ("仅正向假设 / kA", "forward_only_iset_ka"), ("原Ⅱ段 / kA", "second_iset_ka"),
+            ("假设单相接地最小范围 / %", "percent"), ("判断", "conclusion")], directions)
     sheet(book, "灵敏度校验", [("保护", "protection"), ("保护类型", "kind"), ("段别", "stage"), ("校验项", "check"),
-                          ("计算值", "value"), ("要求", "required"), ("结论", "ok"), ("依据", "basis")], setting["checks"])
+                          ("计算值", "value"), ("要求", "required"), ("结论", "ok"), ("依据", "basis")],
+          [dict(r, value=r.get("actual", r["value"])) for r in setting["checks"]])
     sheet(book, "配合校验", [("上级", "upstream"), ("下级", "downstream"), ("类型", "kind"), ("校验项", "item"),
-                         ("结论", "ok"), ("说明", "detail")], setting["coordination"])
+                         ("结论", "ok"), ("说明", "detail")],
+          [dict(r, ok="未校验") if r["item"] == "不配合点" else r for r in setting["coordination"]])
     missing = setting.get("skipped", []) + setting.get("skipped_stages", [])
     if missing:
         sheet(book, "未整定", [("保护", "id"), ("类型", "kind"), ("段别", "stage"), ("原因", "reason")], missing)
