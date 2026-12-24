@@ -451,7 +451,7 @@ class Service:
                 items = payload.get(key)
                 if items and all(isinstance(r, dict) for r in items):
                     table(dest / f"{key}.csv", items)
-            if "inputs" in payload:
+            if command in ("patch", "restore"):
                 payload["profile_hint"] = {"expected_input_hash": payload["after_hash"]}
             if interactive:
                 payload["fallback_reason"] = opt["fallback_reason"]
