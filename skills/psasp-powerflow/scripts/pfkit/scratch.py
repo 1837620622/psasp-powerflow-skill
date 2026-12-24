@@ -38,7 +38,7 @@ def child_environment(parent, *, env=None, report=None):
     folder = Path(tempfile.mkdtemp(dir=root, prefix="scratch-"))
     identity = _physical(folder)
     child = dict(os.environ if env is None else env)
-    child.update(TMP=str(folder), TEMP=str(folder), TMPDIR=str(folder))
+    child.update(TMP=str(folder), TEMP=str(folder), TMPDIR=str(folder), PYTHONDONTWRITEBYTECODE="1")
     try:
         yield child
     finally:

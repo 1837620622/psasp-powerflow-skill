@@ -31,6 +31,7 @@ class ScratchTests(unittest.TestCase):
         self.seen = []
 
     def populate(self, env):
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
         self.assertEqual(len({env[k] for k in self.env}), 1)
         folder = Path(env["TEMP"])
         self.assertTrue(folder.is_absolute() and folder.is_dir())
