@@ -149,8 +149,7 @@ class Context:
                     where = dict(mode=name, location=spot, type=kind, sequential=True)
                 if best is None or value < best[0]:
                     best = value, where
-        if best is None:
-            raise NoAvailableFault(f"{label} 没有可用的运行方式或故障点")
+        check(best is not None, f"{label} 在各运行方式及相继动作下都没有故障电流，请检查电源和断口状态")
         suffix = "（相继动作）" if best[1].get("sequential") else ""
         self.trace.append(dict(item=label + suffix, value=_fmt(best[0], 4), **best[1], kind="min"))
         return best
