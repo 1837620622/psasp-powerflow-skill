@@ -1,10 +1,14 @@
 """Short-circuit input and result checks on synthetic networks only."""
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from zipfile import ZipFile
+
+from openpyxl import Workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "psasp-powerflow" / "scripts"))
 
@@ -298,3 +302,87 @@ class ModelFilePaths(unittest.TestCase):
             with self.subTest(name=name), patch.object(Path, "lstat", lstat), self.assertRaisesRegex(Problem, "重解析点"):
                 read_source(self.folder)
             item.unlink()
+
+
+class ModelWorkbooks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "grid.xlsx"
+        self.book = Workbook()
+        self.addCleanup(self.book.close)
+        buses = self.book.active
+        buses.title = "母线"
+        buses.append(["id", "kv", "un_kv"])
+        buses.append(["A", 115, 110])
+        sources = self.book.create_sheet("sources")
+        sources.append(["id", "bus", "sk_max_mva"])
+        sources.append(["S", "A", 1000])
+        self.book.create_sheet("系统参数").append(["base_mva", 50])
+
+    def rewrite_bus_xml(self, pattern, replacement):
+        self.book.save(self.path)
+        target = self.path.with_name("edited.xlsx")
+        with ZipFile(self.path) as source, ZipFile(target, "w") as dest:
+            for name in source.namelist():
+                raw = source.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    raw, count = re.subn(pattern, replacement, raw)
+                    self.assertEqual(count, 1)
+                dest.writestr(name, raw)
+        return target
+
+    def test_accept_literal_model_and_metadata(self):
+        for suffix in (".xlsx", ".xlsm"):
+            path = self.path.with_suffix(suffix)
+            self.book.save(path)
+            model = load_model(path)
+            self.assertEqual(model["base_mva"], 50)
+            self.assertEqual(model["buses"][0]["un_kv"], 110)
+
+    def test_reject_uncached_and_cached_formula_in_optional_field(self):
+        self.book["母线"]["C2"] = "=100+10"
+        cached = self.rewrite_bus_xml(rb"</f>(?:<v ?/>|<v></v>)?", b"</f><v>110</v>")
+        for path in (self.path, cached):
+            with self.subTest(name=path.name), self.assertRaisesRegex(Problem, "母线.*C2.*公式"):
+                read_source(path)
+
+    def test_metadata_formula_and_sheet_errors_are_not_values(self):
+        self.book["系统参数"]["B1"] = "=25*2"
+        self.book.save(self.path)
+        with self.assertRaisesRegex(Problem, "系统参数.*B1.*公式"):
+            read_source(self.path)
+        self.book["系统参数"]["B1"] = 50
+        self.book["母线"]["C2"] = "#VALUE!"
+        self.book.save(self.path)
+        with self.assertRaisesRegex(Problem, "母线.*C2.*错误"):
+            read_source(self.path)
+
+    def test_check_declared_and_actual_dimensions(self):
+        for row, column in ((60_001, 1), (2, 201)):
+            sheet = self.book["母线"]
+            sheet.cell(row, column, 1)
+            understated = self.rewrite_bus_xml(rb'<dimension ref="[^"]+"', b'<dimension ref="A1:C2"')
+            for path in (self.path, understated):
+                with self.subTest(row=row, col=column, name=path.name), self.assertRaisesRegex(Problem, "范围"):
+                    read_source(path)
+            del sheet[sheet.cell(row, column).coordinate]
+
+    def test_preflight_archive_limits_before_openpyxl(self):
+        self.book.save(self.path)
+        item = SimpleNamespace(filename="part", file_size=1)
+        for members in ([SimpleNamespace(filename="part", file_size=80_000_000)], [item] * 5001, [item, item]):
+            with self.subTest(count=len(members)), patch.object(ZipFile, "infolist", return_value=members), \
+                    patch("openpyxl.load_workbook") as loader:
+                with self.assertRaisesRegex(Problem, "解压|重复"):
+                    read_source(self.path)
+                loader.assert_not_called()
+
+    def test_reject_oversize_file_and_invalid_workbook(self):
+        with self.path.open("wb") as stream:
+            stream.truncate(32_000_000)
+        with self.assertRaisesRegex(Problem, "32 MB"):
+            read_source(self.path)
+        self.path.write_bytes(b"invalid")
+        with self.assertRaisesRegex(Problem, "工作簿"):
+            read_source(self.path)
