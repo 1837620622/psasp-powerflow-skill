@@ -123,3 +123,42 @@ class DeploymentChecks(unittest.TestCase):
                                 capture_output=True, timeout=60)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(list((self.home / ".agents").glob("**/install-check.json")), [])
+
+    def test_runtime_only_verifies_without_touching_client_configuration(self):
+        manager = self.home / ".cc-switch/skills/psasp-powerflow/SKILL.md"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"retained managed skill")
+        env = dict(self.env, PSASP_RUNTIME_ONLY="1", PSASP_REGISTER_MCP="1")
+        env["PATH"] = os.defpath
+        argv = [*self.arguments, "--auto-register"]
+        with patch.dict(os.environ, env), patch.object(sys, "argv", argv), \
+                patch.object(install, "register_client") as registration, redirect_stdout(StringIO()):
+            install.main()
+        registration.assert_not_called()
+        report = json.loads(self.report.read_bytes())
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["native_tested"])
+        self.assertEqual(report["mode"], "runtime-only")
+        self.assertEqual(report["clients"], [])
+        self.assertEqual(report["runtime"], {"cli": True, "mcp": True})
+        self.assertEqual(manager.read_bytes(), b"retained managed skill")
+        self.assertFalse((self.home / ".agents").exists())
+        self.assertFalse((self.home / ".claude").exists())
+        self.assertFalse((self.work / "client-configs").exists())
+
+    def test_runtime_switch_overrides_registration_in_launchers(self):
+        for name in ("01-install.sh", "tools/bootstrap.ps1"):
+            body = (ROOT / name).read_text("utf-8-sig")
+            self.assertIn("PSASP_RUNTIME_ONLY", body)
+            self.assertIn("--runtime-only", body)
+            self.assertLess(body.index("PSASP_RUNTIME_ONLY"), body.index("PSASP_REGISTER_MCP"))
+
+    def test_runtime_only_failure_is_reported_without_client_claims(self):
+        self.arguments.append("--runtime-only")
+        report, calls = self.run_broken(AssertionError("cannot install"), [
+            subprocess.CompletedProcess([], 1, b"", b"confidential-test-payload")])
+        calls.assert_called_once()
+        self.assertEqual(report["clients"], [])
+        self.assertEqual(report["mode"], "runtime-only")
+        self.assertFalse(report["runtime"]["cli"])
+        self.assertFalse(report["runtime"]["mcp"])
