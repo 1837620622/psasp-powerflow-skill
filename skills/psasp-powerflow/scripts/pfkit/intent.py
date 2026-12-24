@@ -75,6 +75,8 @@ def _intent(text):
         return "calibrate"
     if has(r"导入.{0,12}(?:卡片|结果|潮流)|import results?"):
         return "import"
+    if has(r"(?:不(?:要|用|做)|别|禁止|无需).{0,7}(?:n\s*-\s*1|开断|批量)"):
+        return "export" if has(r"(?:导出|另存).{0,12}图") else "diagnose"
     if has(r"n\s*-\s*1(?!\d)|开断|批量|负荷倍率|批处理|contingenc|outages?|batch"):
         return "batch"
     if not has(_NO_CAPTURE) and has(r"截图|截屏|截取.{0,8}画面|screenshot|screen capture"):
@@ -188,6 +190,11 @@ def _choose(root, path, text, result, named):
     if app and app != "psasp":
         needs.append("当前软件只支持核对窗口和截图")
         return []
+    if path and path.is_dir():
+        evidence = route.plan(path)
+        if len(evidence["candidates"]) > 1:
+            needs.append("任务目录有多个软件的文件，请指定单个工程")
+            return []
     source, choices = _select(root, path, text)
     if choices:
         result["jobs"] = choices[:20]
