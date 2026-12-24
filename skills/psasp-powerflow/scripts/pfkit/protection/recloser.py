@@ -39,6 +39,8 @@ def setting(ctx, p, results):
     stage = dict(stage="三相一次重合闸", key="ARC", t_s=round(t_arc, 2), double_fed=double, basis=basis,
                  accel="后加速", t_accel_s=k["t_accel"],
                  formula="见依据", checks=[judge("重合闸时间", t_arc, t_min, basis="不小于去游离与裕度时间之和")])
+    if double:
+        stage["values"] = dict(t_far_s=t_far)
     mode = "检同期/检无压" if double else "不检定"
     return dict(type="recloser", name="自动重合闸", stages=[stage], revisions=[], ok=True,
                 notes=[f"重合方式：{mode}", "重合于永久故障时由Ⅱ段（或距离Ⅱ段、零序Ⅱ段）后加速瞬时跳闸"],
