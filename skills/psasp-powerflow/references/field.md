@@ -10,9 +10,9 @@
 
 - `02-test.cmd --check-only` 查运行进程、注册表、常用安装目录和显式配置。引擎候选为 `WMLFRTMsg.exe` 和 `Wmlfmsg.exe`。安装在自定义目录时用 `02-test.cmd --install-dir "D:\Power\PSASP"`。核对“关于”页和实际程序路径，不能按文件夹名推定版本。
 - 双击 `02-test.cmd` 或把含 `LF.L0`、`LF.L1` 及配套卡片的作业副本文件夹拖到脚本上。未指定目录时，程序先查工作区，再查安装目录下的示例目录。找到多个候选时按编号选，找不到就手选。若只有图形工程，先在 PSASP 生成这份作业的计算输入。
-- 核实程序、版本、作业、摘要和校准文件，输入 Y。开启截图时，按提示在 5 秒内切回未最小化的目标窗口。多窗口时可传 `--hwnd` 指定句柄。截图失败单独记错，即使算完也要查缺图原因。只验引擎可用 `--no-capture`。`--timeout 300` 设置原生计算超时秒数。
+- 核实程序、版本、作业、摘要和校准文件，复核截图范围和保存程序绑定的影响，手动输入本次显示的随机串。此确认只对本次计算有效。开启截图时，按提示在 5 秒内切回未最小化的目标窗口。多窗口时可传 `--hwnd` 指定句柄。截图失败单独记错，即使算完也要查缺图原因。只验引擎可用 `--no-capture`。`--timeout 300` 设置原生计算超时秒数。
 - 本地用户记录 `%LOCALAPPDATA%\PSASP-Powerflow\binding.json` 保存选定的程序路径和 SHA-256。程序升级后核实更换原因，运行 `02-test.cmd --rebind`。若设置了 `PSASP_UI_EXE` 或 `PSASP_LF_EXE`，显式配置优先，先检查它们是否仍指向旧版。重启已运行的 MCP 服务。
-- 批处理机器先完成一次可信绑定，再指定具体作业和 `--confirm`。无人值守模式设置 `PSASP_NONINTERACTIVE=1`。不得让脚本在多份作业中自行择一执行。测试结束读取本次报告，退出码 0 表示所选检查通过，2 表示检查未完成或参数错误，3 表示启动器缺少安装或文件。
+- 批处理机器先完成可信绑定。用[本机单次确认](consent.md)批准 fieldtest，180 秒内按相同作业、配置和参数运行。启动器的 `--confirm` 仅消费已有许可，须明确指定工作区内的作业。若工作区已有 profile.json，两边都需指定同一配置。设置 `PSASP_NONINTERACTIVE=1` 只允许检查安装或消费已有许可，不能自动批准。不得让脚本在多份作业中自行择一执行。测试结束读取本次报告，退出码 0 表示所选检查通过，2 表示检查未完成或参数错误，3 表示启动器缺少安装或文件。
 
 ## 查看本轮结果
 
@@ -32,7 +32,7 @@
 
 ## 从 MCP 运行
 
-先 `psasp_discover` 和 `psasp_doctor`。绑定有效后，`psasp_fieldtest` 的 `folder` 应为工作区内同一作业的相对目录，`confirm=true` 表示获准执行。MCP 需显式传入已核实的 `profile`，省略则只导出原始数值。`psasp_figure` 可取本轮运行后的 PNG，`psasp_verify` 检查清单。批量负荷和开断使用 `psasp_prepare`、`psasp_batch`，不反复点击界面。
+先 `psasp_discover` 和 `psasp_doctor`。绑定有效后，`psasp_fieldtest` 的 `folder` 应为工作区内同一作业的相对目录，`confirm=true` 仅表示调用意图，仍须在本机先授权。MCP 需显式传入已核实的 `profile`，省略则只导出原始数值。`psasp_figure` 可取本轮运行后的 PNG，`psasp_verify` 检查清单。批量负荷和开断使用 `psasp_prepare`、`psasp_batch`，不反复点击界面。
 
 ## 字符集
 

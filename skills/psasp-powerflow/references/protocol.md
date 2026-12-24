@@ -4,7 +4,7 @@
 
 ## 探测
 
-在技能根目录执行下面的命令。这里假定副本在 `work/Job` 下，潮流卡片在 `work/Job/Temp`。只有 Temp 副本时直接指定该目录。
+在技能根目录执行下面的命令。这里假定副本在 `$HOME/PSASP-Work/Job` 下，潮流卡片在 `$HOME/PSASP-Work/Job/Temp`。只有 Temp 副本时直接指定该目录。
 
 ```powershell
 python scripts/pf.py discover --root "$HOME/PSASP-Work"
@@ -30,7 +30,7 @@ python scripts/pf.py detect Job --root "$HOME/PSASP-Work"
 
 找一条基准电压明确、相角明显偏离零的实体母线，再选一条有可辨识损耗的在运交流支路。按原生 I、J 顺序和回路号填写，两端 P、Q 都以从各自母线流入支路为正。如果报表给的是沿 I 到 J 的送受电量，先把 J 端有功和无功同时换成流入支路的符号。支路类型填 `line` 或 `transformer`。母线和端点使用卡片编号。
 
-以下是 `work/reference.json` 的字段示例，数值只为说明格式。请用本机实测值替换，核对同一作业后才把 `confirmed` 改成 `true`。
+以下是 `$HOME/PSASP-Work/reference.json` 的字段示例，数值只为说明格式。请用本机实测值替换，核对同一作业后才把 `confirmed` 改成 `true`。
 
 ```json
 {
