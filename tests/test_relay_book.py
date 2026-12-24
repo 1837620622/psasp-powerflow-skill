@@ -153,3 +153,26 @@ class SettingList(unittest.TestCase):
         book = load_workbook(stream)
         self.assertEqual(book.active.max_row, 1)
         self.assertEqual(book["未整定"]["D3"].value, "无负荷电流")
+
+
+class AdditionalFormulas(unittest.TestCase):
+    def test_bus_and_pilot_use_raw_amps_and_ct(self):
+        bus = current("BUSDIFF", values=dict(Ik_ext_max_ka=2.0, IL_max_a=160))
+        pilot = current("PILOT", values=dict(Ic_a=5, IL_max_a=210))
+        book = workbook(dict(id="P", bus="A", bus_differential=dict(stages=[bus])),
+                        dict(id="Q", line="L", ct="600/5", pilot_differential=dict(stages=[pilot])))
+        cell = _evaluate(book)
+        self.assertAlmostEqual(cell("母差与纵差", "G2"), 0.3)
+        self.assertAlmostEqual(cell("母差与纵差", "G3"), 0.042)
+        self.assertAlmostEqual(cell("母差与纵差", "K3"), 0.35)
+        self.assertGreater(cell("母差与纵差", "I2"), 0)
+
+    def test_reclosing_time_separates_both_sources_and_legacy_missing_data(self):
+        def recloser(pid, double, **inputs):
+            stage = dict(key="ARC", stage="重合闸", double_fed=double, t_s=99, values=inputs)
+            return dict(id=pid, line="L", recloser=dict(stages=[stage]))
+        book = workbook(recloser("P", False), recloser("Q", True, t_far_s=0.7), recloser("R", True))
+        cell = _evaluate(book)
+        self.assertAlmostEqual(cell("重合闸", "E2"), 1)
+        self.assertAlmostEqual(cell("重合闸", "E3"), 1.4)
+        self.assertIsNone(book["重合闸"]["E4"].value)

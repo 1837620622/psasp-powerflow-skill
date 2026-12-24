@@ -204,8 +204,64 @@ def calculation_book(setting, path):
                        s.get("t2_s"), s.get("u_low_kv"), s.get("u2_kv"), s.get("u0_v")])
             r += 1
     finish(ws, {10: 46}, formula_columns=("D", "F", "H", "L"))
+    _differential(book, entries, crow)
+    _recloser(book, entries, crow)
     _skipped(book, setting)
     book.save(path)
+
+
+def _differential(book, entries, crow):
+    stages = [(e, s) for e in entries for kind in ("bus_differential", "pilot_differential")
+              for s in _stages(e, kind)]
+    if not stages:
+        return
+    ws = book.create_sheet("母差与纵差")
+    ws.append(["保护", "元件", "保护项", "系数", "区外穿越或电容电流 A", "最大负荷 A", "一次定值 kA",
+               "程序计算 kA", "相对偏差", "CT 变比", "二次定值 A", "动作时间 s", "依据"])
+    for r, (e, s) in enumerate(stages, 2):
+        v = s.get("values", {})
+        bus = s["key"] == "BUSDIFF"
+        coef = "krel_bus" if bus else "krel_pilot"
+        load = v.get("IL_max_a")
+        amps = v.get("Ic_a")
+        if bus and v.get("Ik_ext_max_ka") is not None:
+            amps = v["Ik_ext_max_ka"] * 1000
+        primary = error = None
+        basis = s.get("formula") or s.get("basis", "")
+        if amps is not None and load is not None and (bus or amps > 0 or load > 0):
+            primary = (f"=D{r}*MAX(0.1*E{r},F{r})/1000" if bus else f"=MAX(D{r}*E{r},0.2*F{r})/1000")
+            error = f"=ABS(G{r}-H{r})/MAX(ABS(H{r}),1E-9)"
+        else:
+            basis = "输入不足或采用暂定值，未复算"
+        ratio = _ct_ratio(e)
+        sec = f"=G{r}*1000/J{r}" if ratio and primary else s.get("iset_sec_a")
+        ws.append([e["id"], e.get("bus") or e.get("line"), s["stage"], f"={_ref(crow, coef)}", amps,
+                   load, primary, s["iset_ka"], error, ratio, sec, s.get("t_s"), basis])
+    finish(ws, {13: 46}, formula_columns=("D", "G", "I", "K"))
+
+
+def _recloser(book, entries, crow):
+    stages = [(e, s) for e in entries for s in _stages(e, "recloser")]
+    if not stages:
+        return
+    ws = book.create_sheet("重合闸")
+    ws.append(["保护", "线路", "电源", "对侧Ⅱ段 s", "复算时间（未舍入）s", "程序时间 s", "后加速时间 s", "依据"])
+    dead = f"{_ref(crow, 't_deion')}+{_ref(crow, 't_margin')}"
+    for r, (e, s) in enumerate(stages, 2):
+        double = s.get("double_fed")
+        far = s.get("values", {}).get("t_far_s")
+        basis = s.get("basis", "")
+        # The same breaker delay occurs on both sides and cancels.
+        terms = [_ref(crow, "t_arc_min"), dead]
+        if double:
+            terms.append(f"D{r}-{_ref(crow, 't_i1')}+{dead}")
+        delay = f"=MAX({','.join(terms)})"
+        if double and far is None:
+            delay = None
+            basis += "（缺少对侧时限，未复算）"
+        ws.append([e["id"], e.get("line"), "双侧" if double else "单侧", far,
+                   delay, s["t_s"], s.get("t_accel_s"), basis])
+    finish(ws, {5: 24, 8: 46}, formula_columns=("E",))
 
 
 def _skipped(book, setting):
