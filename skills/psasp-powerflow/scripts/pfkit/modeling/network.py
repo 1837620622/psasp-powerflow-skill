@@ -6,7 +6,7 @@ import io
 import re
 from pathlib import Path
 
-from ..common import check, load, number, text_file
+from ..common import Problem, check, load, number, text_file
 
 KINDS = ("buses", "lines", "mutuals", "transformers", "sources", "generators", "loads", "modes", "protections")
 SHEETS = {
@@ -159,19 +159,19 @@ def _flag(value, default=True):
 def _neutral(value, default):
     if value is None:
         return default
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        check(value >= 0, "中性点电阻不能为负")
-        return {"ohm": float(value)}
-    text = str(value).strip().casefold()
-    if text in ("solid", "直接接地", "接地", "1", "true", "yes", "是"):
-        return "solid"
-    if text in ("open", "不接地", "0", "false", "no", "否", "经间隙接地", "间隙"):
-        return "open"
+    # Numeric 0/1 are ohms. Their text forms and booleans are grounding flags.
+    if isinstance(value, (str, bool)):
+        text = str(value).strip().casefold()
+        if text in ("solid", "直接接地", "接地", "1", "true", "yes", "是"):
+            return "solid"
+        if text in ("open", "不接地", "0", "false", "no", "否", "经间隙接地", "间隙"):
+            return "open"
     try:
-        return {"ohm": number(text)}
-    except (ValueError, TypeError):
-        check(False, f"无法识别的中性点接地方式 {value!r}")
-    return "open"
+        resistance = number(value)
+    except ValueError as exc:
+        raise Problem(f"无法识别的中性点接地方式 {value!r}，电阻须为有限数值") from exc
+    check(resistance >= 0, "中性点电阻不能为负")
+    return {"ohm": resistance}
 
 
 def _list(value):
@@ -187,14 +187,17 @@ def _ratio(value, where):
     if value is None:
         return None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        check(value > 0, f"{where} 互感器变比必须为正")
-        return dict(text=str(value), ratio=float(value), primary=None)
-    text = str(value).replace("：", ":").replace("／", "/").strip()
-    m = re.fullmatch(r"([\d.]+)\s*(?:kv|a)?\s*[/:]\s*([\d.]+)\s*(?:kv|v|a)?", text, re.I)
-    check(m is not None, f"{where} 互感器变比格式应为 600/5 或 110/0.1")
-    p, s = float(m.group(1)), float(m.group(2))
-    check(p > 0 and s > 0, f"{where} 互感器变比必须为正")
-    return dict(text=text, ratio=p / s, primary=p)
+        text, p, ratio = str(value), None, number(value)
+    else:
+        text = str(value).replace("：", ":").replace("／", "/").strip()
+        decimal = r"(?:\d+(?:\.\d*)?|\.\d+)"
+        m = re.fullmatch(rf"({decimal})\s*(?:kv|a)?\s*[/:]\s*({decimal})\s*(?:kv|v|a)?", text, re.I)
+        check(m is not None, f"{where} 互感器变比格式应为 600/5 或 110/0.1")
+        p, s = number(m.group(1)), number(m.group(2))
+        check(s > 0, f"{where} 互感器变比必须为正")
+        ratio = number(p / s)
+    check(ratio > 0, f"{where} 互感器变比必须为正")
+    return dict(text=text, ratio=ratio, primary=p)
 
 
 def normalize(raw: dict) -> dict:
