@@ -29,3 +29,13 @@ class Contract(unittest.TestCase):
                     self.assertIn("ready_to_run", temp)
                     self.assertEqual(diagnosis["source"], "psasp-diagnostics")
                 asyncio.run(exercise())
+
+    def test_profile_instructions_bind_current_input(self):
+        import json
+        template = json.loads((SKILL / "assets/native-profile.json").read_bytes())
+        guide = (SKILL / "references/native.md").read_text("utf-8")
+        self.assertIn("expected_input_hash", template)
+        self.assertNotRegex(template["expected_input_hash"], r"^[a-f0-9]{64}$")
+        self.assertNotIn("--profile native-profile.json", guide)
+        self.assertRegex(guide, "native Temp .*--profile profile.json")
+        self.assertIn("input_hash", guide)
