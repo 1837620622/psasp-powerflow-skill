@@ -147,3 +147,22 @@ class ReleaseChecks(unittest.TestCase):
             doc = path.read_text("utf-8")
             for term in ("scratch-", "native-temp", "manifest.json", "不加日期"):
                 self.assertIn(term, doc, path)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX bootstrap example")
+    def test_installer_example_drops_its_download_on_bad_checksum(self):
+        import os
+        import subprocess
+        guide = (ROOT / "docs/install.md").read_text("utf-8")
+        snippet = re.search(r"```sh\n(.*?)```", guide, re.S)[1]
+        self.assertNotIn("rm -rf", snippet)
+        temp = self.root / "下载 缓存"
+        temp.mkdir()
+        keep = temp / "user"
+        keep.write_bytes(b"preserve")
+        # No network access. Supply a bad payload at the documented -o path.
+        stub = 'curl() { while [ "$1" != "-o" ]; do shift; done; printf bad > "$2"; }\n'
+        proc = subprocess.run(["/bin/sh", "-c", stub + snippet], cwd=self.root, timeout=15,
+                              env=dict(os.environ, TMPDIR=str(temp)), capture_output=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(list(temp.iterdir()), [keep])
+        self.assertEqual(keep.read_bytes(), b"preserve")

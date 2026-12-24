@@ -27,24 +27,32 @@
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+$dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("psasp-setup-" + [guid]::NewGuid().ToString("N")))
 $file = Join-Path $dir.FullName 'auto_install.py'
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.1.0/tools/auto_install.py' -OutFile $file
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne 'fb3840fb91fb62313ee95a10cc141bb3217d5dc83d908a02c235519245c93956') { throw 'SHA-256 mismatch' }
-py -3.12 -I -B -X utf8 $file
-if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
+try {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.1.0/tools/auto_install.py' -OutFile $file
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne 'fb3840fb91fb62313ee95a10cc141bb3217d5dc83d908a02c235519245c93956') { throw 'SHA-256 mismatch' }
+    py -3.12 -I -B -X utf8 $file
+    if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
+} finally {
+    [System.IO.File]::Delete($file)
+    [System.IO.Directory]::Delete($dir.FullName, $false)
+}
 ```
 
 **Linux 或 macOS 终端**
 
 ```sh
+(
 set -eu
-dir="$(mktemp -d)"
+dir="$(mktemp -d "${TMPDIR:-/tmp}/psasp-setup-XXXXXXXX")"
 file="$dir/auto_install.py"
+trap 'rm -f "$file"; rmdir "$dir"' EXIT
 curl -fsS --proto '=https' -o "$file" https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.1.0/tools/auto_install.py
 sum="$(python3 -I -c 'import hashlib,sys,pathlib; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$file")"
 test "$sum" = 'fb3840fb91fb62313ee95a10cc141bb3217d5dc83d908a02c235519245c93956'
 python3 -I -B -X utf8 "$file"
+)
 ```
 
 安装器校验对应发行包的 SHA-256、内部版本、目录和文件类型，再按版本保存到下表中数据目录的 `releases` 下。已有同名目录时先核对原文件，遇到改动会停止。若已下载 ZIP 和校验文件，可在同一条命令后加 `--from-dir "两份文件所在的绝对目录"`，需要先验证包时再加 `--check-only`。依赖需另外可用。
