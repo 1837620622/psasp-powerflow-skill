@@ -179,7 +179,7 @@ def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=
             j.safe["calibrated"] = True
             j.step("comparison")
             baseline = native.inspect_temp(j.folder / "Temp")
-            if baseline.get("ok"):
+            if baseline.get("ok") and not baseline.get("stale"):
                 original = native.read_result(j.folder / "Temp", cfg)
                 report = audit.diff(original, result)
                 save(j.folder / "comparison.json", report)

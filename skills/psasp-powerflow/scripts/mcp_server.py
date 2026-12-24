@@ -39,9 +39,9 @@ def server(root):
         return svc.call("scan", folder)
 
     @app.tool(annotations=READ)
-    def psasp_temp(folder: str) -> dict[str, Any]:
+    def psasp_temp(folder: str, max_age_hours: float = 168) -> dict[str, Any]:
         """Check one Temp folder for stale, absent, zero or nonconverged results."""
-        return svc.call("temp", folder)
+        return svc.call("temp", folder, options={"max_age_hours": max_age_hours})
 
     @app.tool(annotations=READ)
     def psasp_route(path: str, task: Literal["inspect", "solve", "capture", "export", "compare"] = "inspect") -> dict[str, Any]:
@@ -59,9 +59,9 @@ def server(root):
         return svc.call("snapshot", folder)
 
     @app.tool(annotations=NEW)
-    def psasp_diagnose(folder: str) -> dict[str, Any]:
+    def psasp_diagnose(folder: str, max_age_hours: float = 168) -> dict[str, Any]:
         """Rank Temp problems, islanding, repeated labels and zero impedance warnings."""
-        return svc.call("diagnose", folder)
+        return svc.call("diagnose", folder, options={"max_age_hours": max_age_hours})
 
     @app.tool(annotations=NEW)
     def psasp_calibrate(folder: str, reference: dict) -> dict[str, Any]:
