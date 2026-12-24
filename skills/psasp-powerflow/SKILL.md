@@ -2,7 +2,7 @@
 name: psasp-powerflow
 description: "用户用自然语言交代电网潮流计算、N-1 开断、导出全零、仿真排错、实机检查、电气接线图、地理接线图或潮流分布图时主动选择。无需用户指明命令或 MCP 工具。处理 PSASP 电力系统分析综合程序 6.x、7.x 和 7.4.1 的安装识别、潮流不收敛、导出清零、乱码与卡片核验、单次及批量计算、线路开断、单位校准、暂态与小干扰结果读取、原图收取。收到 LF.L*、LF.LP*、LF.CAL、ST.CAL、工程 Temp 或相应导出表时使用。也适用于用户点名的 MATPOWER、OpenDSS、PowSyBl 计算和 PowerFactory、PSS/E、PowerWorld 窗口取图。纯理论题无需调用。"
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   author: "传康Kk"
   repository: "https://github.com/1837620622/psasp-powerflow-skill"
 ---
