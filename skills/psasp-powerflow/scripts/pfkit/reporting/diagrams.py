@@ -359,6 +359,11 @@ def coordination_curves(setting, path):
         route = f'起点  {c["at"]}'
         if c.get("far") or other.get("at"):
             route += f'    /    本线末端  {c.get("far") or other["at"]}    {length:g} km'
+        if c.get("protection_type") == "distance":
+            route += "    /    按正序阻抗折算距离，未模拟距离元件动作"
+        elif c.get("protection_type") in ("overcurrent", "zero_sequence"):
+            fault = "三相短路" if c["protection_type"] == "overcurrent" else "单相接地"
+            route += f"    /    {fault}，各段分别取可用方式下的最大连续范围"
         width = max(width, 70 + _width(heading, 18), 70 + _width(route))
         if index > 1:
             body.append(_line(30, top - 28, width - 30, top - 28, PALE, 1))
@@ -366,8 +371,9 @@ def coordination_curves(setting, path):
                      _text(32, top + 26, route, 14, SLATE, "start")])
         rows = [(s, False) for s in c["steps"]]
         peer = by_kind.get((nxt, c["kind"]))
-        if peer and downstream:
-            rows += [(s, True) for s in peer["steps"]]
+        if downstream:
+            peer_steps = c.get("next_steps", peer["steps"] if peer else [])
+            rows += [(s, True) for s in peer_steps if not s.get("skipped")]
         tmax = max(s["t_s"] for s, _ in rows) or 1
         ph = max(178, 28 * len(rows))
         x0, pw, y0 = 108, 603, top + 83 + ph
@@ -390,6 +396,11 @@ def coordination_curves(setting, path):
         stage_width = max(_width("下级 " + s["stage"]) for s, _ in rows)
         time_width = max(_width(f'{s["t_s"]:g} s') for s, _ in rows)
         time_x = max(963, int(legend + 64 + stage_width + time_width))
+        mode_x = time_x + 195
+        modes = [s.get("reach_mode") for s, _ in rows if s.get("reach_mode")]
+        if modes:
+            width = max(width, mode_x + max(65, max(_width(m) for m in modes)) + 40)
+            body.append(_text(mode_x, top + 66, "运行方式", 14, SLATE, "start"))
         width = max(width, time_x + 214)
         body.extend([_text(legend, top + 66, "保护段", 14, SLATE, "start"),
                      _text(time_x, top + 66, "时限", 14, SLATE, "end"),
@@ -413,10 +424,12 @@ def coordination_curves(setting, path):
                 body.append(_line(x1, y, x2, y, color, 3, attrs))
                 body.append(_circle(x2, y, 4, color, color if reach else "white"))
             y = top + 100 + 28 * j
+            if s.get("reach_mode"):
+                body.append(_text(mode_x, y, s["reach_mode"], 14, INK, "start"))
             body.extend([_line(legend, y - 5, legend + 25, y - 5, color, 3, dash),
                          _text(legend + 36, y, ("下级 " if lower else "本级 ") + s["stage"], 14, color, "start", True),
                          _text(time_x, y, f'{s["t_s"]:g} s', 14, INK, "end"),
                          _text(time_x + 36, y, label, 14, INK, "start")])
         top = y0 + 99
-    _save(path, width, top + 22, "保护配合曲线", "按支路绘制各段连续动作范围    /    横轴从本级保护安装处起算", body,
+    _save(path, width, top + 22, "保护配合曲线", "分支路时限与保护范围    /    横轴从本级保护安装处起算", body,
           "实线为本级，虚线为下级。下级只绘至相邻线路末端，空心点表示无连续动作区段。")

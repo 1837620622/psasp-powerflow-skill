@@ -196,3 +196,56 @@ class RelaySelectivity(unittest.TestCase):
                 self.assertFalse(checked())
                 stage.update(basis="与下级 名称误含Ⅱ段配合 电流Ⅰ段配合")
                 self.assertTrue(checked())
+
+    def test_partial_terminal_stages_and_no_zero_sequence_current(self):
+        ctx = SyntheticPath()
+        rows = {"P2": dict(overcurrent=dict(name="电流", stages=[_stage("I2"), _stage("I3", 1)]),
+                           zero_sequence=dict(name="零序", stages=[_stage("I02"), _stage("I03", 1)]))}
+        current, ground = selectivity.curves(ctx, rows)
+        self.assertIsNone(current["next"])
+        for s in current["steps"]:
+            self.assertAlmostEqual(s["reach"], .72, delta=1e-6)
+        self.assertEqual([s["reach"] for s in ground["steps"]], [0, 0])
+        self.assertTrue(any(r[3:5] == ("1ph", "i3i0_ka") for r in ctx.calls))
+
+    def test_branches_restrict_both_segments_to_one_live_mode(self):
+        ctx = SyntheticPath()
+        rows = {"P1": dict(overcurrent=dict(name="电流", stages=[_stage("I2"), dict(skipped=True)]))}
+        curves = selectivity.curves(ctx, rows)
+        self.assertEqual([c["next"] for c in curves], ["P2", "P3"])
+        left, right = curves
+        self.assertEqual((left["far"], left["next_line"], left["next_length_km"]), ("B", "L2", 16))
+        self.assertEqual((right["next_line"], right["next_length_km"]), ("L3", 20))
+        self.assertAlmostEqual(left["steps"][0]["reach"], 1.37, delta=1e-6)
+        self.assertEqual(left["steps"][0]["reach_mode"], "甲")
+        self.assertAlmostEqual(right["steps"][0]["reach"], .6, delta=1e-6)
+        self.assertEqual(right["steps"][0]["reach_mode"], "乙")
+        self.assertFalse(any(line != "L1" and mode == "乙" for _, mode, line, *_ in ctx.calls))
+        self.assertEqual(len(ctx.calls), len(set(ctx.calls)), "avoid rescanning the shared upstream segment")
+
+    def test_impedance_equivalent_uses_each_downstream_line(self):
+        zone = dict(stage="距离Ⅱ段", key="Z2", zset_ohm=18, t_s=.5)
+        rows = {"P1": dict(distance=dict(name="距离保护", stages=[zone]))}
+        curves = selectivity.curves(SyntheticPath(), rows)
+        self.assertEqual([c["steps"][0]["reach"] for c in curves], [1.5, 1.4])
+
+    def test_common_mode_peer_trace_is_not_an_unrelated_branch_maximum(self):
+        class Fork(SyntheticPath):
+            def modes_with(self, lines):
+                return ["丙"] if lines == ["L2"] else super().modes_with(lines)
+
+            def through(self, p, result, quantity="imax_ka"):
+                return 2 if result[0] == "丙" else super().through(p, result, quantity)
+
+        rows = {pid: dict(overcurrent=dict(name="电流", stages=[_stage("I2")])) for pid in ("P1", "P2")}
+        curves = selectivity.curves(Fork(), rows)
+        self.assertAlmostEqual(curves[0]["next_steps"][0]["reach"], .72, delta=1e-6)
+        self.assertEqual(curves[-1]["steps"][0]["reach"], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "curves.svg"
+            diagrams.coordination_curves(dict(curves=curves), path)
+            root = ET.parse(path).getroot()
+        peer = root.find(".//*[@data-distance-km][@stroke-dasharray]")
+        self.assertAlmostEqual(float(peer.get("data-distance-km")), 10 + .72 * 16, delta=2e-5)
+        for label in ("甲", "乙", "丙", "运行方式"):
+            self.assertIn(label, "".join(root.itertext()))

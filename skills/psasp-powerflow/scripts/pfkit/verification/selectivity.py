@@ -1,7 +1,7 @@
 """Upstream/downstream setting and time coordination, dead zones and overreach risk."""
 from __future__ import annotations
 
-from ..protection.overcurrent import remote_reach
+from ..protection.overcurrent import reach_in_mode
 
 TOL = 1e-6
 
@@ -70,36 +70,68 @@ def check(ctx, results):
     return rows
 
 
+def _zone_reach(ctx, p, q, stage):
+    """Equivalent distance by positive-sequence impedance. This is not a relay operation simulation."""
+    z = stage["zset_ohm"]
+    local = abs(ctx.line_ohm(p["line"])[0])
+    if z <= local or not q:
+        return min(z / local, 1.0)
+    adjacent = abs(ctx.line_ohm(q["line"])[0])
+    return 1.0 + min((z - local) / adjacent, 1.0)
+
+
 def curves(ctx, results):
-    """Stepped time characteristic along each protected line, for the coordination diagram."""
-    out = []
+    """Continuous reach, with one panel per adjacent feeder and no mixing modes along a path."""
+    out, scans = [], {}
+
+    def segment(relay, line, mode, pickup, kind):
+        # Sibling feeders use the same upstream segment. Retain scalars only, scoped to this study.
+        key = (relay["id"], line["id"], mode, pickup, kind)
+        if key not in scans:
+            ftype, quantity = ("1ph", "i3i0_ka") if kind == "zero_sequence" else ("3ph", "imax_ka")
+            scans[key] = reach_in_mode(ctx, relay, line, mode, pickup, ftype, quantity)
+        return scans[key]
+
+    def steps(p, q, kind, block, modes):
+        series = []
+        for s in block["stages"]:
+            if s.get("skipped"):
+                continue
+            if kind == "distance":
+                reach, source = _zone_reach(ctx, p, q, s), None
+            else:
+                reach, source = None, None
+                for mode in modes:
+                    value = segment(p, p, mode, s["iset_ka"], kind)
+                    # Only an exact terminal pickup completes the first segment.
+                    if q and value == 1.0:
+                        value += segment(p, q, mode, s["iset_ka"], kind)
+                    if reach is None or value > reach:
+                        reach, source = value, mode
+            series.append(dict(stage=s["stage"], t_s=s["t_s"], reach=reach, reach_mode=source,
+                               setting=s.get("iset_a", s.get("zset_ohm"))))
+        return series
+
     for pid, res in results.items():
         p = ctx.prot[pid]
         if not p.get("line"):
             continue
-        for kind in ("overcurrent", "distance", "zero_sequence"):
-            block = res.get(kind)
-            if not block:
+        feeders = [q for q in ctx.downstream(p) if q.get("line") and q["at"] == p["far"] and q["line"] != p["line"]]
+        for q in feeders or [None]:
+            modes = ctx.modes_with([p["line"], q["line"]] if q else [p["line"]])
+            if not modes:
                 continue
-            steps = []
-            nxt = [q for q in ctx.downstream(p) if q.get("line")]
-            for s in block["stages"]:
-                if s.get("skipped"):
+            for kind in ("overcurrent", "distance", "zero_sequence"):
+                block = res.get(kind)
+                if not block:
                     continue
-                if s["key"] in ("I1", "I01"):
-                    reach = s.get("range_max")
-                elif s["key"].startswith("Z"):
-                    zl = abs(ctx.line_ohm(p["line"])[0])
-                    reach = s["zset_ohm"] / zl
-                    if reach > 1 and nxt:
-                        zq = abs(ctx.line_ohm(nxt[0]["line"])[0])
-                        reach = 1 + min((s["zset_ohm"] - zl) / zq, 1.0)
-                else:
-                    quantity = "i3i0_ka" if kind == "zero_sequence" else "imax_ka"
-                    ftype = "1ph" if kind == "zero_sequence" else "3ph"
-                    reach = 1.0 + (remote_reach(ctx, p, nxt[0], s["iset_ka"], quantity, ftype) if nxt else 0.0)
-                steps.append(dict(stage=s["stage"], t_s=s["t_s"], reach=min(reach, 2.0 if nxt else 1.0),
-                                  setting=s.get("iset_a") or s.get("zset_ohm")))
-            out.append(dict(protection=pid, line=p["line"], at=p["at"], length_km=ctx.length(p),
-                            next=nxt[0]["id"] if nxt else None, kind=block["name"], steps=steps))
+                peer = results.get(q["id"], {}).get(kind) if q else None
+                # A downstream relay's own plot may use other modes or have several outgoing branches.
+                # For this panel its dashed trace stops at the end of the common adjacent line.
+                out.append(dict(protection=pid, line=p["line"], at=p["at"], far=p["far"],
+                                length_km=ctx.length(p), kind=block["name"], protection_type=kind,
+                                next=q["id"] if q else None, next_line=q["line"] if q else None,
+                                next_length_km=ctx.length(q) if q else None,
+                                steps=steps(p, q, kind, block, modes),
+                                next_steps=steps(q, None, kind, peer, modes) if peer else []))
     return out
