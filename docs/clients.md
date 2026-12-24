@@ -67,6 +67,7 @@ work="${PSASP_WORKSPACE:-$HOME/PSASP-Work}"
 | `audit` | 校准、导入、核对导出表、比较作业、读取动态结果 |
 | `solve` | 准备工况、修改副本、调用本机求解器、实机检查与外部引擎 |
 | `draw` | 读取窗口、接收原生导出、截取图像 |
+| `protect` | 建模、短路计算、原生短路留存、报表导入与核对、保护整定和动作推演 |
 | `all` | 需要跨组处理时加载完整工具集，窗口写入仍单独受控 |
 
 各组都有 `psasp_doctor`、`psasp_route`、`psasp_verify` 和 `psasp_read_page`。只想向客户端提供一个工具时，可用 `--tool psasp_temp` 代替 `--profile`。这些设置决定客户端看到哪些工具，进程何时结束由客户端管理。`mcp_once.py` 按指定名称单次调用，不受任务组的工具列表限制。任务组不能作为权限隔离措施。
