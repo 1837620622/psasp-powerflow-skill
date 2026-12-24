@@ -51,6 +51,8 @@ python scripts/pf.py simulate grid.json --root "$HOME/PSASP-Work" --json '{"even
 
 `shortcircuit` 选项：`modes`、`types`（3ph、2ph、1ph、2phg）、`buses`（默认全部）、`lines`（{线路: [位置%]}）、`positions`（对全部线路）、`zf_ohm`（数值或列表）、`prefault_v`、`include_charging`、`voltages`。故障位置也可写成 `L1@50%`。
 
+程序对 `krel_*`、`dt` 和 `i0_last_max_a` 强制执行系数表上下限。时间级差支持 0.2～0.5 s，零序末段上限支持 100～300 A。变压器对侧的距离Ⅱ段系数 `krel_z2_transformer` 默认 0.7，支持 0.7～0.85，独立于线路间配合系数。这些是程序允许的输入范围，工程取值仍需按项目核定。自定义灵敏度分段只能收紧，跨档时逐档检查，末段延伸到余下里程。
+
 `setting` 选项：`coefficients`（覆盖任一整定系数）、`criteria`（覆盖灵敏度判据）、`modes`、`scan_step`（保护范围扫描步长，默认 0.05）、`protections`（只算部分保护）、`adaptive`（按运行方式给出Ⅰ段自适应定值）、`directional`（判断是否需要方向元件）、`reclose_all`（为所选线路保护启用重合闸计算，默认关闭）、`hand_buses`（缺省或空列表取模型中前 3 个线路保护的对端母线，按配置顺序，取本次短路汇总的前 2 种方式）、`compare_run`（`sccompare` 运行目录）、`powerflow_run`（已核对的潮流运行目录）、`short_circuit`（短路汇总表的选项）。
 
 ## 三、短路计算方法

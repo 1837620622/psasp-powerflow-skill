@@ -24,6 +24,7 @@ DEFAULTS = {
     "i0_last_max_a": (300.0, 100.0, 300.0, "零序最末段一次动作电流上限 (A)", DLT584 + " 5.4.3、7.2.1.3 c)"),
     "krel_z1": (0.85, 0.7, 0.85, "距离Ⅰ段可靠系数", DLT584),
     "krel_z2": (0.8, 0.7, 0.85, "距离Ⅱ段可靠系数", DLT584),
+    "krel_z2_transformer": (0.7, 0.7, 0.85, "距离Ⅱ段躲变压器对侧故障系数", "软件限值，使用前按项目核定"),
     "krel_z3": (1.2, 1.1, 1.3, "距离Ⅲ段可靠系数", DLT584),
     "phi_line_deg": (75.0, 60.0, 89.0, "线路阻抗角 (°)，默认由参数计算", TEXTBOOK),
     "phi_load_deg": (25.8, 10.0, 45.0, "负荷阻抗角 (°)", TEXTBOOK),
@@ -84,6 +85,16 @@ def _bands(key, rows):
             raise Problem(f"{label} 需要有效数字，只有最后一段的里程上限可为正无穷") from exc
         check(upper > lower, f"{label} 里程上限须为正且严格递增")
         check(value > 0, f"{label} 判据值须为正数")
+        # The final band extends beyond its stated end. Check every built-in
+        # band that overlaps the custom interval, including misaligned breaks.
+        end = float("inf") if index == len(rows) else upper
+        start = 0.0
+        for stop, floor in CRITERIA[key]:
+            if lower < stop and end > start:
+                check(value >= floor, f"{label} 在 {start:g}～{stop:g} km 内不得低于 {floor:g}")
+            start = stop
+        if key == "i1_min_range":
+            check(value <= 1.0, f"{label} 范围比例不得超过 1")
         bands.append((upper, value))
         lower = upper
     return bands
@@ -93,6 +104,7 @@ class Coefficients:
     """Resolved values plus where each came from."""
 
     def __init__(self, overrides=None, criteria=None):
+        check(overrides is None or isinstance(overrides, Mapping), "coefficients 须为系数对象")
         overrides = dict(overrides or {})
         unknown = set(overrides) - set(DEFAULTS)
         check(not unknown, f"未知整定系数 {sorted(unknown)}")
@@ -100,8 +112,11 @@ class Coefficients:
         for key, (default, low, high, text, basis) in DEFAULTS.items():
             if key in overrides:
                 value = number(overrides[key])
-                check(low * 0.5 <= value <= high * 2,
-                      f"{text} {value} 明显超出常用范围 {low}～{high}")
+                if key.startswith("krel_") or key in ("dt", "i0_last_max_a"):
+                    check(low <= value <= high, f"{key} {text} {value} 超出允许范围 {low}～{high}")
+                else:
+                    check(low * 0.5 <= value <= high * 2,
+                          f"{key} {text} {value} 明显超出常用范围 {low}～{high}")
                 origin = "user"
             else:
                 value, origin = default, "default"

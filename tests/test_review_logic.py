@@ -258,9 +258,9 @@ class SettingInputBounds(unittest.TestCase):
             Coefficients(criteria=[])
 
     def test_length_band_boundaries_and_finite_last_band_are_preserved(self):
-        settings = Coefficients(criteria={"ksen_i2": [[5, 1.6], ["15", "1.4"], [float("inf"), 1.2]],
-                                          "ksen_z2": ((10, 1.8), (40, 1.3))})
-        self.assertEqual([settings.required("ksen_i2", km) for km in (5, 10, 15, 100)], [1.6, 1.4, 1.4, 1.2])
-        self.assertEqual(settings.required("ksen_z2", 90), 1.3)
+        settings = Coefficients(criteria={"ksen_i2": [[5, 1.6], ["15", "1.55"], [float("inf"), 1.5]],
+                                          "ksen_z2": ((10, 1.8), (40, 1.6))})
+        self.assertEqual([settings.required("ksen_i2", km) for km in (5, 10, 15, 100)], [1.6, 1.55, 1.55, 1.5])
+        self.assertEqual(settings.required("ksen_z2", 90), 1.6)
         self.assertEqual(settings.required("ksen_0_2", 90), 1.3)
         self.assertEqual(Coefficients().required("ksen_i2", 20), 1.5)
