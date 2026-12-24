@@ -1,6 +1,7 @@
 """Setting calculation workbook with live formulas, and the protection setting sheet."""
 from __future__ import annotations
 
+from ..modeling.network import _ratio
 from .excel import finish, new_book
 
 COEF = "整定系数"
@@ -12,6 +13,17 @@ def _ref(rows, key):
 
 def _stages(entry, kind):
     return [s for s in (entry.get(kind) or {}).get("stages", []) if not s.get("skipped")]
+
+
+def _ct_ratio(entry):
+    # Settings retain the configured CT as text. Secondary currents are already rounded.
+    ct = entry.get("ct")
+    if ct is None:
+        return None
+    try:
+        return float(ct)
+    except ValueError:
+        return _ratio(ct, entry["id"])["ratio"]
 
 
 def calculation_book(setting, path):
@@ -38,9 +50,9 @@ def calculation_book(setting, path):
                 rowmap[(e["id"], s["key"])] = n
                 n += 1
         for e in entries:
+            ratio = _ct_ratio(e)
             for s in _stages(e, kind):
                 r = rowmap[(e["id"], s["key"])]
-                ratio = s["iset_a"] / s["iset_sec_a"] if s.get("iset_sec_a") else None
                 basis = s.get("basis") or s.get("formula", "")
                 if s["key"] == keys[0]:
                     k = "krel_i1" if kind == "overcurrent" else "krel_0_1"
