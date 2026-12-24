@@ -21,113 +21,143 @@ LIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=
                        openWorldHint=True)
 
 
-def server(root):
+_CORE = {"doctor", "route", "verify", "read_page"}
+_GROUPS = {
+    "inspect": _CORE | {"temp", "diagnose", "detect", "discover", "encoding", "scan", "snapshot"},
+    "audit": _CORE | {"temp", "diagnose", "calibrate", "import", "database", "dynamics",
+                      "audit_export", "compare", "snapshot"},
+    "solve": _CORE | {"temp", "diagnose", "detect", "calibrate", "import", "patch_copy",
+                      "restore", "prepare", "native", "batch", "fieldtest", "bridge", "compare"},
+    "draw": _CORE | {"window", "figure", "menu", "collect_export", "observe", "collect_drawings",
+                      "invoke", "operate", "act"},
+}
+_GROUPS["all"] = set().union(*_GROUPS.values())
+_UI = {"psasp_operate", "psasp_invoke", "psasp_act"}
+
+
+def server(root, *, profile=None, only=None):
+    group = profile if profile is not None else os.getenv("PSASP_MCP_PROFILE", "inspect")
+    check(group in _GROUPS, "未知的 MCP 工具组")
+    allowed = {"psasp_" + name for name in _GROUPS["all" if only is not None else group]}
+    if os.getenv("PSASP_ALLOW_UI") != "1":
+        allowed -= _UI
+    if only is not None:
+        check(only in allowed, "工具未启用或名称无效，默认禁止窗口写入")
+        allowed = {only}
+
+    def tool(**kwargs):
+        def register(function):
+            if function.__name__ in allowed:
+                return app.tool(**kwargs)(function)
+            return function
+        return register
+
     svc = Service(root)
     app = FastMCP("psasp-powerflow", log_level="WARNING", instructions=(
         "PSASP Powerflow " + VERSION + " · 仅使用启动时工作区内的相对路径。"
         "先确认来源、方案、作业和单位。只允许原生软件计算，禁止缺失时切换引擎。"
         "优先使用脚本与批处理。仅在没有接口、界面独占或人工排障时，获授权后方可操作窗口。截图不能代替原生导出。"))
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_doctor() -> dict[str, Any]:
         """Detect versions and available tools. Does not start applications."""
         return svc.call("doctor")
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_read_page(run: str, table: str, offset: int = 0, limit: int = 20) -> dict[str, Any]:
         """Read a verified result table, from zero-based offset, up to 100 rows."""
         return svc.page(run, table, offset, limit)
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_scan(folder: str = ".") -> dict[str, Any]:
         """Inventory project, job snapshot and Temp paths. Does not merge jobs."""
         return svc.call("scan", folder)
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_temp(folder: str, max_age_hours: float = 168) -> dict[str, Any]:
         """Check one Temp folder for stale, absent, zero or nonconverged results."""
         return svc.call("temp", folder, options={"max_age_hours": max_age_hours})
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_route(path: str, task: Literal["inspect", "solve", "capture", "export", "compare"] = "inspect") -> dict[str, Any]:
         """Identify the intended software and propose an interface. Do not execute it."""
         return svc.call("route", path, options={"task": task})
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_detect(folder: str) -> dict[str, Any]:
         """Identify 6.x or 7.x evidence, LF schema, unit risks and installed versions."""
         return svc.call("detect", folder)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_snapshot(folder: str) -> dict[str, Any]:
         """Preserve LF input, log and output files together before switching jobs."""
         return svc.call("snapshot", folder)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_diagnose(folder: str, max_age_hours: float = 168) -> dict[str, Any]:
         """Rank Temp problems, islanding, repeated labels and zero impedance warnings."""
         return svc.call("diagnose", folder, options={"max_age_hours": max_age_hours})
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_calibrate(folder: str, reference: dict) -> dict[str, Any]:
         """Match checked native readings to 16 conventions. Produce a draft only on a unique match."""
         return svc.call("calibrate", folder, options=reference)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_dynamics(folder: str, options: dict | None = None) -> dict[str, Any]:
         """Read actual ST or SST exports. No calculation is started."""
         return svc.call("dynamics", folder, options=options)
 
-    @app.tool(annotations=LIVE)
+    @tool(annotations=LIVE)
     def psasp_bridge(engine: Literal["matpower","opendss","powsybl"], path: str | None = None,
                      options: dict | None = None, confirm: bool = False) -> dict[str, Any]:
         """Run a named external vendor or open-source engine. No PSASP fallback. PowSyBl with no file uses IEEE14."""
         return svc.call("bridge", path, options=options, engine=engine, confirm=confirm)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_import(folder: str, profile: str) -> dict[str, Any]:
         """Parse a complete verified native result set using an explicit unit profile."""
         return svc.call("import", folder, profile=profile)
 
-    @app.tool(annotations=LIVE)
+    @tool(annotations=LIVE)
     def psasp_native(folder: str, profile: str, confirm: bool = False,
                      timeout: int = 120) -> dict[str, Any]:
         """Run the locally configured Windows solver in an isolated directory. Requires consent."""
         return svc.call("native", folder, options={"timeout": timeout}, profile=profile, confirm=confirm)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_patch_copy(folder: str, patches: list[dict]) -> dict[str, Any]:
         """Patch only a new LF input copy. Each edit needs file,row,field,expected,value."""
         return svc.call("patch", folder, options={"patches": patches})
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_database(folder: str) -> dict[str, Any]:
         """Export known offline 7.41-candidate MYD base tables read-only; never touches services."""
         return svc.call("database", folder)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_prepare(folder: str, options: dict) -> dict[str, Any]:
         """Prepare inputs for reviewed load scaling, line outages or custom edits. No simulation."""
         return svc.call("prepare", folder, options=options)
 
-    @app.tool(annotations=LIVE)
+    @tool(annotations=LIVE)
     def psasp_batch(folder: str, plan_run: str, plan_hash: str, profile: str,
                     confirm: bool = False, timeout: int = 120) -> dict[str, Any]:
         """Run the reviewed batch on the local PSASP solver. Verify each new calculation."""
         return svc.call("batch", folder, other=plan_run, options=dict(plan_hash=plan_hash, timeout=timeout),
                         profile=profile, confirm=confirm)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_restore(run: str) -> dict[str, Any]:
         """Reverse an intact patch into a new copy. Does not touch the original."""
         return svc.call("restore", run)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_audit_export(run: str, exported: str, mapping: dict) -> dict[str, Any]:
         """Compare measured columns by key and scale against a sealed result. CSV, TSV or XLSX."""
         return svc.call("audit", run, other=exported, options=mapping)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_compare(left: str, right: str, mapping: dict | None = None,
                       atol: dict | None = None) -> dict[str, Any]:
         """Compare sealed PSASP results. For a PowSyBl AC right side supply explicit bus and branch
@@ -138,29 +168,29 @@ def server(root):
             mapping = {"atol": atol}
         return svc.call("diff", left, other=right, options=mapping)
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_verify(run: str) -> dict[str, Any]:
         """Verify generated file hashes and detect omitted or additional files."""
         return svc.call("verify", run)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_menu(intent: str, hwnd: int | None = None,
                    selector: dict | None = None) -> dict[str, Any]:
         """Plan one native PSASP menu or button by visible caption. Chinese and English supported."""
         return svc.call("menu", options={k: v for k, v in dict(intent=intent, hwnd=hwnd,
                          selector=selector).items() if v is not None})
 
-    @app.tool(annotations=LIVE)
+    @tool(annotations=LIVE)
     def psasp_invoke(run: str, fallback_reason: str, confirm: bool = False) -> dict[str, Any]:
         """Revalidate and invoke the reviewed PSASP menu plan once. Verify effects separately."""
         return svc.call("invoke", run, options=dict(fallback_reason=fallback_reason), confirm=confirm)
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_collect_export(path: str, timeout: int = 90) -> dict[str, Any]:
         """Watch for a new native export saved to a fresh workspace path. Verify stable bytes."""
         return svc.call("export", path, options={"timeout": timeout})
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_figure(run: str, view: bool = True) -> Image:
         """Return original captured PNG, lossless client crop or an observed PNG export."""
         location = svc.resolve(run)
@@ -176,7 +206,7 @@ def server(root):
         check(path is not None and path.stat().st_size <= 12_000_000, "缺少 PNG 或图片过大")
         return Image(data=path.read_bytes(), format="png")
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_window(action: Literal["list_windows", "controls", "screenshot", "capture_view"],
                      application: Literal["psasp","powerworld","powerfactory","psse","opendss"]="psasp",
                      hwnd: int | None = None, match: str = "", offset: int = 0,
@@ -190,24 +220,24 @@ def server(root):
             opts.update(region=region, control=control, token=token)
         return svc.call("desktop", options={k:v for k,v in opts.items() if v is not None})
 
-    @app.tool(annotations=LIVE)
+    @tool(annotations=LIVE)
     def psasp_operate(action: Literal["launch", "click", "click_at", "invoke", "select",
                                      "set_text", "menu", "macro"], options: dict, fallback_reason: str,
                       confirm: bool = False) -> dict[str, Any]:
         """Act only on an approved GUI. Pass fresh hwnd/token from controls, plus action fields."""
         return svc.call("desktop", options={**options, "action": action, "fallback_reason": fallback_reason}, confirm=confirm)
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_discover() -> dict[str, Any]:
         """List local PSASP installations and version conflicts without launching executables."""
         return svc.call("discover")
 
-    @app.tool(annotations=READ)
+    @tool(annotations=READ)
     def psasp_encoding(path: str, encoding: str | None = None) -> dict[str, Any]:
         """Inspect a text file's encoding, BOM and newlines without changing its bytes."""
         return svc.call("encoding", path, options={"encoding": encoding})
 
-    @app.tool(annotations=LIVE)
+    @tool(annotations=LIVE)
     def psasp_fieldtest(folder: str, profile: str | None = None, capture: bool = True,
                         hwnd: int | None = None, timeout: int = 120,
                         confirm: bool = False) -> dict[str, Any]:
@@ -215,19 +245,19 @@ def server(root):
         return svc.call("fieldtest", folder, profile=profile, confirm=confirm,
                         options=dict(capture=capture, hwnd=hwnd, timeout=timeout))
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_collect_drawings(files: list[str], timeout: int = 120) -> dict[str, Any]:
         """Wait for new native drawings and preserve their bytes. No screen capture or redrawing."""
         return svc.call("collect", options=dict(files=files, timeout=timeout))
 
-    @app.tool(annotations=NEW)
+    @tool(annotations=NEW)
     def psasp_observe(hwnd: int | None = None, region: list[int] | None = None,
                       control: int | None = None) -> dict[str, Any]:
         """Fallback only. Inspect a PSASP window, then use psasp_figure to see the exact PNG."""
         opt = dict(hwnd=hwnd, region=region, control=control)
         return svc.call("observe", options={k:v for k,v in opt.items() if v is not None})
 
-    @app.tool(annotations=LIVE)
+    @tool(annotations=LIVE)
     def psasp_act(run: str, action: Literal["click_at", "invoke", "click", "menu", "set_text", "select"],
                   options: dict, fallback_reason: Literal["no_native_interface", "dialog_only", "manual_recovery"],
                   confirm: bool = False) -> dict[str, Any]:
@@ -268,7 +298,10 @@ def server(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=os.getenv("PSASP_WORKSPACE"))
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--profile", choices=sorted(_GROUPS))
+    group.add_argument("--tool", help="register only this named MCP tool")
     config = parser.parse_args()
     if not config.root or not Path(config.root).is_absolute():
         parser.error("--root or PSASP_WORKSPACE must specify an absolute working directory")
-    server(config.root).run(transport="stdio")
+    server(config.root, profile=config.profile, only=config.tool).run(transport="stdio")
