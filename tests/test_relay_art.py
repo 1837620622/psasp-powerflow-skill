@@ -42,6 +42,44 @@ class RelayArt(unittest.TestCase):
         self.assertIn("独立计算", "".join(root.itertext()))
         return root
 
+    def assert_monochrome(self, root):
+        pigments = {e.get(attr) for e in root.iter() for attr in ("fill", "stroke")}
+        self.assertFalse(pigments - {None, "none", "white", "#fff", "black", "#000"})
+        self.assertIn("SimSun", root.get("font-family"))
+        for glyph in ("□", "红色", "蓝色"):
+            self.assertNotIn(glyph, "".join(root.itertext()))
+
+    def test_printed_sites_and_faults_have_geometry_without_symbol_fonts(self):
+        diagrams.protection_map(network(), self.path, ["L2@25%", "B"])
+        root = self.read()
+        self.assert_monochrome(root)
+        self.assertCountEqual([e.get("data-protection") for e in root.findall(".//*[@data-protection]")],
+                              ["PA", "PB", "母差", "PT"])
+        self.assertEqual(len(root.findall(".//*[@data-fault-cross]")), 2)
+        for mark in root.findall(".//*[@data-location]"):
+            cross = root.find(f".//*[@data-fault-cross='{mark.get('data-location')}']")
+            self.assertIsNotNone(cross)
+            self.assertEqual(cross.get("d").count("M"), 2)
+        self.assertIsNotNone(root.find(".//*[@data-ac-source='SYS']"))
+        self.assertEqual(len(root.findall(".//*[@data-star-winding]")), 3)
+        self.assertEqual(len(root.findall(".//*[@data-winding-pair]")), 0)
+
+    def test_printed_load_arrows_use_input_values_and_keep_distinct_taps(self):
+        m = network()
+        m["loads"] = [dict(id="LD1", bus="C", p_mw=10, q_mvar=-2),
+                      dict(id="LD2", bus="C", p_mw=23.5, q_mvar=4),
+                      dict(id="LD3", bus="E", p_mw=7, q_mvar=0, in_service=False)]
+        diagrams.protection_map(m, self.path)
+        root = self.read()
+        self.assert_monochrome(root)
+        self.assertCountEqual([e.get("data-load") for e in root.findall(".//*[@data-load]")], ["LD1", "LD2", "LD3"])
+        text = "".join(root.itertext())
+        for label in ("10 MW", "-2 Mvar", "23.5 MW", "LD3   停运"):
+            self.assertIn(label, text)
+        self.assertNotIn("7 MW", text)
+        self.assertNotEqual(root.find(".//*[@data-load='LD1']").get("points"),
+                            root.find(".//*[@data-load='LD2']").get("points"))
+
     def test_parallel_reversed_faults_and_all_protection_sites(self):
         diagrams.protection_map(network(), self.path, ["L1@25%", "L2@25%", "B", "B"])
         root = self.read()

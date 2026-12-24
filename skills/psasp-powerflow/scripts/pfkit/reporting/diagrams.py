@@ -9,9 +9,8 @@ from xml.sax.saxutils import escape, quoteattr
 
 from ..short_circuit.fault import TYPES
 
-INK, SLATE, PALE = "#132f46", "#456178", "#c7d6e0"
-TEAL, BLUE, RED, OFF = "#00786c", "#195db0", "#bc3525", "#647383"
-FONT = 'font-family="Arial, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif"'
+INK = "#000"
+FONT = 'font-family="Times New Roman, SimSun, Songti SC, Noto Serif CJK SC, serif"'
 
 
 def _width(text, size=14):
@@ -36,12 +35,13 @@ def _circle(x, y, r, color, fill="white", attrs=""):
 
 
 def _save(path, w, h, title, subtitle, body, note):
-    w = int(max(800, w, 80 + _width(subtitle, 15), 80 + _width(note, 13)))
-    header = [_line(32, 25, 32, 74, TEAL, 5), _text(49, 44, title, 25, INK, "start", True),
-              _text(49, 72, subtitle, 15, SLATE, "start"),
-              _text(w - 32, 43, "独立计算   /   复核用图", 14, TEAL, "end", True),
-              _line(30, 94, w - 30, 94, PALE, 1)]
-    footer = [_line(30, h - 49, w - 30, h - 49, PALE, 1), _text(32, h - 21, note, 13, SLATE, "start")]
+    w = int(max(800, w, 190 + _width(subtitle, 16), 80 + _width(note, 14)))
+    header = [_text(w / 2, 41, title, 25, bold=True),
+              _text(32, 77, subtitle, 16, anchor="start"),
+              _text(w - 32, 77, "独立计算图", 15, anchor="end"),
+              _line(30, 92, w - 30, 92, weight=1.4)]
+    footer = [_line(30, h - 49, w - 30, h - 49, weight=1),
+              _text(32, h - 21, note, 14, anchor="start")]
     Path(path).write_text(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" {FONT}>'
         f'<title>{escape(title)}</title><rect width="100%" height="100%" fill="#fff"/>'
@@ -94,8 +94,58 @@ def _location(loc):
 
 
 def _fault(body, x, y, loc):
-    body.append(_circle(x, y, 5, RED, "white", f' data-location={quoteattr(loc)}'))
-    body.append(_circle(x, y, 1, RED, RED))
+    body.append(_circle(x, y, 6, INK, attrs=f' data-location={quoteattr(loc)}'))
+    body.append(f'<path data-fault-cross={quoteattr(loc)} '
+                f'd="M{x-4},{y-4} l8,8 M{x-4},{y+4} l8,-8" stroke="{INK}" stroke-width="1.8"/>')
+
+
+def _source(x, y, supply, symbol, offline):
+    attrs = ' stroke-dasharray="5 3"' if offline else ""
+    label = supply["id"] + ("   停运" if offline else "")
+    if symbol == "S":
+        mark = (f'<path data-ac-source={quoteattr(supply["id"])} d="M{x-36},{y} '
+                f'c3,-11 6,-11 9,0 s6,11 9,0" fill="none" stroke="{INK}" stroke-width="1.6"/>')
+    else:
+        mark = _text(x - 27, y + 5, symbol, 15)
+    return [_line(x - 27, y, x, y, attrs=attrs), _circle(x - 27, y, 14, INK),
+            mark, _text(x + 10, y + 5, label, 15, anchor="start")]
+
+
+def _load_labels(load, offline):
+    if offline:
+        return load["id"] + "   停运", ""
+    return load["id"], f'{load["p_mw"]:g} MW   {load["q_mvar"]:g} Mvar'
+
+
+def _taps(x, y, loads):
+    """Feeders on one bus share a continuous bar. Arrows indicate model loads, not solved flows."""
+    elements = []
+    span = sum(width for _, _, width in loads)
+    cursor = x - span / 2
+    if len(loads) > 1:
+        elements.append(_line(cursor + loads[0][2] / 2, y, cursor + span - loads[-1][2] / 2, y, weight=4))
+    for load, (tag, rating), width in loads:
+        cx = cursor + width / 2
+        cursor += width
+        dash = "" if rating else ' stroke-dasharray="5 4"'
+        elements.extend([_line(cx, y, cx, y + 25, attrs=dash),
+                         f'<polygon data-load={quoteattr(load)} points="{cx-6},{y+22} {cx+6},{y+22} {cx},{y+34}" '
+                         f'stroke="{INK}" fill="{INK if rating else "white"}"/>',
+                         _text(cx, y + 52, tag, 15, bold=True)])
+        if rating:
+            elements.append(_text(cx, y + 72, rating, 15))
+    return elements
+
+
+def _windings(center, y, item):
+    # The H/M/L branches of a three-winding unit are its equivalent star impedances,
+    # never three additional two-winding transformers.
+    if item.get("parent"):
+        return [f'<rect data-star-winding={quoteattr(item["id"])} x="{center-17}" y="{y-6}" '
+                f'width="34" height="12" stroke="{INK}" stroke-width="2" fill="white"/>']
+    return [_line(center - 21, y, center + 21, y, "white", 4),
+            _circle(center - 9, y, 13, INK, attrs=f' data-winding-pair={quoteattr(item["id"])}'),
+            _circle(center + 9, y, 13, INK, "none")]
 
 
 def _branch_label(item):
@@ -107,8 +157,15 @@ def _branch_label(item):
 
 
 def _relay(x, y, label):
-    return [f'<rect x="{x-6}" y="{y-6}" width="12" height="12" fill="white" stroke="{BLUE}" stroke-width="2"/>',
-            _text(x, y - 14, label, 14, BLUE, bold=True)]
+    return [f'<rect data-protection={quoteattr(label)} x="{x-6}" y="{y-6}" width="12" height="12" '
+            f'fill="white" stroke="{INK}" stroke-width="2"/>', _text(x, y - 14, label, 15, bold=True)]
+
+
+def _tag(x, y, label):
+    """Protection identifier separate from the electrical path."""
+    width = _width(label, 14) + 10
+    return [f'<rect data-protection={quoteattr(label)} x="{x-width/2}" y="{y-15}" width="{width}" '
+            f'height="19" fill="white" stroke="{INK}" stroke-width="1.2"/>', _text(x, y, label, 14)]
 
 
 def _draw_network(model, path, title, subtitle, currents, faults, protections, out=()):
@@ -124,6 +181,11 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
     def off(e):
         return (not e.get("in_service", True) or e["id"] in out or e["id"].split("#")[0] in out
                 or e.get("parent") in out)
+
+    loads = defaultdict(list)
+    for load in model.get("loads", []):
+        names = _load_labels(load, off(load))
+        loads[load["bus"]].append((load["id"], names, max(_width(n, 15) for n in names) + 24))
 
     relays = defaultdict(list)
     for p in protections:
@@ -153,22 +215,23 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
         name = b.get("name") or bid
         star = stars.get(bid)
         if star:
-            name = f'{star["id"]}  ·  星形等值'
+            name = f'{star["id"]}   星形等值'
             detail = f'{star["sn_mva"]:g} MVA   {star["vector_group"]}'
         else:
-            detail = (f"{bid}   /   " if name != bid else "") + f'{b["kv"]:g} kV'
-        desc = [(name, 17, INK), (detail, 14, SLATE)]
+            detail = (f"{bid}    " if name != bid else "") + f'基准 {b["kv"]:g} kV'
+        desc = [(name, 18, "name"), (detail, 15, "detail")]
         if bid in currents:
-            desc.append((currents[bid], 16, RED))
+            desc.append((currents[bid], 16, "current"))
         if bid in faults:
-            desc.append((f"故障点   {bid}", 14, RED))
+            desc.append((f"故障点   {bid}", 15, "fault"))
         for key in (("bus", bid), ("transformer", star["id"] if star else None)):
             if key in labels:
-                desc.append(("□  " + labels[key], 14, BLUE))
+                desc.append((labels[key], 14, "relay"))
         descriptions[bid] = desc
         size = max(_width(s, z) for s, z, _ in desc)
         for s, _ in supplies[bid]:
-            size = max(size, 2 * (_width(s["id"] + (" 停运" if off(s) else "")) + 48))
+            size = max(size, 2 * (_width(s["id"] + ("   停运" if off(s) else ""), 15) + 24))
+        size = max(size, sum(width for _, _, width in loads[bid]))
         half[order[bid]] = max(92, int(size / 2) + 16)
 
     captions, offsets = {}, {}
@@ -178,40 +241,50 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
         label = _branch_label(e) + ("   停运" if off(e) else "")
         captions[eid] = label
         mid = (order[a] + order[b] - 1) // 2
-        reserve = _width(label) + 48
+        reserve = _width(label, 15) + 48
         if 0 < len(points[eid]) <= 3:
             reserve = max(reserve, 28 + sum(_width(tag, 13) + 12 for _, _, tag in points[eid]))
         for bus in (a, b):
             relay = labels.get(("line", eid, bus), "")
-            delta = 21 + _width(relay) / 2
+            delta = 21 + _width(relay, 15) / 2
             offsets[eid, bus] = delta
             if relay:
                 edge = order[bus] if order[bus] <= mid else order[bus] - 1
                 gaps[edge] = max(gaps[edge], int(4 * delta))
                 if edge == mid:
-                    reserve = max(reserve, _width(label) + 4 * delta)
+                    reserve = max(reserve, _width(label, 15) + 4 * delta)
         gaps[mid] = max(gaps[mid], int(reserve), int(_width(labels.get(("transformer", eid), "")) + 70))
-    width = max(800, sum(gaps) + half[0] + half[-1] + 60, int(80 + _width(subtitle, 15)))
+    note = "实线为投运支路，虚线为停运支路。有实心点为连接，跨线处不连接。"
+    if protections:
+        note += " 方框及编号为保护。"
+    if faults or any(points.values()):
+        note += " 圈内交叉为故障点。"
+    if any(loads.values()):
+        note += " 负荷值为模型输入。"
+    if any(points.values()):
+        note += "  百分比自线路定义的首端起算。"
+    width = max(800, sum(gaps) + half[0] + half[-1] + 60, int(190 + _width(subtitle, 16)),
+                int(80 + _width(note, 14)))
     columns = [half[0] + (width - sum(gaps) - half[0] - half[-1]) / 2]
     for gap in gaps:
         columns.append(columns[-1] + gap)
     xs = {bid: columns[i] for bid, i in order.items()}
     body, bars, dense = [], [], []
-    top = 139 + max(22 * len(descriptions[b]) + 36 * len(supplies[b]) for b in order)
+    top = 139 + max(25 * len(descriptions[b]) + 36 * len(supplies[b]) for b in order)
     ends = dict.fromkeys(order, top + 27)
     for bid, x in xs.items():
         y = top - 26
         for s, symbol in reversed(supplies[bid]):
-            color = OFF if off(s) else TEAL
-            body.append(_line(x, y, x, min(y + 36, top), INK))
-            body.append(_line(x - 27, y, x, y, color, 2, ' stroke-dasharray="4 3"' if off(s) else ""))
-            body.append(_circle(x - 27, y, 13, color))
-            body.append(_text(x - 27, y + 5, symbol, 14, color, bold=True))
-            body.append(_text(x + 10, y + 5, s["id"] + (" 停运" if off(s) else ""), 14, color, "start"))
+            body.append(_line(x, y, x, min(y + 36, top)))
+            body.extend(_source(x, y, s, symbol, off(s)))
             y -= 36
-        for text, size, color in reversed(descriptions[bid]):
-            body.append(_text(x, y, text, size, color, bold=color != SLATE))
-            y -= 22
+        y = 132
+        for text, size, kind in descriptions[bid]:
+            if kind == "relay":
+                body.extend(_tag(x, y, text))
+            else:
+                body.append(_text(x, y, text, size, bold=kind in ("name", "fault")))
+            y += 25
         if bid in faults:
             _fault(body, x, top - 4, bid)
     y = top + 13
@@ -220,13 +293,14 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
         for lo, hi, e, a, b in lane:
             eid, left, right = e["id"], columns[lo], columns[hi]
             ends[a], ends[b] = y + 14, y + 14
-            color = OFF if off(e) else INK
             attrs = f' data-branch={quoteattr(eid)}' + (' stroke-dasharray="8 5"' if off(e) else "")
-            body.append(_line(left + 5, y, right - 5, y, "white", 12))
-            body.append(_line(xs[a], y, xs[b], y, color, 2.4, attrs))
+            # At an unrelated vertical bar or load tap, gap only the crossed
+            # conductor. The across branch itself remains geometrically intact.
+            body.append(_line(left + 5, y, right - 5, y, "white", 10))
+            body.append(_line(xs[a], y, xs[b], y, INK, 2, attrs))
             for bid in (a, b):
                 x = xs[bid]
-                body.append(_circle(x, y, 3.2, color, color))
+                body.append(_circle(x, y, 4.1, INK, INK))
                 key = ("line", eid, bid)
                 if key in labels:
                     body.extend(_relay(x + (1 if x == left else -1) * offsets[eid, bid], y, labels[key]))
@@ -234,27 +308,25 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
             center = (columns[mid] + columns[mid + 1]) / 2
             transformer = "hv" in e
             if transformer:
-                body.append(_circle(center - 8, y, 12, color))
-                body.append(_line(center + 5, y, center + 19, y, "white", 4))
-                body.append(_circle(center + 8, y, 12, color, "none"))
+                body.extend(_windings(center, y, e))
                 if ("transformer", eid) in labels:
-                    body.append(_text(center, y + 36, "□  " + labels["transformer", eid], 14, BLUE, bold=True))
-                    depth = max(depth, 36)
-            body.append(_text(center, y - (23 if transformer else 14), captions[eid], 14, color, bold=True))
+                    body.extend(_tag(center, y + 36, labels["transformer", eid]))
+                    depth = max(depth, 40)
+            body.append(_text(center, y - (23 if transformer else 14), captions[eid], 15))
             marks = sorted((xs[a] + f * (xs[b] - xs[a]), loc, tag) for f, loc, tag in points[eid])
             if not marks:
                 continue
             # Move dots clear of the relay glyph, without displacing them along the line.
             levels, dots = [], []
             for x, loc, _ in marks:
-                row = next((i for i, last in enumerate(levels) if x - last >= 13), len(levels))
+                row = next((i for i, last in enumerate(levels) if x - last >= 15), len(levels))
                 if row == len(levels):
                     levels.append(x)
                 levels[row] = x
-                dot_y = y + 15 + 14 * row
-                body.append(_line(x, y + 6, x, dot_y, RED, 1))
+                dot_y = y + 17 + 16 * row
+                body.append(_line(x, y + 6, x, dot_y, INK, 1))
                 dots.append((x, dot_y, loc))
-            bottom = 15 + 14 * (len(levels) - 1)
+            bottom = 17 + 16 * (len(levels) - 1)
             for dot in dots:
                 _fault(body, *dot)
             if len(marks) > 3 or hi - lo > 1:
@@ -267,28 +339,31 @@ def _draw_network(model, path, title, subtitle, currents, faults, protections, o
             for i, (x, _, label) in enumerate(marks):
                 cx = max(cursor, min(x - widths[i] / 2, right - 10 - sum(widths[i:]))) + widths[i] / 2
                 cursor = cx + widths[i] / 2
-                body.append(_line(x, dots[i][1] + 5, cx, y + bottom + 23, RED, 1))
-                body.append(_text(cx, y + bottom + 38, label, 13, RED, bold=True))
+                body.append(_line(x, dots[i][1] + 6, cx, y + bottom + 23, INK, 1))
+                body.append(_text(cx, y + bottom + 38, label, 13, INK, bold=True))
             depth = max(depth, bottom + 38)
         y += 84 + depth
     for bid, x in xs.items():
-        bars.append(_line(x, top - 4, x, ends[bid], INK, 6))
+        if bid in stars:
+            bars.append(_line(x, top + 13, x, ends[bid] - 14))
+        else:
+            bars.append(_line(x, top - 4, x, ends[bid], weight=5))
+        if loads[bid]:
+            bars.append(_line(x, ends[bid], x, y - 19))
+            body.extend(_taps(x, y - 19, loads[bid]))
+    if any(loads.values()):
+        y += 114
     for eid, marks in dense:
-        heading = f"{eid}    /    故障点沿图从左向右排列"
+        heading = f"{eid}    故障点沿图从左向右排列"
         width = max(width, 80 + _width(heading, 15))
-        body.append(_line(30, y - 35, width - 30, y - 35, PALE, 1))
-        body.append(_text(32, y - 10, heading, 15, SLATE, "start", True))
+        body.append(_line(30, y - 35, width - 30, y - 35, INK, 1))
+        body.append(_text(32, y - 10, heading, 15, INK, "start", True))
         step = max(100, int(max(_width(tag, 14) for _, _, tag in marks)) + 25)
         width = max(width, 70 + step)
         count = int((width - 60) // step)
         for j, (_, _, tag) in enumerate(marks):
-            body.append(_text(32 + (j % count) * step, y + 17 + 25 * (j // count), tag, 14, RED, "start"))
+            body.append(_text(32 + (j % count) * step, y + 17 + 25 * (j // count), tag, 14, INK, "start"))
         y += 80 + 25 * ((len(marks) - 1) // count)
-    note = "实线为投运支路，虚线为停运支路。交叉处有圆点表示连接。"
-    if protections:
-        note += "  蓝色方框标示保护，红色圆点标示故障位置。" if faults else "  蓝色方框标示保护。"
-    if points:
-        note += "  百分比自线路定义的首端起算。"
     _save(path, width, y + 15, title, subtitle, bars + body, note)
 
 
@@ -298,10 +373,10 @@ def short_circuit_map(model, sc, path, mode=None):
     # One explicit scenario per sheet. Never combine different fault types or impedances.
     cases = list(dict.fromkeys((r["type"], r["zf_ohm"]) for r in rows))
     currents = {}
-    subtitle = f"{mode}    /    无可用短路结果"
+    subtitle = f"{mode}    无可用短路结果"
     if cases:
         kind, zf = min(cases, key=lambda c: (c[0] != "3ph", c[1] != 0))
-        subtitle = f"{mode}    /    {TYPES.get(kind, kind)}    /    过渡阻抗 {zf:g} Ω"
+        subtitle = f"{mode}    {TYPES.get(kind, kind)}    过渡阻抗 {zf:g} Ω"
         for r in rows:
             if (r["type"], r["zf_ohm"]) == (kind, zf):
                 currents[r["location"]] = f'{r["fault_ka"]:.3f} kA'
@@ -312,9 +387,9 @@ def short_circuit_map(model, sc, path, mode=None):
 def protection_map(model, path, faults=()):
     locations = list(dict.fromkeys(_location(loc) for loc in faults))
     title = "故障位置图" if locations else "保护配置图"
-    desc = f'模型接线    /    {len(model["protections"])} 套保护'
+    desc = f'{model.get("name", "电网模型")}    {len(model["protections"])} 套保护'
     if locations:
-        desc += f"    /    {len(locations)} 处故障位置"
+        desc += f"    {len(locations)} 处故障位置"
     _draw_network(model, path, title, desc, {}, locations, model["protections"])
 
 
@@ -341,7 +416,8 @@ def coordination_curves(setting, path):
     by_kind = {(c["protection"], c["kind"]): c for c in curves}
     body = []
     top, width = 127, 1180
-    colors = (TEAL, BLUE, "#a95012", "#70439b", "#076985", "#ae275e")
+    colors = ("#00786c", "#195db0", "#a95012", "#70439b", "#076985", "#ae275e")
+    SLATE, PALE = "#456178", "#c7d6e0"
     if not curves:
         body.append(_text(32, top + 20, "没有可绘制的已整定段。", 16, SLATE, "start"))
         top += 60
