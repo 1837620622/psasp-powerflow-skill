@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
+import json
 import os
 from pathlib import Path
 import stat
@@ -35,6 +36,10 @@ class ReleaseInstaller(unittest.TestCase):
         self.version = "skills/psasp-powerflow/scripts/pfkit/__init__.py"
         self.files[self.version] = f'VERSION = "{bootstrap.VERSION}"\n'.encode()
         self.args = ["--from-dir", str(self.root), "--install-dir", str(self.target)]
+        self.receipt = self.root / "app/install-check.json"
+        runtime = patch.object(bootstrap, "default_root", return_value=self.receipt.parent / "releases")
+        runtime.start()
+        self.addCleanup(runtime.stop)
         env = patch.dict(os.environ, PSASP_WORKSPACE=str(self.work), PSASP_REGISTER_MCP="1",
                          PSASP_WITH_POWSYBL="1", PSASP_ALLOW_UI="1")
         env.start()
@@ -143,6 +148,31 @@ class ReleaseInstaller(unittest.TestCase):
         self.assertEqual(self.invoke(self.args)[0], 1)
         self.assertEqual(changed.read_bytes(), b"private change")
         self.assertEqual(self.launch.call_count, 2)
+
+    def installed(self, version, mode="installed", ok=True):
+        self.receipt.parent.mkdir(exist_ok=True)
+        self.receipt.write_text(json.dumps({"version": version, "ok": ok, "mode": mode}), encoding="utf-8")
+
+    def test_runtime_only_is_explicit_and_sticky(self):
+        self.pack()
+        self.installed(bootstrap.VERSION)
+        self.assertEqual(self.invoke([*self.args, "--runtime-only"])[0], 0)
+        env = self.launch.call_args.kwargs["env"]
+        self.assertEqual(env["PSASP_RUNTIME_ONLY"], "1")
+        self.assertEqual(env["PYTHONIOENCODING"], "utf-8")
+        self.installed(bootstrap.VERSION, mode="runtime-only")
+        self.assertEqual(self.invoke(self.args)[0], 0)
+        self.assertEqual(self.launch.call_args.kwargs["env"]["PSASP_RUNTIME_ONLY"], "1")
+
+    def test_no_downgrade_or_ambiguous_mode(self):
+        self.pack()
+        for version, mode in (("999.0.0", "installed"), ("other", "runtime-only"),
+                              (bootstrap.VERSION, "unknown")):
+            with self.subTest(version=version, mode=mode):
+                self.installed(version, mode=mode)
+                self.assertEqual(self.invoke(self.args)[0], 1)
+        self.launch.assert_not_called()
+        self.assertFalse(self.target.exists())
 
     def test_failed_install_and_workspace_overlap(self):
         self.pack()
