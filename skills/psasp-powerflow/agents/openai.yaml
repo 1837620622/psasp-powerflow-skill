@@ -1,7 +1,7 @@
 interface:
   display_name: PSASP 潮流仿真与出图
   short_description: 根据工程任务自动选择潮流诊断、批量计算、表格核对和原生出图工具
-  default_prompt: 使用 $psasp-powerflow，把我的任务交给 psasp_route，按原话选择工具并完成可执行的检查，启动求解器前再确认。
+  default_prompt: 使用 $psasp-powerflow，优先用 CLI 的 route --request - 从标准输入读取任务，需要 MCP 时才用 psasp_route，按原话完成检查，启动求解器前再确认。
   icon_small: assets/icon.svg
   icon_large: assets/icon.svg
 policy:

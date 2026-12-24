@@ -90,4 +90,7 @@ ccswitch://v1/import?resource=skill&repo=1837620622/psasp-powerflow-skill&branch
 
 在数据目录读取 `install-check.json`。必须同时满足安装进程成功、回执为本次生成、`ok=true`、版本与目标版本一致。普通安装的 `mode=installed`，在 `clients` 中核对所需客户端的实际路径及 `files`、`cli`、`mcp`。仅运行环境的 `mode=runtime-only`，`clients` 应为空，检查 `runtime.cli` 和 `runtime.mcp`，再到 CC Switch 的实际目录执行上面的部署核对。`native_tested=false` 表明尚未做 PSASP 实机验收。
 
-新会话可以直接说“检查这份 PSASP 工程导出全零的原因，先别重算”。助手用 `psasp_route` 或 CLI 的 `route --request` 确认任务和工作区。默认按次启动，常驻 MCP 由客户端另行配置。仅 Windows 实机可按[现场步骤](verification.md)检查本机 PSASP、授权、求解和原图。macOS 使用 POSIX 脚本，当前自动测试覆盖 Windows 和 Linux。
+新会话可以直接说“检查这份 PSASP 工程导出全零的原因，先别重算”。优先用 CLI 的 `route --request -` 从标准输入读取原话，作业路径单独传入。使用 MCP 时调用 `psasp_route`。默认按次启动，常驻 MCP 由客户端另行配置。仅 Windows 实机可按[现场步骤](verification.md)检查本机 PSASP、授权、求解和原图。macOS 使用 POSIX 脚本，当前自动测试覆盖 Windows 和 Linux。
+
+
+安装或升级后查看回执的 `existing_mcp`。在解压目录运行 `python install.py unregister --client all` 可再次检查，预览不会改写客户端。仅在本人同意后选定单个客户端移除，见[已有注册的处理](clients.md)。需要连接时可使用[临时会话](on-demand.md)，普通任务只运行 CLI。

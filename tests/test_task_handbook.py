@@ -2,16 +2,27 @@
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
+
+from test_native import _cards, _write
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/psasp-powerflow"
 
 
 class Handbook(unittest.TestCase):
+    def test_installation_and_readme_use_cli_first(self):
+        for path in ("README.md", "docs/install.md"):
+            guide = (ROOT / path).read_text("utf-8")
+            for required in ("route --request -", "on-demand.md", "unregister --client all", "existing_mcp"):
+                self.assertTrue(required in guide, f"{path} lacks {required}")
+            self.assertNotIn("`route --request`", guide)
+
     def test_on_demand_clients_share_a_single_tool_and_no_persistent_enable(self):
         path = ROOT / "docs/on-demand.md"
         self.assertTrue(path.is_file(), "Missing client lifecycle guidance")
@@ -79,3 +90,40 @@ class Handbook(unittest.TestCase):
                                         input=data, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, b"")
+
+    def test_cli_first_entry_and_late_loading_reference_sections(self):
+        guide = (SKILL / "SKILL.md").read_text("utf-8")
+        prompt = (SKILL / "agents/openai.yaml").read_text("utf-8").split("default_prompt:")[1].splitlines()[0]
+        for text in (guide, prompt):
+            self.assertIn("CLI", text)
+            self.assertLess(text.index("CLI"), text.index("psasp_route"))
+        for name, terms in {
+                "protection-workflow": ("unchecked_theory_count", "skipped_stages", "remote_checks", "trip_checks"),
+                "cleanup": ("scratch-", "native-temp", "manifest.json", "封存", "链接"),
+        }.items():
+            relative = f"references/{name}.md"
+            self.assertIn(f"]({relative})", guide)
+            details = (SKILL / relative).read_text("utf-8")
+            for term in terms:
+                self.assertIn(term, details)
+        self.assertNotIn("unchecked_theory_count", guide)
+        self.assertNotIn("按前缀、大小、扩展名", guide)
+
+    def test_task_text_uses_stdin_in_all_skill_shell_examples(self):
+        guide = (SKILL / "SKILL.md").read_text("utf-8")
+        commands = [shlex.split(line) for line in guide.splitlines() if "scripts/pf.py route" in line]
+        self.assertTrue(commands)
+        for argv in commands:
+            self.assertEqual(argv[argv.index("--request"):], ["--request", "-"])
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "Job" / "Temp"
+            folder.mkdir(parents=True)
+            for name, text in _cards().items():
+                _write(folder, name, text)
+            # Reuse the documented argument layout only, never execute a command read from Markdown.
+            request = 'N-1 只生成计划，先不计算\n"工程 A" & B | $HOME'
+            result = subprocess.run([sys.executable, "-B", "-X", "utf8", str(SKILL / "scripts/pf.py"),
+                                     "route", "Job", "--root", work, "--request", "-"],
+                                    input=request, capture_output=True, encoding="utf-8", timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([step["action"] for step in json.loads(result.stdout)["steps"]], ["prepare"])
