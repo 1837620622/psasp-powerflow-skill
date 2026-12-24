@@ -12,37 +12,58 @@ HINTS = [
 ]
 
 
-def compare(theory, native, *, tolerance=0.05, mode=None, quantities=("fault_ka", "i3i0_ka")):
+def compare(theory, native, *, tolerance=0.05, mode=None, quantities=None):
+    from ..short_circuit.parser import FIELDS
+
     check(theory.get("source") == "theory-python", "左侧须为 shortcircuit 独立计算结果")
     check(native.get("source") == "psasp-sc-import", "右侧须为 scimport 导入的原生结果")
     tol = number(tolerance)
     check(0 < tol < 1, "tolerance 应在 0 与 1 之间")
-    index = {}
+    check(mode is None or (isinstance(mode, str) and mode.strip()), "mode 须为非空运行方式名")
+    fields = FIELDS[3:] if quantities is None else tuple(quantities)
+    check(fields and set(fields) <= set(FIELDS[3:]) and len(set(fields)) == len(fields), "对比字段无效或重复")
+    index, by_point = {}, {}
     for row in theory["faults"]:
-        if row.get("zf_ohm", 0) == 0:
-            index[(row["mode"], row["location"], row["type"])] = row
-    rows, missing = [], []
+        if row.get("zf_ohm", 0) != 0:
+            continue
+        key = (row["mode"], row["location"], row["type"])
+        check(key not in index, f"独立计算存在重复故障点 {key}")
+        index[key] = row
+        by_point.setdefault(key[1:], []).append(key)
+
+    rows, missing, matched = [], [], set()
+    problems = list(native.get("problems", []))
+    if native.get("ok") is False and not problems:
+        problems.append("短路表未通过导入检查")
     for item in native["faults"]:
         m = item.get("mode") or mode
         key = (m, item["location"], item["type"])
-        ref = index.get(key)
-        if ref is None and m is None:
-            cands = [v for k, v in index.items() if k[1:] == key[1:]]
-            ref = cands[0] if len(cands) == 1 else None
-        if ref is None:
+        if m is None:
+            candidates = by_point.get(key[1:], [])
+            if len(candidates) == 1:
+                key = candidates[0]
+        if key not in index:
             missing.append(dict(location=item["location"], type=item["type"], mode=m))
             continue
-        for q in quantities:
-            if item.get(q) is None or ref.get(q) is None:
+        check(key not in matched, f"导入表存在重复故障点 {key}")
+        matched.add(key)
+        ref = index[key]
+        for q in fields:
+            if quantities is None and q not in item:
                 continue
-            a, b = ref[q], item[q]
-            err = abs(a - b) / abs(b) if abs(b) > 1e-9 else (0.0 if abs(a) < 1e-9 else 1.0)
+            if item.get(q) is None or ref.get(q) is None:
+                problems.append(f"{key} 缺少可比较的 {q}")
+                continue
+            a, b = number(ref[q]), number(item[q])
+            delta = abs(a - b)
+            err = delta / abs(b) if abs(b) > 1e-9 else (0.0 if abs(a) < 1e-9 else 1.0)
             rows.append(dict(mode=ref["mode"], location=item["location"], type=item["type"], quantity=q,
-                             theory=a, native=b, abs_diff=a - b, rel_error=err, ok=err <= tol))
+                             theory=a, native=b, abs_diff=delta, rel_error=err, ok=err <= tol))
     check(rows, "没有可对比的同名故障点，请检查 location、type 和 mode 映射")
     worst = max(rows, key=lambda r: r["rel_error"])
-    return dict(source="sc-comparison", tolerance=tol, rows=rows, missing=missing,
-                passed=sum(r["ok"] for r in rows), failed=sum(not r["ok"] for r in rows),
-                max_rel_error=worst["rel_error"], worst=worst, ok=all(r["ok"] for r in rows),
-                hints=HINTS if not all(r["ok"] for r in rows) else [],
-                note="两侧结果分别保存，差异只作解释，不替换任何一方")
+    failed = sum(not r["ok"] for r in rows)
+    return dict(source="sc-comparison", tolerance=tol, rows=rows, missing=missing, problems=problems,
+                matched_fault_count=len(matched), unchecked_theory_count=len(theory["faults"]) - len(matched),
+                passed=len(rows) - failed, failed=failed, max_rel_error=worst["rel_error"], worst=worst,
+                ok=not (failed or missing or problems), hints=HINTS if failed else [],
+                note="按导入表核对金属性故障，未抽查的独立计算点不计入通过项，两侧数据均保留")
