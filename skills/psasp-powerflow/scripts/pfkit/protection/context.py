@@ -122,35 +122,37 @@ class Context:
         check(self.study.modes.setdefault(name, mode) == mode, f"模拟断开方式与已有方式重名 {name}")
 
     def end_min(self, p, measure, types, label):
-        """Minimum at the far end of the protected line; falls back to sequential tripping.
-
-        When the relay sees no current in every mode (no source behind it), DL/T 584-2017 7.1.6
-        lets the check assume the far-end breaker has opened first: the fault then sits at the open
-        line end and the relay is the only path left.
-        """
-        try:
-            return self.extreme(measure, [self.along(p, 1.0)], types, mode_kind="min", elements=[p["line"]],
-                                label=label)
-        except NoAvailableFault:
-            pass
+        """Check each in-service mode, including weak feeds, before taking a minimum."""
         far, spot = p["far"], self.along(p, 0.999)
-        names = []
-        for base in self.modes_with([p["line"]]):
-            name = f"{base}｜{p['line']} {far} 侧先跳"
-            self._open_terminal(base, name, p["line"], far)
-            names.append(name)
         best = None
-        _, line, frac = parse_location(self.model, spot)
-        for name in names:
-            net, node = self.study.network(name, line, frac)
-            if node not in net.index:
+        for base in self.modes_with([p["line"]]):
+            if not self.study.energized(base, far):
                 continue
-            for t in types:
-                value = measure(self.fault(name, spot, t))
-                if value is not None and value > 1e-6 and (best is None or value < best[0]):
-                    best = (value, dict(mode=name, location=spot, type=t, sequential=True))
-        check(best is not None, f"{label} 在各运行方式及相继动作下都没有故障电流")
-        self.trace.append(dict(item=label + "（相继动作）", value=_fmt(best[0], 4), **best[1], kind="min"))
+            for kind in types:
+                value = measure(self.fault(base, far, kind))
+                if value is None:
+                    continue
+                where = dict(mode=base, location=far, type=kind)
+                if value < 1e-6:
+                    # The line side of the far breaker is approximated by a point
+                    # just inside the line. Do not open it for other modes or faults.
+                    name = f"{base}｜{p['line']} {far} 侧先跳"
+                    self._open_terminal(base, name, p["line"], far)
+                    _, line, frac = parse_location(self.model, spot)
+                    net, node = self.study.network(name, line, frac)
+                    if node not in net.index:
+                        self.sequential.append(dict(item=label, **where, checked_at=spot, status="DEENERGIZED"))
+                        continue
+                    value = measure(self.fault(name, spot, kind))
+                    check(value is not None and value > 1e-6, f"{label} 在 {name} 后仍无有效故障电流")
+                    self.sequential.append(dict(item=label, **where, checked_at=spot, status="EVALUATED", current_ka=value))
+                    where = dict(mode=name, location=spot, type=kind, sequential=True)
+                if best is None or value < best[0]:
+                    best = value, where
+        if best is None:
+            raise NoAvailableFault(f"{label} 没有可用的运行方式或故障点")
+        suffix = "（相继动作）" if best[1].get("sequential") else ""
+        self.trace.append(dict(item=label + suffix, value=_fmt(best[0], 4), **best[1], kind="min"))
         return best
 
     # ---- structure -------------------------------------------------------------

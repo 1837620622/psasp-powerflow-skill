@@ -105,10 +105,12 @@ def setting_book(model, setting, path, sc_summary=None):
               [[r["upstream"], r["downstream"] or "—", r["kind"], r["item"], "未校验" if r["item"] == "不配合点" else _f(r["ok"]), r["detail"]]
                for r in setting["coordination"]])
     if setting.get("sequential"):
-        doc.paragraph("下列校验在部分运行方式下本侧无故障电流（本侧无电源），按 DL/T 584-2017 7.1.6 "
-                      "对侧断路器先跳后的相继动作方式校核：")
-        doc.table(["校验项", "运行方式", "故障位置", "类型"],
-                  [[x["item"], x["mode"], x["location"], x["type"]] for x in setting["sequential"]])
+        doc.paragraph("下列工况本侧电流接近零。相继动作按对侧断路器先跳、距断口 0.1% 处故障复算。"
+                      "先跳后失电的故障点不参与最小值比较，也不计为通过。")
+        doc.table(["校验项", "运行方式", "原故障点", "类型", "相继校核点", "本侧电流 / kA"],
+                  [[x["item"], x["mode"], x["location"], x["type"], x.get("checked_at", "—"),
+                    "先跳后失电" if x.get("status") == "DEENERGIZED" else _f(x.get("current_ka"), 6)]
+                   for x in setting["sequential"]])
     doc.heading("七、结论", 1)
     # Reference values and recorded non-coordination points are informational.
     checked = sum(c["required"] != "参考" for c in setting.get("checks", []))
