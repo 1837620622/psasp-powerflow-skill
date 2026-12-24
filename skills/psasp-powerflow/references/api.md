@@ -71,7 +71,7 @@ while offset is not None:
 
 ### 本机计算的单次确认
 
-`native`、`batch`、`fieldtest` 和 `bridge` 都要求操作者在本机终端用 `scripts/approve.py` 复核输入和引擎。请按[单次确认](consent.md)使用同一个解释器、工作区、账户和选项。确认成功后 180 秒内调用一次，使用后失效。`confirm=True` 只表示调用意图，无法代替本机确认。下文 `python` 指当前虚拟环境的解释器。
+`native`、`batch`、`fieldtest`、`scnative` 和 `bridge` 都要求操作者在本机终端用 `scripts/approve.py` 复核输入和引擎。请按[单次确认](consent.md)使用同一个解释器、工作区、账户和选项。确认成功后 180 秒内调用一次，使用后失效。`confirm=True` 只表示调用意图，无法代替本机确认。下文 `python` 指当前虚拟环境的解释器。
 
 ### PSASP 7.4.1
 

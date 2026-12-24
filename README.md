@@ -10,7 +10,7 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**v2.3.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.0/psasp-powerflow-skill-v2.3.0.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.3.1 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.1/psasp-powerflow-skill-v2.3.1.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
@@ -72,7 +72,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.0/psasp-powerflow-skill-v2.3.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.1/psasp-powerflow-skill-v2.3.1.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.1/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 
@@ -142,6 +142,19 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 | 保护动作仿真 | `simulate` | 动作时序、切除时间、选择性判断、故障位置图 |
 
 参数表格式、整定系数、校验规则、交付文件和原生短路对比流程见[建模、短路与整定](skills/psasp-powerflow/references/protection.md)。独立计算与 PSASP 原生结果分开保存，原生短路程序的接口仍需 7.4.1 现场验收。
+
+### 短路结果怎样算核对通过
+
+打开复核报告，先看未匹配故障点和导入问题，再看相对偏差。举例来说，导入 10 个故障点，9 个吻合、1 个母线名对不上，整体核对仍然不通过。表里的 0 会保留，空白、公式和无法换算的值会给出行号。只抽查部分母线时，报告会说明还有多少独立计算点未抽查。
+
+| 你要做的事 | 工具会怎样处理 |
+| --- | --- |
+| 只看已有短路结果，不重算 | 保留当前作业，核对指定的导出表或封存结果 |
+| 只用 PSASP 做短路计算 | 定位本机作业，核对授权、程序和输入卡，收集原始输出 |
+| 用参数表独立算短路，再和原生结果比较 | 分开保存两侧结果，按运行方式、故障位置和类型逐项核对 |
+| 只按最小运行方式编制定值 | 短路汇总、手算、整定书和编制说明沿用选定方式，列出未整定项 |
+
+旧表升级时，请明确填写电流单位和列名。标幺电流还需要基准容量与每行的基准电压。判定范围和文件要求见[原生短路结果核对](skills/psasp-powerflow/references/protection.md)。
 
 ## 画面还在，导出却没了
 
