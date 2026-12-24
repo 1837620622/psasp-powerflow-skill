@@ -77,7 +77,8 @@ def _replay(ctx, ordered, cases):
         status = "UNSELECTIVE" if unwanted else (
             "SELECTIVE" if result["isolated"] and result["selective"] and tripped == [line] else "NOT_CLEARED")
         rows.append(dict(**ev, status=status, tripped=tripped, unwanted=unwanted,
-                         isolated=result["isolated"], protections=[s["protection"] for s in trips],
+                         isolated=result["isolated"], reclose_status=result["reclose_status"],
+                         protections=[s["protection"] for s in trips],
                          actions=[f"{s['t_s']:g} s {s['protection']} {s['stage']}" for s in trips]))
     return rows
 

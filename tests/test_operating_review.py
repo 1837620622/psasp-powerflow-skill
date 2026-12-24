@@ -65,3 +65,29 @@ class OperatingReview(unittest.TestCase):
         self.assertTrue(any("最大" in w for w in subset["operating_warnings"]))
         self.assertTrue(any("部分" in w for w in subset["operating_warnings"]))
         self.assertFalse(subset["operating_ok"])
+
+    def test_excel_and_word_expose_separate_operating_evidence(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        from openpyxl import load_workbook
+        from pfkit.reporting import calculation_book, excel
+        f = BytesIO()
+        excel.checks_book(self.result, f)
+        book = load_workbook(f)
+        self.assertIn("对端接地", book.sheetnames)
+        self.assertIn("相继跳闸", book.sheetnames)
+        self.assertTrue(any("越区" in row and "P1B" in row for row in book["对端接地"].values))
+        self.assertTrue(any("误切健全元件" in row and "L1@10%" in row for row in book["相继跳闸"].values))
+        book.close()
+        from tempfile import TemporaryDirectory
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        out = Path(folder.name) / "校核.docx"
+        calculation_book.setting_book(normalize(case("grid-mutual-3w-example")), self.result, out)
+        with ZipFile(out) as z:
+            doc = z.read("word/document.xml").decode()
+        self.assertIn("对端接地", doc)
+        self.assertIn("10.019884", doc)
+        self.assertIn("L1@10%", doc)
+        self.assertIn("误切", doc)

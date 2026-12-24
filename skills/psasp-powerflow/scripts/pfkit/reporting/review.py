@@ -28,3 +28,14 @@ def finding_rows(setting):
             scope = None
         yield dict(f, mode=where.get("mode"), location=where.get("location"), fault=where.get("type"),
                    sample=scope, actual=f.get("actual", f.get("value")))
+
+
+OPERATING_LABELS = {
+    "OVERREACH": "越区", "RESTRAINED": "未越区", "UNAVAILABLE": "无可用测量", "NO_PICKUP": "未起动",
+    "UNSELECTIVE": "误切健全元件", "NOT_CLEARED": "未确认切除", "SELECTIVE": "仅切故障线路",
+}
+
+
+def operating_rows(setting, key):
+    for r in setting.get(key, ()):
+        yield dict(r, conclusion=OPERATING_LABELS[r["status"]])

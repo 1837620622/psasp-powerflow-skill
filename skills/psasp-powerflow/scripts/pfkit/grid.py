@@ -177,14 +177,17 @@ def simulate(req):
     sim = simulation.simulate(m, result, req.opt.get("events"), Coefficients(opts.get("coefficients"), opts.get("criteria")))
     rows = [dict(no=e["event"], mode=e["mode"], location=e["location"], type=e["type"], t_s=s["t_s"],
                  action=s["event"], protection=s.get("protection"), stage=s.get("stage"), element=s.get("element"),
-                 current_ka=s.get("current_ka")) for e in sim["events"] for s in e["sequence"]]
+                 current_ka=s.get("current_ka"), pickup_s=s.get("pickup_s"), command_s=s.get("command_s"),
+                 accelerated=s.get("accelerated")) for e in sim["events"] for s in e["sequence"]]
     book = excel.new_book()
     excel.sheet(book, "动作时序", [("事件", "no"), ("运行方式", "mode"), ("故障位置", "location"), ("类型", "type"),
-                               ("时间 s", "t_s"), ("动作", "action"), ("保护", "protection"), ("段别", "stage"),
+                               ("起动 s", "pickup_s"), ("发令 s", "command_s"), ("事件时刻 s", "t_s"),
+                               ("后加速", "accelerated"), ("动作", "action"), ("保护", "protection"), ("段别", "stage"),
                                ("元件", "element"), ("电流 kA", "current_ka")], rows)
     excel.sheet(book, "事件汇总", [("事件", "event"), ("故障位置", "location"), ("类型", "type"), ("永久故障", "permanent"),
                                ("切除时间 s", "cleared_s"), ("跳闸元件", "tripped"), ("选择性", "selective"),
-                               ("故障已隔离", "isolated")], sim["events"])
+                               ("故障已隔离", "isolated"), ("状态", "status"), ("重合条件", "reclose_status"),
+                               ("说明", "note")], sim["events"])
     book.save(req.dest / "保护动作时序.xlsx")
     diagrams.protection_map(m, req.dest / "故障位置图.svg", [e["location"] for e in sim["events"]])
     sim["files"] = ["保护动作时序.xlsx", "故障位置图.svg"]
