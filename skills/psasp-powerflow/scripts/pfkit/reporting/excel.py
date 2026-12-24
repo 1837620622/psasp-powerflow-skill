@@ -130,6 +130,9 @@ def checks_book(setting, path):
                           ("计算值", "value"), ("要求", "required"), ("结论", "ok"), ("依据", "basis")], setting["checks"])
     sheet(book, "配合校验", [("上级", "upstream"), ("下级", "downstream"), ("类型", "kind"), ("校验项", "item"),
                          ("结论", "ok"), ("说明", "detail")], setting["coordination"])
+    missing = setting.get("skipped", []) + setting.get("skipped_stages", [])
+    if missing:
+        sheet(book, "未整定", [("保护", "id"), ("类型", "kind"), ("段别", "stage"), ("原因", "reason")], missing)
     sheet(book, "定值修正", [("保护", "protection"), ("类型", "kind"), ("段别", "stage"), ("原因", "reason"),
                          ("修正前", "before"), ("修正后", "after")], setting["revisions"])
     sheet(book, "取值依据", [("项目", "item"), ("数值", "value"), ("运行方式", "mode"), ("故障点", "location"),

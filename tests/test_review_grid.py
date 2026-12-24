@@ -119,3 +119,27 @@ class GridWorkflows(unittest.TestCase):
         self.assertFalse(out["ok"])
         self.assertEqual(len(out["skipped"]), 1)
         self.assertEqual(out["fault_count"], 0)
+
+    def test_outaged_protection_reported_in_word_excel_and_overall_status(self):
+        from openpyxl import load_workbook
+        result = self.service.call("setting", "grid.json",
+                                   options={"protections": ["PB", "PT2"], "modes": ["丁站检修"]})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failed_count"], 0)
+        self.assertEqual(result["skipped"][0]["id"], "PT2")
+        run = self.root / result["run"]
+        with zipfile.ZipFile(run / "整定计算书.docx") as archive:
+            text = archive.read("word/document.xml").decode()
+            self.assertIn("PT2", text)
+            self.assertIn("均停运", text)
+        book = load_workbook(run / "灵敏度及配合校验.xlsx", read_only=True)
+        try:
+            self.assertEqual(book["未整定"]["A2"].value, "PT2")
+        finally:
+            book.close()
+
+    def test_missing_explicit_hand_bus_cannot_pass_or_disappear(self):
+        result = self.service.call("setting", "grid.json",
+                                   options={"protections": ["PB"], "hand_buses": ["未知站"]})
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["hand_problems"])
