@@ -8,13 +8,13 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Verify](https://github.com/1837620622/psasp-powerflow-skill/actions/workflows/verify.yml/badge.svg)](https://github.com/1837620622/psasp-powerflow-skill/actions/workflows/verify.yml)
 [![Release](https://img.shields.io/github/v/release/1837620622/psasp-powerflow-skill?label=Release&color=116466)](https://github.com/1837620622/psasp-powerflow-skill/releases/latest)
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
-[![MCP](https://img.shields.io/badge/MCP-32%20tools-34495E)](skills/psasp-powerflow/references/api.md)
+[![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**下载 v1.1.0**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v1.1.0/psasp-powerflow-skill-v1.1.0.zip)　·　[安装接入](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.0.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.0.0/psasp-powerflow-skill-v2.0.0.zip)　·　[安装接入](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
-在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。31 条命令与 32 个 MCP 工具共用同一套检查。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
+在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。31 条 CLI 命令，MCP 默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
 
 <p align="center">
   <a href="docs/media/ieee14-s1-s3.svg"><img width="900" src="docs/media/ieee14-s1-s3.svg" alt="PowSyBl 直接导出的 IEEE 14 节点网络 S1、S2、S3 变电站单线图，含潮流方向及读数"></a>
@@ -29,18 +29,30 @@ Windows · Linux　/　CLI · MCP · Python API
 
 </div>
 
-> 图例来自 PowSyBl 独立算例。PSASP 计算只调用已授权的本机程序。没有可用引擎或本轮有效结果时，程序停止并记录原因。7.4.1 的实际安装、授权和图窗仍需现场验收。
+> 图例沿用先前由 PowSyBl 原生导出的独立算例。本版只做合成数据和接口验证。PSASP 计算只调用已授权的本机程序。没有可用引擎或本轮有效结果时，程序停止并记录原因。7.4.1 的实际安装、授权和图窗仍需现场验收。
+
+## 从 v1.1 升级
+
+| 使用场景 | v2.0.0 的变化 |
+| --- | --- |
+| 原先用 MCP 查作业状态 | 旧 `psasp_diagnose` 改用 `psasp_temp`。旧 `psasp_inspect_faults` 改用 `psasp_diagnose` |
+| 导出表核对 | 明确指定 `columns`。检查 `unchecked_columns`，避免把电压一致当成功率也一致 |
+| 运行求解器 | [本人在本机确认](skills/psasp-powerflow/references/consent.md)后 180 秒内可执行一次。改动输入、配置、引擎或批量计划后重新确认 |
+| 查故障或看长表 | 归档过期提示警告，继续检查全零。摘要标记 `truncated`，用 `psasp_read_page` 分页读已封存的本版结果 |
+| 批量开断 | 有明确证据的不收敛和解列会单独计数，再跑下一项。未知或运行故障停批，未执行工况列入 `unexecuted` |
+
+保留旧目录和原始卡片。跨版本的封存目录不能直接当作本版计算基准，需用本版重新核对并导入原生记录。7.4.1 的现场步骤和脱敏反馈要求见[验证说明](docs/verification.md)。
 
 ## 安装与第一次实机测试
 
-[下载完整 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v1.1.0/psasp-powerflow-skill-v1.1.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v1.1.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.0.0/psasp-powerflow-skill-v2.0.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.0.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
-Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
+请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 
 | 顺序 | 入口 | 在电脑上要做什么 |
 | --- | --- | --- |
-| 安装 | `01-install.cmd` | 双击，等待创建用户虚拟环境、检查依赖、连接 MCP 并生成客户端配置。升级时使用新版目录里的同一个脚本 |
-| 实机测试 | `02-test.cmd` | 在 PSASP 打开已知作业，把对应的 Temp 副本拖到脚本上，也可以双击后选择。核对程序和工况，输入 Y 后在 5 秒内切回目标图窗 |
+| 安装 | `01-install.cmd` | 双击，等待创建用户虚拟环境、检查依赖、短暂自检并生成客户端配置。升级时使用新版目录里的同一个脚本 |
+| 实机测试 | `02-test.cmd` | 在 PSASP 打开已知作业，把对应的 Temp 副本拖到脚本上，也可以双击后选择。核对程序和工况，手动输入本轮确认串，按提示切回目标图窗 |
 | 正式出图 | `03-collect.cmd` | 选择电气接线图、地理接线图、潮流分布图或多选。等程序给出保存路径，在原软件选择实际支持的格式逐张另存 |
 
 测试后会打开本次文件夹。先看 **检查结果.txt**。默认工作区是 `%USERPROFILE%\PSASP-Work`。实机记录在 `runs`，原图按轮次保存到独立的收图目录。安装失败看 `%LOCALAPPDATA%\PSASP-Powerflow\logs`，实机失败优先检查本轮 `support.zip`，其他文件含现场数据，不随意上传。
@@ -53,7 +65,22 @@ Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。�
 
 安装器支持 Codex、Claude Code 和 Antigravity。Cursor、Devin CLI / Local、Pi、OpenCode、DeepSeek Harness（DSH）、VS Code 及其他兼容客户端可从工作区 `client-configs` 选取相应配置。云端会话无法直接看到本机桌面。安装和升级见[客户端配置](docs/clients.md)与[分客户端操作](docs/other-clients.md)。
 
-安装后重启客户端，可以直接说，“先查 PSASP 的版本和当前作业。保留窗口与 Temp，查清导出的有功和无功为什么全是零，先别改工程。”
+默认不注册后台服务。脚本执行完即退出。需要自动注册时才在安装前设置 `PSASP_REGISTER_MCP=1`。已有客户端配置会保留，旧版常驻连接需在原客户端中停用并关闭。客户端托管的 stdio 连接会随会话保持，分组主要缩短工具清单。
+
+| 入口 | 适合的操作 |
+| --- | --- |
+| `pf.py` | 文件、批量工况、归档检查。普通 CLI 无需启动 MCP |
+| `mcp_once.py` | 在一个进程内调用一个 FastMCP 工具，成功或出错后退出 |
+| `mcp_server.py` | 由客户端托管 stdio。用 `PSASP_MCP_PROFILE` 选择 `inspect`、`audit`、`solve`、`draw` 或 `all`。全组默认 30 项，另有 3 项窗口操作需要显式启用 |
+
+在完整解压目录用安装好的 Python 执行一次诊断，不需要打开 PSASP。
+
+```powershell
+$py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
+& $py .\skills\psasp-powerflow\scripts\mcp_once.py psasp_doctor --root "$HOME/PSASP-Work"
+```
+
+例如可以这样交代任务，“先查 PSASP 的版本和当前作业。保留窗口与 Temp，查清导出的有功和无功为什么全是零，先别改工程。”
 
 日常通过文件和脚本完成。批量工况先生成修改计划，再经确认调用原生程序。只有缺少接口、必须处理对话框或需要人工恢复时，才考虑 Computer Use。窗口写入默认关闭，另需明确原因和授权，详见[界面操作](skills/psasp-powerflow/references/desktop.md)。
 
@@ -85,7 +112,7 @@ $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 & $py $pf diagnose Job/Temp --root $work
 ```
 
-打开输出里的 `run` 目录。`screenshot.png` 保留整窗，`view.png` 保留客户区或指定裁切范围。要原始矢量图，就先运行 `& $py $pf export line.emf --root $work`，再在软件里把图另存到工作区的 `line.emf`，文件名要新建，扩展名要选该版本实际支持的格式。工具只接收文件，不把截图转成矢量图。
+分别打开截图和诊断命令输出的 `run` 目录。`screenshot.png` 保留整窗，`view.png` 保留客户区或指定裁切范围。要原始矢量图，就先运行 `& $py $pf export line.emf --root $work`，再在软件里把图另存到工作区的 `line.emf`，文件名要新建，扩展名要选该版本实际支持的格式。工具只接收文件，不把截图转成矢量图。
 
 若卡片里有数，跟着[校准说明](skills/psasp-powerflow/references/protocol.md)确定电压、相角、功率和支路方向，再按[表格核对](skills/psasp-powerflow/references/audit.md)查零值落在哪一列。若卡片已经被覆盖，先找原作业备份或在本机重算，不能凭截图补齐其余结果。
 
@@ -97,6 +124,8 @@ $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 @'
 {"checks":true,"containers":["VL4","VL5"],"nad":true,"matrix":[["S1","S2","S3"]]}
 '@ | Set-Content (Join-Path $work 'ieee14.json') -Encoding utf8
+& $py .\skills\psasp-powerflow\scripts\approve.py bridge --engine powsybl --root $work --options ieee14.json
+if ($LASTEXITCODE -ne 0) { throw '未获得本次计算许可' }
 & $py $pf bridge --engine powsybl --root $work --options ieee14.json --confirm
 ```
 
