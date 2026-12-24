@@ -57,10 +57,21 @@ def installation(args, quiet):
     return valid[choose("选择本次安装，核对关于页和安装位置", labels, quiet)]
 
 
+def _selected_path(work, raw, preapproved):
+    """Keep drag-and-drop paths intact. Approved CLI paths follow approve.py's --root."""
+    path = Path(raw).expanduser()
+    if not preapproved:
+        return path.absolute()
+    if path.is_absolute():
+        check(path.is_relative_to(work), "--confirm 仅接受工作区内的文件和目录")
+        path = path.relative_to(work)
+    return inside(work, path)
+
+
 def get_case(work, choice, args, quiet):
     job = args.job or os.getenv("PSASP_JOB")
     if job:
-        return field.selected_folder(Path(job).expanduser().absolute())
+        return field.selected_folder(_selected_path(work, job, args.confirm))
     hits = field.folders([work])
     if not hits:
         base = Path(choice["root"])
@@ -95,7 +106,7 @@ def _authorization(work, folder, cfg, choice, record, args):
     if args.confirm:
         from pfkit.service import Service
         service = Service(work)
-        selected = Path(args.job or os.environ["PSASP_JOB"]).expanduser().absolute()
+        selected = _selected_path(work, args.job or os.environ["PSASP_JOB"], True)
         check(selected.is_relative_to(work) and (cfg is None or cfg.is_relative_to(work)),
               "--confirm 仅消费工作区内已有授权，外部作业请改用交互模式")
         path = selected.relative_to(work).as_posix()
@@ -164,7 +175,7 @@ def main():
                 check(not quiet and consent._terminal(),
                       "请在本机交互终端确认，或先用 approve.py 授权后提供 --confirm")
             folder = get_case(work, choice, args, quiet or args.confirm)
-            cfg = Path(args.profile).expanduser().absolute() if args.profile else work / "profile.json"
+            cfg = _selected_path(work, args.profile, args.confirm) if args.profile else work / "profile.json"
             if not args.profile and not cfg.exists():
                 cfg = None
             print("本次作业", folder)
