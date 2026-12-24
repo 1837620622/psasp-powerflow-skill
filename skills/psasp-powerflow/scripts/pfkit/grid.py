@@ -16,7 +16,7 @@ def _take(opt, keys):
 
 def model(req):
     from .modeling import project, topology
-    from .reporting import diagrams, excel
+    from .reporting import excel
     allowed = {"write_cards", "mode", "pv_code"}
     check(set(req.opt) <= allowed, f"model 只接受 {sorted(allowed)}")
     check(type(req.opt.get("write_cards", False)) is bool, "write_cards 必须为布尔值")
@@ -25,10 +25,13 @@ def model(req):
     report = topology.check_model(m)
     save(req.dest / "model.json", m)
     excel.model_book(m, req.dest / "电网原始参数表.xlsx")
-    diagrams.protection_map(m, req.dest / "保护配置图.svg")
     payload = dict(source="model", name=m["name"], ok=report["ok"], errors=report["errors"],
                    warnings=report["warnings"], counts=report["counts"], modes=report["modes"],
-                   assumptions=m["assumptions"], files=["model.json", "电网原始参数表.xlsx", "保护配置图.svg"])
+                   assumptions=m["assumptions"], files=["model.json", "电网原始参数表.xlsx"],
+                   synthetic_diagrams_disabled=True,
+                   native_drawing_checklist=[
+                       "电气接线图 / 单线图：请在 PSASP 中打开对应工程并执行“文件 → 图形导出”（首选 EMF 矢量格式，或 BMP），"
+                       "再用 collect 收图"])
     if req.opt.get("write_cards"):
         check(report["ok"], "模型检查未通过，不生成 PSASP 卡片")
         mode = next((x for x in m["modes"] if x["name"] == req.opt.get("mode")), None) if req.opt.get("mode") else None
@@ -40,18 +43,22 @@ def model(req):
 
 
 def shortcircuit(req):
-    from .reporting import diagrams, excel
+    from .reporting import excel
     from .short_circuit import batch
     m = _model(req)
     opt = dict(req.opt)
     result = batch.run(m, opt)
     save(req.dest / "model.json", m)
     excel.short_circuit_book(result, req.dest / "短路电流计算表.xlsx")
-    diagrams.short_circuit_map(m, result, req.dest / "短路电流分布图.svg")
-    result["files"] = ["短路电流计算表.xlsx", "短路电流分布图.svg", "model.json"]
+    result["files"] = ["短路电流计算表.xlsx", "model.json"]
     result["fault_count"] = len(result["faults"])
     result["model_hash"] = fingerprint(m)
     result["include_charging"] = opt.get("include_charging", False)
+    result["synthetic_diagrams_disabled"] = True
+    result["native_drawing_checklist"] = [
+        "短路电流分布图：请在 PSASP 短路计算模块导出单线图（首选 EMF 矢量格式，或 BMP）",
+        "线路短路电流扫描曲线：请在 PSASP curve.exe 曲线阅览室导出原生 EMF 矢量图",
+    ]
     return result
 
 
@@ -86,7 +93,7 @@ def sccompare(req):
 
 def setting(req):
     from .protection import coordination
-    from .reporting import calculation_book, diagrams, excel, setting_sheet
+    from .reporting import calculation_book, excel, setting_sheet
     from .short_circuit import batch
     from .verification import theoretical
     extra = {"hand_buses", "compare_run", "powerflow_run", "short_circuit"}
@@ -142,16 +149,19 @@ def setting(req):
                 hand.append(dict(mode=mode, bus=bus, steps=[f"无法手算：{exc}"], currents=[], path_check=None))
     calculation_book.verification_report(m, hand, comparison, d / "计算复核报告.docx")
     files = ["继电保护整定计算.xlsx", "保护定值单.xlsx", "灵敏度及配合校验.xlsx", "整定计算书.docx", "定值编制说明.docx",
-             "计算复核报告.docx", "电网原始参数表.xlsx", "短路电流计算表.xlsx", "保护配合曲线.svg", "保护配置图.svg"]
+             "计算复核报告.docx", "电网原始参数表.xlsx", "短路电流计算表.xlsx"]
     if req.opt.get("powerflow_run"):
         from .service import checked_result
         pf = checked_result(req.service.resolve(req.opt["powerflow_run"]))
         excel.powerflow_book(pf, d / "潮流计算结果.xlsx")
         files.append("潮流计算结果.xlsx")
-    diagrams.coordination_curves(result, d / "保护配合曲线.svg")
-    diagrams.protection_map(m, d / "保护配置图.svg")
     result["ok"] = result["ok"] and sc["ok"] and not hand_problems
     result["hand_problems"] = hand_problems
+    result["synthetic_diagrams_disabled"] = True
+    result["native_drawing_checklist"] = [
+        "接线与保护安装图：请在 PSASP 单线图导出原生 EMF 矢量图（或 BMP），不再生成 Python 示意图",
+        "动作与短路特性曲线：请在 PSASP curve.exe 或相应仿真软件原生导出 EMF 矢量图",
+    ]
     result.update(files=files, hand=hand, sc_fault_count=len(sc["faults"]), sc_prefault_v=sc["prefault_v"],
                   sc_skipped=sc["skipped"],
                   setting_rows=setting_sheet.setting_rows(result),
@@ -168,7 +178,7 @@ def result_prefault(result):
 
 def simulate(req):
     from .protection import coordination, simulation
-    from .reporting import diagrams, excel
+    from .reporting import excel
     from .standards.coefficients import Coefficients
     check(set(req.opt) <= coordination.OPTIONS | {"events"}, "simulate 只接受 events 和整定选项")
     m = _model(req)
@@ -189,7 +199,10 @@ def simulate(req):
                                ("故障已隔离", "isolated"), ("状态", "status"), ("重合条件", "reclose_status"),
                                ("说明", "note")], sim["events"])
     book.save(req.dest / "保护动作时序.xlsx")
-    diagrams.protection_map(m, req.dest / "故障位置图.svg", [e["location"] for e in sim["events"]])
-    sim["files"] = ["保护动作时序.xlsx", "故障位置图.svg"]
+    sim["files"] = ["保护动作时序.xlsx"]
+    sim["synthetic_diagrams_disabled"] = True
+    sim["native_drawing_checklist"] = [
+        "故障位置与动作时序图：请在 PSASP 中打开对应工况并原生导出单线图或曲线（首选 EMF 矢量格式）",
+    ]
     return sim
 

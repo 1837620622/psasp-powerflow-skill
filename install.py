@@ -303,10 +303,18 @@ def _registration(client, home, work, *, remove=False):
         if (entry.get("type", "stdio") != "stdio" or "url" in entry or "serverUrl" in entry
                 or not isinstance(exe, str) or not Path(exe).is_absolute()
                 or not re.fullmatch(r"python(?:3(?:[.]\d+)?)?(?:[.]exe)?", Path(exe).name.lower())
-                or not isinstance(args, list) or len(args) != 3 or args[1] != "--root"
-                or not all(isinstance(a, str) and a.isprintable() for a in args)
-                or Path(args[0]) != script or not Path(args[2]).is_absolute()
-                or _linked_destination(script)):
+                or not isinstance(args, list)
+                or not all(isinstance(a, str) and a.isprintable() for a in args)):
+            return "name_conflict"
+        # Accept both [script, --root, work] and [-B, script, --root, work].
+        if len(args) == 4 and args[0] == "-B":
+            script_arg, root_flag, root_arg = args[1], args[2], args[3]
+        elif len(args) == 3:
+            script_arg, root_flag, root_arg = args[0], args[1], args[2]
+        else:
+            return "name_conflict"
+        if (root_flag != "--root" or Path(script_arg) != script
+                or not Path(root_arg).is_absolute() or _linked_destination(script)):
             return "name_conflict"
         if not remove:
             disabled = entry.get("enabled") is False or entry.get("disabled") is True

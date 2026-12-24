@@ -16,6 +16,21 @@ from .probe import ENGINES, conflicting_versions
 _GUI = {name.lower() for name in GUIS}
 _ENGINE = {name.lower() for name in ENGINES}
 _NAMES = _GUI | _ENGINE
+_MODULES = {
+    "WMLFRTMsg.exe": "powerflow",
+    "WMLFUPI.exe": "powerflow_upi",
+    "LFCalcEXE.exe": "powerflow_calc",
+    "wmms.exe": "short_circuit",
+    "mscnew.exe": "short_circuit_ui",
+    "pstwin.exe": "transient_stability",
+    "Wssteig.exe": "small_signal",
+    "WMOPF70.exe": "opf",
+    "WmRelay.exe": "relay",
+    "curve.exe": "curve_viewer",
+    "PSASPGEO.exe": "geographic_diagram",
+    "lf_report.exe": "powerflow_report",
+    "sc_report.exe": "short_circuit_report",
+}
 _BINS = ("bin", ".program", "program")
 _LIMIT = 128
 _PRIORITY = {"PSASP_UI_EXE": 7, "PSASP_LF_EXE": 7, "PSASP_INSTALL_DIR": 6,
@@ -180,8 +195,33 @@ def _common():
             yield "common", Path(base) / "Programs" if name == "LOCALAPPDATA" else Path(base)
     # Only named folders, never enumerate a drive root.
     for drive in ("C:/", "D:/", "E:/"):
+        for pf in ("Program Files", "Program Files (x86)"):
+            yield "common", Path(drive) / pf
         for suffix in ("", "6", "6.2", "7", "7.0", "7.4", "7.41", "7.4.1"):
             yield "common", Path(drive) / ("PSASP" + suffix)
+
+
+def _requires_admin(path):
+    """Read-only PE manifest check (never launches the executable)."""
+    try:
+        if not path or not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
+            return False
+        data = path.read_bytes()
+        match = re.search(rb'requestedExecutionLevel[^>]*level=["\']([^"\']+)["\']', data)
+        return bool(match and match.group(1).lower() == b"requireadministrator")
+    except OSError:
+        return False
+
+
+def _scan_modules(home):
+    """Read-only inventory of sibling PSASP companion executables in one install folder."""
+    found = {}
+    for name, role in _MODULES.items():
+        candidate = home / name
+        if _local(candidate):
+            found[role] = dict(name=name, file_version=_resource(candidate),
+                               requires_admin=_requires_admin(candidate))
+    return found
 
 
 def _resource(path):
@@ -332,7 +372,10 @@ def discover(extra_roots=()):
             rank = max(_PRIORITY[s.split(":")[0]] for s in sources)
             item = dict(root=str(home), gui=str(gui) if gui else None,
                         engine=str(engine) if engine else None, gui_version=gv, engine_version=ev,
-                        conflict=conflict, sources=sources, matches_configuration=matches)
+                        conflict=conflict, sources=sources, matches_configuration=matches,
+                        gui_requires_admin=_requires_admin(gui) if gui else False,
+                        engine_requires_admin=_requires_admin(engine) if engine else False,
+                        modules=_scan_modules(home))
             candidates.append(item)
             if matches and rank > 1:
                 choices.append((rank, item))
@@ -345,11 +388,17 @@ def discover(extra_roots=()):
         best = [item for rank, item in choices if rank == highest]
         if len(best) == 1 and not best[0]["conflict"]:
             item = best[0]
-            versions_known = all(not item[k] or (item[k + "_version"] or "").startswith(("6.", "7."))
-                                 for k in ("gui", "engine"))
-            if versions_known or highest >= _PRIORITY["extra"]:
+            gui_ver_ok = not item["gui"] or (item["gui_version"] or "").startswith(("6.", "7."))
+            engine_ver_ok = not item["engine"] or (item["engine_version"] or "").startswith(("6.", "7."))
+            # Many PSASP 7.x builds omit Win32 VERSIONINFO in WMLFRTMsg.exe while embedding it in PSASP.exe.
+            engine_unversioned_sibling = bool(
+                item["gui"] and item["engine"] and gui_ver_ok and item["engine_version"] is None
+            )
+            if (gui_ver_ok and engine_ver_ok) or engine_unversioned_sibling or highest >= _PRIORITY["extra"]:
                 selected = item
-                if not versions_known:
+                if engine_unversioned_sibling:
+                    warnings.append("潮流计算程序未嵌入 Windows 文件版本资源，已按同目录图形程序版本选定，请对照工程头与软件关于页复核")
+                elif not (gui_ver_ok and engine_ver_ok):
                     warnings.append("显式路径已定位，部分程序的版本未确认，请对照软件关于页")
     if truncated:
         warnings.append("达到扫描上限，请缩小候选范围")

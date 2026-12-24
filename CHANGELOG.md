@@ -1,5 +1,36 @@
 # 版本记录
 
+## 2.6.0
+
+### 彻底移除 AI / Python 自绘示意图（100% 真实软件原生导图）
+
+- 彻底删除 `pfkit/reporting/diagrams.py` 及 `tests/test_relay_art.py`，清理 `grid.py` 中全部自绘 SVG 调用（不再生成 `保护配置图.svg`、`短路电流分布图.svg`、`保护配合曲线.svg`、`故障位置图.svg`），并在返回体中显式输出 `synthetic_diagrams_disabled=True` 与 `native_drawing_checklist`。
+- 新增静态防回归测试 `tests/test_no_synthetic_diagrams.py`，严禁在技能源码中再次引入 `matplotlib`、`reportlab`、`plotly`、`ImageDraw` 或手拼 `<svg` 假图逻辑。
+- 重构 `tests/test_relay_selectivity.py`，完整保留继电保护选择性与配合算法测试。
+
+### 深度适配本地 PSASP 7.4.1 / 7.x 与原生 EMF 高清导图
+
+- 升级 `discovery.py` 与 `probe.py`：自动扫描 `Program Files` 与 `Program Files (x86)`、只读盘点 13 个官方模块（潮流、短路、暂稳、小干扰、OPF、保护、曲线阅览室、地理图、报表）及 PE manifest 管理员权限要求（`requires_admin`）；修复 `WMLFRTMsg.exe` 缺失 `VERSIONINFO` 资源时导致安装识别为 `selected: null` 的问题，新增 `PSASP_SC_EXE` 探测。
+- 升级 `desktop.py` 与 `navigation.py`：新增纯标准库 `ctypes` Windows MSAA `IAccessible` 菜单枚举器（严格限定目标 PID、自动去重 QMenu 嵌套层），在真实 PSASP7 Qt4 应用 `curve.exe` 上实测枚举 57 条完整嵌套菜单（精准定位 `文件(F) / 另存曲线 / 保存EMF`）；补充 `PSASP.exe` 未提权启动时的 `WinError 740` 友好提示；扩展菜单意图至 14 个。
+- 升级 `deliver.py` 与 `collect_drawings.py`：强化 `.emf` Win32 `ENHMETAHEADER` 结构强校验（签名、长度、记录数、画布边界）；新增纯 `ctypes` Windows GDI+ `render_emf_to_png` 原生矢量无损渲染（150/300/600 DPI、纯白背景、抗锯齿、精确 `pHYs` DPI 元数据、对称白边裁剪与非白像素守恒断言）；支持单图与双工况 `flow-pair` 直接收取原生 `EMF` 并派生高清 PNG。
+
+### 原生 `.slg` 单线图解析、美观度体检与智能美学排版（`pfkit/slg.py`）
+
+- 完成双样本 `psasp70-1.0.6` 二进制结构校验（母线/发电机/负荷/线路/2W变/3W变/并联电容/导线与字体块），实现 100% 字节级无损 round-trip 解析与序列化。
+- 新增 `inspect_slg`（0–100 分美观体检：标注重叠、标注压线、斜线、贴边、小字号、元件过挤，以及与 `LF.L*` 节点一致性核验）和 `beautify_slg`（仅写入新副本，强制断言拓扑连接集合 100% 守恒，执行轻微斜线正交拉直、无冲突标注避让与安全字号提升）。双样本实测美观分分别从 `53 -> 100`、`65 -> 100`。
+
+### 学术三线表 Word、Excel 美化与潮流科研报告
+
+- 升级 `pfkit/reporting/word.py` 为标准学术**三线表**（顶底 1.5pt、表头下 0.75pt、零竖线、跨页重复表头、防断行、宋体 + Times New Roman、自动编号表题与图题、页脚页码），并支持嵌入经核验的真实软件导出 PNG 图片。
+- 美化 `pfkit/reporting/excel.py`（深海蓝表头白字黑体、浅蓝斑马纹、细灰框、中文双宽自适应列宽、横向自适应打印与重复标题行），零破坏既有公式与校验契约。
+- 新增 `pfkit/reporting/powerflow_report.py`：`audit_balance`（全网功率平衡误差、网损率、GB/T 12325 电压合格率与重载支路排行）与 `build_powerflow_report`（支持单/双工况对比生成 `潮流计算分析报告.docx` 与带公式 `潮流计算汇总表.xlsx`）。
+
+### 临时目录收口、零 Python 泄露洁净交付与 MCP 协议升级
+
+- 新增 `pfkit/workspace_mgr.py`：过程脚本统一收口至 `_psasp_tmp/<用途>/`；`package_delivery` 采用严格白名单 + 零泄露黑名单拦截 `.py`/`.pyc`/`__pycache__`/`runs/`/`_psasp_tmp`/`临时文件`/`scratch-*`/`.log`/`support.zip`/本机隐私路径，打包后自动在独立临时目录解压复验 CRC、SHA-256、工程/SLG/图纸完整性；`cleanup_workspace` 安全清理残余临时目录并保护原工程与交付成品。
+- 新增 5 个 CLI 与 MCP 命令（`slg`/`psasp_slg`、`balance`/`psasp_balance`、`report`/`psasp_report`、`package_delivery`/`psasp_package_delivery`、`cleanup`/`psasp_cleanup`），MCP 工具组新增 `deliver`（CLI 共 43 条，MCP 非 UI 共 42 项）；修复 `install.py` 兼容带 `-B` 启动参数的 MCP 注册识别。
+- 完成本机真实 PSASP7 全链路冒烟测试（发现、诊断、原生潮流求解、功率平衡与学术报告、WinError 740 权限保护、Qt4 MSAA 菜单枚举、SLG 美化、零泄露拦截打包、一键清理、离线 MYD 数据库只读检查）。
+
 ## 2.5.1
 
 - 按用途自动保存和执行自建 Python 脚本。支持按清单归类散落脚本、校验副本和归档，独占运行目录在正常退出、失败及超时后清理。自动选择作业时跳过临时目录和字节码缓存。

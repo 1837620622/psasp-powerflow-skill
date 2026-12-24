@@ -10,6 +10,7 @@ from .desktop import GUIS, _target, _version
 
 TARGET = "7.4.1"
 ENGINES = ("WMLFRTMsg.exe", "Wmlfmsg.exe")
+SC_ENGINES = ("wmms.exe", "mscnew.exe")
 
 
 def file_family(version):
@@ -73,6 +74,13 @@ def _configured(key):
     try:
         if key == "PSASP_UI_EXE":
             path = _target()
+        elif key == "PSASP_SC_EXE":
+            path = _local(key)
+            check(path.is_file() and path.name.lower() in {v.lower() for v in SC_ENGINES},
+                  "不支持的短路计算程序文件")
+            pinned = os.environ.get("PSASP_SC_SHA256")
+            if pinned:
+                check(digest(path) == pinned.lower(), "短路程序摘要与本机配置不符")
         else:
             path = _local(key)
             check(path.is_file() and path.name.lower() in {v.lower() for v in ENGINES},
@@ -102,6 +110,8 @@ def probe() -> dict:
         return result
     result["gui"] = _configured("PSASP_UI_EXE")
     result["engine"] = _configured("PSASP_LF_EXE")
+    if os.environ.get("PSASP_SC_EXE"):
+        result["sc_engine"] = _configured("PSASP_SC_EXE")
     families = {result[k].get("family", "unknown") for k in ("gui", "engine")}
     families.discard("unknown")
     if len(families) == 1:

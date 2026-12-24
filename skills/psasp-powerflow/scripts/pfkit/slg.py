@@ -1,0 +1,465 @@
+"""Read-only parser, aesthetic auditor and topology-preserving beautifier for PSASP 7.x .slg single-line diagrams.
+
+Only edits a *new* copy, never touches originals, and asserts exact byte length,
+record counts and wire connectivity set {(elem_id, term, bus_id)} before returning.
+"""
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+from .common import check
+
+HEADER_SIZE = 3747
+TAIL_SIZE = 36
+LABEL_STRIDE = 222
+_MAGIC_PREFIX = b"psasp70-"
+
+# Record layout: header count offset, kind, record size, label start, label count, bus trailing trim.
+_SPECS = (
+    (3466, "bus", 637, 165, 2, True),
+    (3468, "generator", 628, 157, 2, False),
+    (3470, "load", 850, 157, 3, False),
+    (3472, "acline", 1294, 157, 5, False),
+    (3476, "transformer_2w", 1294, 157, 5, False),
+    (3480, "transformer_3w", 2544, 297, 10, False),
+    (3488, "pcap", 1072, 157, 4, False),
+)
+_KNOWN_COUNT_OFFSETS = frozenset({s[0] for s in _SPECS} | {3504})
+_WIRE_COUNT_OFFSET = 3504
+_FONT_SIZE_OFFSET = 3634 - 8  # <int32 size><int32 style><GBK font name>
+
+
+def _read_cstr(buf: bytes, start: int, maxlen: int = 64) -> str:
+    raw = buf[start:start + maxlen].split(b"\0", 1)[0]
+    return raw.decode("gb18030", errors="replace").strip()
+
+
+def _text_bbox(tx: int, ty: int, text: str, font_pt: int = 10) -> tuple[float, float, float, float]:
+    """Conservative axis-aligned bounding box in SLG canvas pixels for a label string."""
+    scale = max(font_pt, 8) / 10.0
+    width = 0.0
+    for ch in text:
+        width += (12.5 if ord(ch) > 127 else 6.8) * scale
+    width = max(width, 14.0 * scale)
+    height = 14.0 * scale
+    return float(tx), float(ty - height * 0.85), float(tx + width), float(ty + height * 0.15)
+
+
+def _rect_overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float], pad: float = 1.0) -> bool:
+    return (a[0] - pad < b[2] and a[2] + pad > b[0]
+            and a[1] - pad < b[3] and a[3] + pad > b[1])
+
+
+def _seg_hits_rect(p1: tuple[int, int], p2: tuple[int, int], r: tuple[float, float, float, float], pad: float = 2.0) -> bool:
+    x1, y1 = p1
+    x2, y2 = p2
+    if min(x1, x2) > r[2] + pad or max(x1, x2) < r[0] - pad:
+        return False
+    if min(y1, y2) > r[3] + pad or max(y1, y2) < r[1] - pad:
+        return False
+    if x1 == x2 or y1 == y2:
+        return True
+    # Conservative diagonal fallback: bounding-box intersection
+    return True
+
+
+def _decode_header_font(header: bytes) -> dict:
+    size, style = struct.unpack_from("<ii", header, _FONT_SIZE_OFFSET)
+    font_name = _read_cstr(header, _FONT_SIZE_OFFSET + 8, 32)
+    valid = (6 <= size <= 36 and font_name in {"宋体", "黑体", "仿宋", "楷体", "微软雅黑", "Times New Roman", "Arial"})
+    return dict(size=size, style=style, name=font_name, editable=valid)
+
+
+def parse_slg(data: bytes) -> dict:
+    """Parse a PSASP 7.x psasp70-1.0.6 .slg binary buffer losslessly."""
+    check(len(data) >= HEADER_SIZE + TAIL_SIZE, "SLG 文件过短，无法解析")
+    header = bytearray(data[:HEADER_SIZE])
+    magic = _read_cstr(header, 0, 32)
+    check(magic.encode("ascii", errors="ignore").startswith(_MAGIC_PREFIX),
+          f"暂不支持的 SLG 头部版本：{magic!r}")
+    for off in range(3464, 3512, 2):
+        val = struct.unpack_from("<H", header, off)[0]
+        if val and off not in _KNOWN_COUNT_OFFSETS:
+            raise ValueError(f"SLG 头部偏移 {off} 存在未适配元件类型（数量 {val}），保留原件不改写")
+
+    pos = HEADER_SIZE
+    elements = []
+    elem_by_id = {}
+    for off, kind, size, label_start, label_count, trim_last in _SPECS:
+        count = struct.unpack_from("<H", header, off)[0]
+        for idx in range(count):
+            rec_len = size - (1 if trim_last and idx == count - 1 else 0)
+            check(pos + rec_len <= len(data) - TAIL_SIZE, f"SLG 元件 {kind}[{idx}] 越界")
+            rec = bytearray(data[pos:pos + rec_len])
+            pos += rec_len
+            rid, num, seq, x, y = struct.unpack_from("<5i", rec, 28)
+            width = struct.unpack_from("<h", rec, 6)[0] if kind == "bus" else 0
+            direction = rec[9]
+            labels = []
+            for j in range(label_count):
+                a = label_start + j * LABEL_STRIDE
+                if a + 121 <= len(rec):
+                    txt = _read_cstr(rec, a, 64)
+                    dx, dy = struct.unpack_from("<ii", rec, a + 78)
+                    tx, ty = struct.unpack_from("<ii", rec, a + 113)
+                    labels.append(dict(index=j, offset=a, text=txt, dx=dx, dy=dy, tx=tx, ty=ty))
+            name = labels[0]["text"] if labels and labels[0]["text"] else f"{kind}_{num}"
+            entry = dict(kind=kind, rid=rid, num=num, seq=seq, name=name,
+                         x=x, y=y, width=width, direction=direction,
+                         labels=labels, raw=rec)
+            elements.append(entry)
+            if kind == "bus":
+                elem_by_id[rid] = entry
+            else:
+                elem_by_id.setdefault(rid, entry)
+
+    nwires = struct.unpack_from("<H", header, _WIRE_COUNT_OFFSET)[0]
+    wires = []
+    for k in range(nwires):
+        check(pos + 100 <= len(data) - TAIL_SIZE, f"SLG 导线 [{k}] 越界")
+        head = bytearray(data[pos:pos + 100])
+        wid, bid, eid = struct.unpack_from("<3i", head, 0)
+        term = head[16]
+        nseg = head[17]
+        pos += 100
+        check(pos + 16 * nseg <= len(data) - TAIL_SIZE, f"SLG 导线 [{k}] 折点越界")
+        pts = [struct.unpack_from("<ii", data, pos + 8 * p) for p in range(nseg * 2)]
+        pos += 16 * nseg
+        wires.append(dict(wid=wid, bus_id=bid, elem_id=eid, term=term, nseg=nseg, pts=pts, head=head))
+
+    tail = bytes(data[pos:])
+    check(len(tail) == TAIL_SIZE, f"SLG 尾部长度异常：{len(tail)}（期望 {TAIL_SIZE}）")
+    return dict(magic=magic, header=header, font=_decode_header_font(header),
+                elements=elements, wires=wires, tail=tail)
+
+
+def serialize_slg(doc: dict) -> bytes:
+    """Serialize a parsed SLG document back into exact PSASP 7.x binary bytes."""
+    chunks = [bytes(doc["header"])]
+    for el in doc["elements"]:
+        rec = bytearray(el["raw"])
+        struct.pack_into("<5i", rec, 28, el["rid"], el["num"], el["seq"], el["x"], el["y"])
+        if el["kind"] == "bus":
+            struct.pack_into("<h", rec, 6, el["width"])
+        for lb in el["labels"]:
+            a = lb["offset"]
+            struct.pack_into("<ii", rec, a + 78, lb["dx"], lb["dy"])
+            struct.pack_into("<ii", rec, a + 113, lb["tx"], lb["ty"])
+        chunks.append(bytes(rec))
+    for w in doc["wires"]:
+        head = bytearray(w["head"])
+        struct.pack_into("<3i", head, 0, w["wid"], w["bus_id"], w["elem_id"])
+        head[16] = w["term"]
+        head[17] = len(w["pts"]) // 2
+        chunks.append(bytes(head))
+        for x, y in w["pts"]:
+            chunks.append(struct.pack("<ii", x, y))
+    chunks.append(doc["tail"])
+    return b"".join(chunks)
+
+
+def _connectivity(doc: dict) -> set[tuple[int, int, int]]:
+    return {(w["elem_id"], w["term"], w["bus_id"]) for w in doc["wires"]}
+
+
+def _active_labels(doc: dict) -> list[tuple[dict, dict, tuple[float, float, float, float]]]:
+    font_pt = doc["font"]["size"] if doc["font"]["editable"] else 10
+    active = []
+    for el in doc["elements"]:
+        for lb in el["labels"]:
+            # Skip empty or placeholder numeric zero labels that PSASP hides unless configured.
+            if not lb["text"] or (el["kind"] != "bus" and lb["index"] == 1 and lb["text"] == "0"):
+                continue
+            # Keep primary bus name, voltage, and main device impedance/power tags.
+            if el["kind"] in ("acline", "transformer_2w") and lb["index"] not in (0, 2):
+                continue
+            if el["kind"] == "load" and lb["index"] not in (0, 2):
+                continue
+            if el["kind"] == "pcap" and lb["index"] not in (0, 2, 3):
+                continue
+            active.append((el, lb, _text_bbox(lb["tx"], lb["ty"], lb["text"], font_pt)))
+    return active
+
+
+def _segments(doc: dict) -> list[tuple[str, tuple[int, int], tuple[int, int]]]:
+    segs = []
+    for el in doc["elements"]:
+        if el["kind"] == "bus":
+            hw = el["width"] // 2
+            segs.append((f"bus:{el['name']}", (el["x"] - hw, el["y"]), (el["x"] + hw, el["y"])))
+    for i, w in enumerate(doc["wires"]):
+        pts = w["pts"]
+        for p in range(0, len(pts) - 1, 2):
+            if pts[p] != pts[p + 1]:
+                segs.append((f"wire:{i}", pts[p], pts[p + 1]))
+    return segs
+
+
+def _score(doc: dict) -> dict:
+    issues = []
+    active = _active_labels(doc)
+    segs = _segments(doc)
+    score = 100
+
+    # 1. Label-label overlaps
+    overlaps = 0
+    for i, (e1, l1, b1) in enumerate(active):
+        for e2, l2, b2 in active[i + 1:]:
+            if e1 is e2 and l1["index"] == l2["index"]:
+                continue
+            if _rect_overlap(b1, b2, pad=0.0):
+                overlaps += 1
+                if overlaps <= 20:
+                    issues.append(dict(code="label_overlap", severity="warn",
+                                       message=f"标注 {e1['name']}[{l1['text']}] 与 {e2['name']}[{l2['text']}] 重叠"))
+    score -= min(40, overlaps * 6)
+
+    # 2. Label colliding with busbar or wire segment
+    on_wire = 0
+    for el, lb, box in active:
+        for seg_name, p1, p2 in segs:
+            if _seg_hits_rect(p1, p2, box, pad=1.0):
+                on_wire += 1
+                if on_wire <= 20:
+                    issues.append(dict(code="label_on_wire", severity="warn",
+                                       message=f"标注 {el['name']}[{lb['text']}] 压线（{seg_name}）"))
+                break
+    score -= min(30, on_wire * 4)
+
+    # 3. Non-orthogonal wire segments
+    slanted = 0
+    for i, w in enumerate(doc["wires"]):
+        pts = w["pts"]
+        for p in range(0, len(pts) - 1, 2):
+            x1, y1 = pts[p]
+            x2, y2 = pts[p + 1]
+            if x1 != x2 and y1 != y2:
+                slanted += 1
+                if slanted <= 10:
+                    issues.append(dict(code="non_orthogonal_wire", severity="info",
+                                       message=f"导线 #{i} 存在斜线段 ({x1},{y1})->({x2},{y2})"))
+    score -= min(15, slanted * 3)
+
+    # 4. Tight margin (< 20 px from origin)
+    xs = [el["x"] - el["width"] // 2 for el in doc["elements"]]
+    ys = [el["y"] for el in doc["elements"]]
+    min_x, max_x = (min(xs), max(xs)) if xs else (0, 0)
+    min_y, max_y = (min(ys), max(ys)) if ys else (0, 0)
+    if min_x < 20 or min_y < 20:
+        score -= 5
+        issues.append(dict(code="tight_margin", severity="info",
+                           message=f"图元过于贴近画布左上边界 (min_x={min_x}, min_y={min_y})"))
+
+    # 5. Small font size
+    if doc["font"]["editable"] and doc["font"]["size"] < 11:
+        score -= 5
+        issues.append(dict(code="small_font", severity="info",
+                           message=f"单线图默认字号为 {doc['font']['size']} pt，科研论文建议 11–12 pt"))
+
+    # 6. Crowded element centers (< 36 px)
+    crowded = 0
+    for i, e1 in enumerate(doc["elements"]):
+        if e1["kind"] == "bus":
+            continue
+        for e2 in doc["elements"][i + 1:]:
+            if e2["kind"] == "bus":
+                continue
+            if abs(e1["x"] - e2["x"]) < 36 and abs(e1["y"] - e2["y"]) < 36:
+                crowded += 1
+                if crowded <= 10:
+                    issues.append(dict(code="crowded_elements", severity="warn",
+                                       message=f"元件 {e1['name']} 与 {e2['name']} 间距过近"))
+    score -= min(15, crowded * 5)
+
+    counts = {}
+    for el in doc["elements"]:
+        counts[el["kind"]] = counts.get(el["kind"], 0) + 1
+    return dict(
+        score=max(0, score),
+        issue_count=len(issues),
+        label_overlaps=overlaps,
+        labels_on_wire=on_wire,
+        non_orthogonal_wires=slanted,
+        crowded_elements=crowded,
+        bounds=dict(min_x=min_x, min_y=min_y, max_x=max_x, max_y=max_y),
+        counts=counts,
+        issues=issues,
+    )
+
+
+def _check_lf_consistency(doc: dict, lf_folder: Path) -> dict:
+    from . import native
+    data, _ = native._snapshot(lf_folder, only_inputs=True)
+    header = native._header(data)
+    nodes, _ = native._topology(data, header)
+    lf_buses = {name.strip() for name, _ in nodes.values()}
+    slg_buses = {el["name"].strip() for el in doc["elements"] if el["kind"] == "bus"}
+    return dict(
+        matched=lf_buses == slg_buses,
+        missing_in_slg=sorted(lf_buses - slg_buses),
+        extra_in_slg=sorted(slg_buses - lf_buses),
+        lf_bus_count=len(lf_buses),
+        slg_bus_count=len(slg_buses),
+    )
+
+
+def inspect_slg(slg_path: str | Path, *, lf_folder: str | Path | None = None) -> dict:
+    """Inspect a PSASP 7.x .slg file and return topology + aesthetic audit."""
+    path = Path(slg_path)
+    check(path.is_file(), "SLG 文件不存在")
+    raw = path.read_bytes()
+    doc = parse_slg(raw)
+    roundtrip_ok = serialize_slg(doc) == raw
+    audit = _score(doc)
+    result = dict(
+        file=path.name,
+        bytes=len(raw),
+        magic=doc["magic"],
+        font=doc["font"],
+        roundtrip_exact=roundtrip_ok,
+        element_count=len(doc["elements"]),
+        wire_count=len(doc["wires"]),
+        aesthetic=audit,
+        ok=roundtrip_ok and audit["label_overlaps"] == 0,
+    )
+    if lf_folder is not None:
+        result["lf_consistency"] = _check_lf_consistency(doc, Path(lf_folder))
+        result["ok"] = result["ok"] and result["lf_consistency"]["matched"]
+    return result
+
+
+def _candidate_offsets(el: dict, lb: dict, font_pt: int) -> list[tuple[int, int]]:
+    scale = max(font_pt, 8) / 10.0
+    bw = len(lb["text"]) * (11.5 if any(ord(c) > 127 for c in lb["text"]) else 6.8) * scale
+    bw = max(24, int(bw))
+    base = [(lb["dx"], lb["dy"])]
+    kind = el["kind"]
+    if kind == "bus":
+        hw = el["width"] // 2
+        if lb["index"] == 0:
+            base += [(-hw + 8, -22), (-hw - bw - 10, 5), (-hw + 8, 22), (-hw - 8, -22)]
+        else:
+            base += [(hw - bw - 8, -22), (hw + 10, 5), (hw - bw - 8, 22), (hw - bw - 8, -22)]
+    elif kind == "generator":
+        base += [(-bw // 2, -32), (-bw // 2, 26), (22, -6), (-bw - 22, -6), (-bw // 2, -46), (-bw // 2, 40)]
+    elif kind == "load":
+        base += [(-bw // 2, 26), (18, 6), (-bw - 18, 6), (-bw // 2, 42)]
+    elif kind == "pcap":
+        base += [(-bw // 2, 26), (-bw // 2, 44), (20, 6), (-bw - 20, 6)]
+    else:
+        # Line / Transformer
+        base += [(18, -8), (-bw - 18, -8), (-bw // 2, 22), (-bw // 2, -22),
+                 (22, 16), (-bw - 22, 16), (22, -22), (-bw - 22, -22)]
+    return base
+
+
+def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | None = None) -> dict:
+    """Write a beautified, topology-identical copy of a PSASP 7.x .slg file."""
+    opts = dict(options or {})
+    allowed = {"orthogonalize", "reposition_labels", "font_size", "snap_tolerance"}
+    check(set(opts) <= allowed, f"beautify_slg 只接受 {sorted(allowed)}")
+    src, dst = Path(src_slg), Path(dst_slg)
+    check(src.is_file(), "源 SLG 文件不存在")
+    check(src.resolve() != dst.resolve(), "禁止覆盖源 SLG 文件，请指定新的输出路径")
+    check(not dst.exists(), "目标 SLG 文件已存在，拒绝覆盖")
+
+    raw = src.read_bytes()
+    doc = parse_slg(raw)
+    before_conn = _connectivity(doc)
+    before_audit = _score(doc)
+    changes = []
+
+    # 1. Optional font size upgrade (only if verified editable header font block)
+    target_font = opts.get("font_size")
+    if target_font is not None:
+        check(type(target_font) is int and 9 <= target_font <= 16, "font_size 须为 9 至 16 的整数")
+        if doc["font"]["editable"] and doc["font"]["size"] != target_font:
+            old_pt = doc["font"]["size"]
+            struct.pack_into("<i", doc["header"], _FONT_SIZE_OFFSET, target_font)
+            doc["font"]["size"] = target_font
+            changes.append(f"字号从 {old_pt} pt 调整为 {target_font} pt")
+
+    # 2. Optional micro-slant orthogonalization (snap <= tolerance px)
+    tol = opts.get("snap_tolerance", 3)
+    check(type(tol) is int and 0 <= tol <= 10, "snap_tolerance 须为 0 至 10 的整数")
+    if opts.get("orthogonalize", True) and tol > 0:
+        snapped = 0
+        for w in doc["wires"]:
+            pts = list(w["pts"])
+            for p in range(0, len(pts) - 1, 2):
+                x1, y1 = pts[p]
+                x2, y2 = pts[p + 1]
+                if x1 != x2 and y1 != y2:
+                    if abs(x1 - x2) <= tol:
+                        mx = (x1 + x2) // 2
+                        pts[p] = (mx, y1)
+                        pts[p + 1] = (mx, y2)
+                        snapped += 1
+                    elif abs(y1 - y2) <= tol:
+                        my = (y1 + y2) // 2
+                        pts[p] = (x1, my)
+                        pts[p + 1] = (x2, my)
+                        snapped += 1
+            w["pts"] = pts
+        if snapped:
+            changes.append(f"正交拉直 {snapped} 处轻微倾斜导线")
+
+    # 3. Conflict-free label placement (zero overlap, zero wire hit)
+    if opts.get("reposition_labels", True):
+        font_pt = doc["font"]["size"] if doc["font"]["editable"] else 10
+        segs = _segments(doc)
+        placed: list[tuple[float, float, float, float]] = []
+        moved = 0
+        active = _active_labels(doc)
+        for el, lb, cur_box in active:
+            cur_dx, cur_dy = lb["dx"], lb["dy"]
+            def _penalty(box, dx, dy, base_dx=cur_dx, base_dy=cur_dy):
+                ov = sum(1 for pb in placed if _rect_overlap(box, pb, pad=1.0))
+                hit = sum(1 for _, p1, p2 in segs if _seg_hits_rect(p1, p2, box, pad=1.5))
+                dist = abs(dx - base_dx) + abs(dy - base_dy)
+                return (ov * 100 + hit * 20, dist)
+
+            best = (cur_dx, cur_dy, cur_box)
+            best_cost = _penalty(cur_box, cur_dx, cur_dy)
+            if best_cost[0] > 0:
+                for cdx, cdy in _candidate_offsets(el, lb, font_pt):
+                    ctx, cty = el["x"] + cdx, el["y"] + cdy
+                    cbox = _text_bbox(ctx, cty, lb["text"], font_pt)
+                    cost = _penalty(cbox, cdx, cdy)
+                    if cost < best_cost:
+                        best_cost = cost
+                        best = (cdx, cdy, cbox)
+                        if cost[0] == 0:
+                            break
+            if (best[0], best[1]) != (cur_dx, cur_dy):
+                lb["dx"], lb["dy"] = best[0], best[1]
+                lb["tx"], lb["ty"] = el["x"] + best[0], el["y"] + best[1]
+                moved += 1
+            placed.append(best[2])
+        if moved:
+            changes.append(f"无冲突重排 {moved} 处元件标注")
+
+    out_bytes = serialize_slg(doc)
+    check(len(out_bytes) == len(raw), "优化后 SLG 字节长度异常，已中止写入")
+    verify_doc = parse_slg(out_bytes)
+    check(_connectivity(verify_doc) == before_conn, "拓扑连接集合发生变化，已中止写入")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with dst.open("xb") as stream:
+        stream.write(out_bytes)
+
+    after_audit = _score(verify_doc)
+    return dict(
+        ok=True,
+        source=str(src.name),
+        output=str(dst.name),
+        bytes=len(out_bytes),
+        topology_preserved=True,
+        before_score=before_audit["score"],
+        after_score=after_audit["score"],
+        score_delta=after_audit["score"] - before_audit["score"],
+        before=before_audit,
+        after=after_audit,
+        changes=changes,
+    )

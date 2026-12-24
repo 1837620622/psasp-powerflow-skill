@@ -1,0 +1,371 @@
+"""Managed temporary script workspace, zero-leak client delivery packager and safe cleanup.
+
+All helper scripts are staged under `<root>/_psasp_tmp/<label>/`.
+Customer deliveries enforce a strict zero-leak gate blocking `.py`, bytecode,
+logs, scratch/runs folders and local absolute user paths, and automatically
+re-extract and verify every delivered model and native drawing inside an
+isolated temporary directory before returning `delivery_verified=True`.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unicodedata
+import zipfile
+from pathlib import Path
+
+from .common import _physical, check, digest, inside, workspace_root
+from .scratch import child_environment
+
+TMP_ROOT_NAME = "_psasp_tmp"
+
+_BLOCKED_EXTS = frozenset({
+    ".py", ".pyw", ".pyc", ".pyo", ".pyd",
+    ".ps1", ".bat", ".cmd", ".sh",
+    ".log", ".tmp", ".bak", ".jsonl",
+})
+_BLOCKED_DIRS = frozenset({
+    "__pycache__", ".pytest_cache", ".ruff_cache", ".git", ".vscode", ".idea",
+    TMP_ROOT_NAME.casefold(), "临时文件", "runs", "client-configs", "trash",
+})
+_BLOCKED_FILES = frozenset({
+    "support.zip", "manifest.json", "error.json", "native-run.json",
+    "request.json", "native-sc-run.json",
+})
+_PRIVACY_RE = re.compile(
+    rb"[A-Za-z]:[\\/]+Users[\\/]+[A-Za-z0-9_.-]+[\\/]|"
+    rb"-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----|"
+    rb"gh[pousr]_[A-Za-z0-9]{32,}",
+    re.IGNORECASE,
+)
+
+
+def _check_project_root(root: Path) -> Path:
+    base = workspace_root(root, create=False)
+    check(not Path.home().resolve().is_relative_to(base), "请指定独立的项目工作区")
+    return base
+
+
+def _safe_label(label: str) -> str:
+    check(isinstance(label, str) and label and all(ch.isalnum() or ch in "-_" for ch in label)
+          and len(label) <= 48, "用途名仅允许文字、数字、短横线或下划线（≤48 字符）")
+    return label
+
+
+def _safe_script_name(name: str) -> str:
+    check(isinstance(name, str) and name.isprintable() and "/" not in name and "\\" not in name
+          and name.casefold().endswith(".py") and len(name) > 3, "仅接受单个 Python 脚本文件名")
+    return unicodedata.normalize("NFKC", name).casefold()
+
+
+def stage_script(root: str | Path, label: str, name: str, content: bytes) -> dict:
+    """Save a temporary helper script strictly under `<root>/_psasp_tmp/<label>/`."""
+    base = _check_project_root(Path(root))
+    label = _safe_label(label)
+    key = _safe_script_name(name)
+    check(isinstance(content, bytes) and content.strip() and b"\0" not in content, "请提供 UTF-8 脚本内容")
+    content.decode("utf-8-sig")
+    tmp_root = inside(base, TMP_ROOT_NAME, existing=False)
+    tmp_root.mkdir(exist_ok=True)
+    folder = inside(base, f"{TMP_ROOT_NAME}/{label}", existing=False)
+    folder.mkdir(exist_ok=True)
+    check(not any(unicodedata.normalize("NFKC", p.name).casefold() == key for p in folder.iterdir()),
+          f"临时目录已有同名脚本 {name}")
+    path = inside(folder, name, existing=False)
+    with path.open("xb") as stream:
+        stream.write(content)
+    checksum = hashlib.sha256(content).hexdigest()
+    check(digest(path) == checksum, "脚本写入摘要不一致")
+    return dict(directory=str(folder), file=str(path), relative=path.relative_to(base).as_posix(), sha256=checksum)
+
+
+def run_staged_script(root: str | Path, label: str, name: str, args=(), *, timeout: int = 120) -> dict:
+    """Run a staged script inside an isolated scratch working directory."""
+    base = _check_project_root(Path(root))
+    label = _safe_label(label)
+    _safe_script_name(name)
+    check(type(timeout) is int and 1 <= timeout <= 1800, "timeout 须为 1 至 1800 秒整数")
+    folder = inside(base, f"{TMP_ROOT_NAME}/{label}")
+    path = inside(folder, name)
+    checksum = digest(path)
+    cleanup: dict = {}
+    with child_environment(folder, report=cleanup) as env:
+        env.update(PSASP_HELPER_WORKSPACE=str(base), PYTHONUTF8="1")
+        try:
+            proc = subprocess.run([sys.executable, "-B", str(path), *args],
+                                  cwd=env["TEMP"], env=env, timeout=timeout,
+                                  stdin=subprocess.DEVNULL, capture_output=True, check=False)
+            ok = proc.returncode == 0
+            out = dict(ok=ok, exit_code=proc.returncode,
+                       stdout=proc.stdout.decode("utf-8", "replace"),
+                       stderr=proc.stderr.decode("utf-8", "replace"))
+        except subprocess.TimeoutExpired as exc:
+            out = dict(ok=False, timed_out=True, exit_code=None,
+                       stdout=(exc.stdout or b"").decode("utf-8", "replace"),
+                       stderr=(exc.stderr or b"").decode("utf-8", "replace"))
+    out["ok"] = bool(out["ok"] and cleanup.get("status") == "removed")
+    out.update(file=str(path), sha256=checksum, cleanup=cleanup)
+    return out
+
+
+def _is_blocked_rel(rel_parts: tuple[str, ...], is_dir: bool) -> str | None:
+    for part in rel_parts[:-1] if not is_dir else rel_parts:
+        low = part.casefold()
+        if low in _BLOCKED_DIRS or low.startswith("scratch-"):
+            return f"禁止包含临时/内部目录：{part}"
+    if not is_dir:
+        name = rel_parts[-1]
+        low = name.casefold()
+        if low in _BLOCKED_FILES:
+            return f"禁止交付内部记录文件：{name}"
+        ext = Path(name).suffix.casefold()
+        if ext in _BLOCKED_EXTS:
+            return f"禁止交付中间脚本/缓存/日志文件：{name}"
+    return None
+
+
+def _privacy_check(path: Path) -> None:
+    # Only scan text-like and small files; avoid false positives on large compressed media.
+    if path.suffix.casefold() in {".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff", ".pdf", ".docx", ".xlsx", ".emf", ".wmf"}:
+        return
+    if path.stat().st_size > 8 * 1024 * 1024:
+        return
+    raw = path.read_bytes()
+    check(not _PRIVACY_RE.search(raw), f"文件 {path.name} 包含本机隐私路径或凭据痕迹，已拦截")
+
+
+def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[str], reports: list[str]) -> list[tuple[Path, str]]:
+    entries: list[tuple[Path, str]] = []
+    if project_dir:
+        proj = inside(root, project_dir)
+        check(proj.is_dir(), "project_dir 必须是工作区内的目录")
+        proj_name = proj.name
+        for item in sorted(proj.rglob("*")):
+            rel = item.relative_to(proj)
+            reason = _is_blocked_rel(rel.parts, item.is_dir())
+            if item.is_dir():
+                if reason:
+                    check(False, f"待交付工程含禁用目录：{rel.as_posix()}（{reason}）")
+                continue
+            check(not _physical(item).st_mode & 0o120000 or not item.is_symlink(), f"拒绝符号链接：{rel}")
+            check(reason is None, f"待交付工程未通过洁净审查：{rel.as_posix()}（{reason}）")
+            _privacy_check(item)
+            entries.append((item, f"01_PSASP可编辑模型/{proj_name}/{rel.as_posix()}"))
+
+    for d_rel in drawings:
+        src = inside(root, d_rel)
+        check(src.is_file(), f"图纸文件不存在：{d_rel}")
+        reason = _is_blocked_rel((src.name,), False)
+        check(reason is None, f"图纸未通过审查：{d_rel}（{reason}）")
+        check(src.suffix.casefold() in {".emf", ".bmp", ".png", ".pdf", ".dxf", ".svg", ".jpg", ".jpeg", ".tif", ".tiff"},
+              f"不支持的图纸格式：{src.name}")
+        entries.append((src, f"02_原生导出图纸/{src.name}"))
+
+    for r_rel in reports:
+        src = inside(root, r_rel)
+        check(src.is_file(), f"报告文件不存在：{r_rel}")
+        reason = _is_blocked_rel((src.name,), False)
+        check(reason is None, f"报告未通过审查：{r_rel}（{reason}）")
+        check(src.suffix.casefold() in {".docx", ".xlsx", ".pdf", ".csv", ".txt"},
+              f"不支持的交付报告格式：{src.name}")
+        _privacy_check(src)
+        entries.append((src, f"03_计算结果与分析报告/{src.name}"))
+
+    check(entries, "交付清单为空，请至少指定 project_dir、drawings 或 reports 中的一项")
+    # Ensure unique archive paths
+    arc_names = [a for _, a in entries]
+    check(len(arc_names) == len(set(arc_names)), "交付包内存在重名文件")
+    return entries
+
+
+def _verify_extracted(extract_dir: Path, expected_hashes: dict[str, str]) -> dict:
+    from . import deliver, slg
+    checks: dict = dict(crc_ok=True, sha256_ok=True, models_checked=0, slg_checked=0, drawings_checked=0, notes=[])
+    for arc_name, expected in expected_hashes.items():
+        fp = extract_dir / arc_name
+        check(fp.is_file() and digest(fp) == expected, f"解压核验失败：{arc_name}")
+
+    # Verify PSASP projects (.psasp + optional .slg)
+    for psasp_file in sorted(extract_dir.rglob("*.psasp")):
+        text = psasp_file.read_text("gb18030", errors="replace")
+        check("[Project]" in text, f"工程文件头异常：{psasp_file.name}")
+        checks["models_checked"] += 1
+        proj_root = psasp_file.parent
+        db_dir = proj_root / "db"
+        if db_dir.is_dir():
+            myd_files = list(db_dir.glob("*.MYD"))
+            check(any(f.stat().st_size > 0 for f in myd_files), f"工程数据库为空：{proj_root.name}/db")
+        for slg_file in sorted(proj_root.rglob("*.slg")):
+            info = slg.inspect_slg(slg_file)
+            check(info["roundtrip_exact"], f"SLG 结构异常：{slg_file.name}")
+            checks["slg_checked"] += 1
+
+    # Verify native drawings (format signatures + non-empty)
+    draw_root = extract_dir / "02_原生导出图纸"
+    if draw_root.is_dir():
+        pixel_hashes = {}
+        for img in sorted(draw_root.iterdir()):
+            if not img.is_file():
+                continue
+            blob = img.read_bytes()
+            ext = img.suffix.casefold()
+            if ext in {".emf", ".bmp", ".png", ".pdf", ".jpg", ".jpeg", ".tif", ".tiff", ".svg", ".wmf"}:
+                deliver._check_content(ext, blob)
+            if ext in {".bmp", ".png"}:
+                ph = deliver._flow_pixels(blob, ext)
+                if ph:
+                    if ph in pixel_hashes:
+                        checks["notes"].append(f"提示：图纸 {img.name} 与 {pixel_hashes[ph]} 像素完全相同")
+                    pixel_hashes[ph] = img.name
+            checks["drawings_checked"] += 1
+    return checks
+
+
+def package_delivery(root: str | Path, dest: Path, options: dict) -> dict:
+    """Assemble a clean, zero-leak customer ZIP and re-verify it from a fresh extraction."""
+    allowed = {"project_dir", "drawings", "reports", "archive_name"}
+    check(isinstance(options, dict) and set(options) <= allowed, f"package_delivery 只接受 {sorted(allowed)}")
+    base = _check_project_root(Path(root))
+    project_dir = options.get("project_dir")
+    drawings = options.get("drawings") or []
+    reports = options.get("reports") or []
+    check(isinstance(drawings, list) and all(isinstance(x, str) for x in drawings), "drawings 须为相对路径列表")
+    check(isinstance(reports, list) and all(isinstance(x, str) for x in reports), "reports 须为相对路径列表")
+    archive_name = str(options.get("archive_name") or "交付成果包.zip")
+    check(archive_name.endswith(".zip") and "/" not in archive_name and "\\" not in archive_name
+          and ".." not in archive_name, "archive_name 须为单个 .zip 文件名")
+
+    entries = _collect_source_entries(base, project_dir, drawings, reports)
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    zip_path = dest / archive_name
+    check(not zip_path.exists(), f"目标交付包已存在：{archive_name}")
+
+    expected_hashes: dict[str, str] = {}
+    with zipfile.ZipFile(zip_path, "x", compression=zipfile.ZIP_DEFLATED) as zf:
+        for src, arc_name in entries:
+            expected_hashes[arc_name] = digest(src)
+            zf.write(src, arc_name)
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        check(zf.testzip() is None, "交付 ZIP CRC 校验失败")
+        check(len(zf.namelist()) == len(expected_hashes), "交付 ZIP 条目数量异常")
+        with tempfile.TemporaryDirectory(prefix="verify-delivery-") as tmp:
+            zf.extractall(tmp)
+            checks = _verify_extracted(Path(tmp), expected_hashes)
+
+    return dict(
+        ok=True,
+        delivery_verified=True,
+        zero_python_verified=True,
+        archive=zip_path.name,
+        zip_sha256=digest(zip_path),
+        bytes=zip_path.stat().st_size,
+        file_count=len(expected_hashes),
+        files=[archive_name],
+        included=sorted(expected_hashes),
+        checks=checks,
+    )
+
+
+def _dir_size(path: Path) -> int:
+    total = 0
+    for item in path.rglob("*"):
+        try:
+            st = _physical(item)
+            if st and stat.S_ISREG(st.st_mode):
+                total += st.st_size
+        except OSError:
+            continue
+    return total
+
+
+def cleanup_workspace(root: str | Path, *, dry_run: bool = True, include_legacy_tmp: bool = False) -> dict:
+    """Safely report or remove residual temporary folders and bytecode caches.
+
+    Never touches original projects, `Temp/`, `native-temp/`, sealed `runs/`,
+    or customer ZIP packages.
+    """
+    check(type(dry_run) is bool and type(include_legacy_tmp) is bool, "dry_run/include_legacy_tmp 须为布尔值")
+    base = _check_project_root(Path(root))
+    targets: list[tuple[Path, str, int]] = []
+    skipped_links: list[str] = []
+
+    protected_parents = {"temp", "native-temp", "db"}
+
+    def _safe_candidate(p: Path, reason: str):
+        try:
+            st = p.lstat()
+        except OSError:
+            return
+        if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+            skipped_links.append(p.relative_to(base).as_posix())
+            return
+        size = _dir_size(p) if stat.S_ISDIR(st.st_mode) else st.st_size
+        targets.append((p, reason, size))
+
+    # 1. Managed temporary directory `_psasp_tmp`
+    managed = base / TMP_ROOT_NAME
+    if managed.exists():
+        _safe_candidate(managed, "托管临时脚本目录")
+
+    # 2. Optional legacy `临时文件` directory
+    if include_legacy_tmp:
+        legacy = base / "临时文件"
+        if legacy.exists():
+            _safe_candidate(legacy, "旧版临时文件目录")
+
+    # 3. Bytecode caches & orphan empty scratch-* directories (outside protected folders)
+    for item in list(base.iterdir()):
+        low = item.name.casefold()
+        if low in protected_parents or low == "runs":
+            continue
+        if low == "__pycache__":
+            _safe_candidate(item, "Python 字节码缓存")
+        elif item.is_file() and low.endswith(".pyc"):
+            _safe_candidate(item, "Python 编译文件")
+        elif item.is_dir() and low.startswith("scratch-"):
+            try:
+                if not any(item.iterdir()):
+                    _safe_candidate(item, "空临时目录")
+            except OSError:
+                pass
+
+    removed = []
+    retained = []
+    bytes_freed = 0
+    for path, reason, size in targets:
+        rel = path.relative_to(base).as_posix()
+        if dry_run:
+            removed.append(dict(path=rel, reason=reason, bytes=size, action="would_remove"))
+            continue
+        try:
+            st = _physical(path)
+            check(st is not None and not os.path.ismount(path), "拒绝跨挂载点清理")
+            if stat.S_ISDIR(st.st_mode):
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            removed.append(dict(path=rel, reason=reason, bytes=size, action="removed"))
+            bytes_freed += size
+        except (OSError, ValueError, RuntimeError) as exc:
+            retained.append(dict(path=rel, reason=str(exc)))
+
+    root_py = sorted(p.name for p in base.iterdir() if p.is_file() and p.suffix.casefold() == ".py")
+    return dict(
+        ok=not retained,
+        dry_run=dry_run,
+        clean=(not retained and not root_py and (dry_run or not (base / TMP_ROOT_NAME).exists())),
+        items=removed,
+        retained=retained,
+        skipped_links=skipped_links,
+        bytes_planned=sum(x[2] for x in targets),
+        bytes_freed=bytes_freed,
+        root_stray_python_files=root_py,
+    )

@@ -56,6 +56,10 @@ _TOOLS = {
     "scnative": ("protect", "psasp_sc_native"), "scimport": ("protect", "psasp_sc_import"),
     "sccompare": ("protect", "psasp_sc_compare"), "setting": ("protect", "psasp_setting"),
     "simulate": ("protect", "psasp_simulate"),
+    "slg": ("draw", "psasp_slg"), "balance": ("audit", "psasp_balance"),
+    "report": ("audit", "psasp_report"),
+    "packagedelivery": ("deliver", "psasp_package_delivery"),
+    "cleanup": ("deliver", "psasp_cleanup"),
 }
 _PROTECT = ("setting", "shortcircuit", "simulate", "model")
 _MODEL_SUFFIX = (".json", ".xlsx", ".xlsm")
@@ -77,6 +81,16 @@ def _intent(text):
         return "theory"
     if has(r"乱码|编码|gbk|gb18030|utf-?8|encoding|mojibake"):
         return "encoding"
+    if has(r"清理|整理.{0,8}(?:文件夹|目录|临时)|删除临时|clean\s*up"):
+        return "cleanup"
+    if has(r"打包交付|客户交付|交付包|package\s*delivery"):
+        return "packagedelivery"
+    if has(r"美化.{0,8}(?:单线图|接线图|slg)|slg.{0,6}(?:检查|体检|美化|排版)"):
+        return "slg"
+    if has(r"功率平衡|网损核算|电压合格率|voltage compliance"):
+        return "balance"
+    if has(r"潮流.{0,8}(?:报告|分析书|三线表)|生成.{0,6}潮流报告"):
+        return "report"
     if has(r"保护动作仿真|动作时序|动作过程|保护.{0,6}仿真|跳闸.{0,6}重合|protection (?:operation|simulation)"):
         return "simulate"
     if has(r"整定|定值|继电保护|保护配合|配合校验|灵敏度|灵敏系数|距离保护|零序(?:电流)?保护|电流保护|三段式|"
@@ -141,7 +155,7 @@ def _jobs(root):
             visited += 1
             check(visited <= 5000, "工作区项目过多，请明确指定工程路径")
             if child.name.startswith(".") or child.name.casefold() in {
-                "runs", "client-configs", "exports", "临时文件", "__pycache__"
+                "runs", "client-configs", "exports", "临时文件", "_psasp_tmp", "__pycache__"
             }:
                 continue
             info = child.lstat()
@@ -272,6 +286,19 @@ def _choose(root, path, text, result, named):
     app = result["application"]
     if task == "discover":
         return [_step("discover")]
+    if task == "cleanup":
+        return [_step("cleanup", options={"dry_run": True})]
+    if task == "packagedelivery":
+        needs.append("请明确指定 project_dir、drawings 或 reports 白名单，交付包将自动拦截 Python 代码与日志并解压复验")
+        return [_step("packagedelivery")]
+    if task == "slg":
+        if path and path.is_file() and path.suffix.lower() == ".slg":
+            return [_step("slg", path=path.relative_to(root).as_posix())]
+        needs.append("请指定工作区内的 .slg 单线图文件路径")
+        return [_step("slg")]
+    if task in ("balance", "report"):
+        needs.append("请指定已核对的潮流结果运行目录（runs/...）")
+        return [_step(task)]
     if task in ("capture", "export") and app in route.GUI_APPLICATIONS:
         if task == "capture":
             return [_step("capture", action="capture_view", application=app)]

@@ -39,13 +39,13 @@ python scripts/pf.py simulate grid.json --root "$HOME/PSASP-Work" --json '{"even
 
 | 命令 | MCP | 作用 | 主要输出 |
 | --- | --- | --- | --- |
-| `model` | `psasp_model` | 检查孤岛、缺参数、重复编号、电压等级冲突，可写候选 PSASP 卡片 | `model.json`、电网原始参数表.xlsx、保护配置图.svg、`psasp-cards/` |
-| `shortcircuit` | `psasp_short_circuit` | 四种故障、母线和线路任意百分比位置、过渡电阻、多运行方式批量 | 短路电流计算表.xlsx、短路电流分布图.svg |
+| `model` | `psasp_model` | 检查孤岛、缺参数、重复编号、电压等级冲突，可写候选 PSASP 卡片 | `model.json`、电网原始参数表.xlsx、`psasp-cards/`（含原生导图清单） |
+| `shortcircuit` | `psasp_short_circuit` | 四种故障、母线和线路任意百分比位置、过渡电阻、多运行方式批量 | 短路电流计算表.xlsx（含原生导图清单） |
 | `scnative` | `psasp_sc_native` | 本机确认后调用 `PSASP_SC_EXE` 指定的短路程序，只留原始文件 | `native-sc/`、`native-sc-run.json` |
 | `scimport` | `psasp_sc_import` | 按映射导入原生短路报表（CSV 或 Excel） | 导入行及问题清单 |
 | `sccompare` | `psasp_sc_compare` | 独立计算与原生结果逐项对比，给出偏差和可能来源 | 对比表 |
 | `setting` | `psasp_setting` | 整定、灵敏度和配合校验、修正、全部交付文件 | 见第五节 |
-| `simulate` | `psasp_simulate` | 准稳态保护动作时序，含重合闸和后加速 | 保护动作时序.xlsx、故障位置图.svg |
+| `simulate` | `psasp_simulate` | 准稳态保护动作时序，含重合闸和后加速 | 保护动作时序.xlsx（含原生导图清单） |
 
 `model` 默认只读建模。显式启用 `write_cards=true` 后可用 `mode` 指定生成候选卡片的方式，省略时使用模型首个方式。`pv_code` 默认 −1，只允许整数。生成卡片前核实本机的 PV 编码。
 
@@ -95,7 +95,7 @@ python scripts/pf.py simulate grid.json --root "$HOME/PSASP-Work" --json '{"even
 | 整定计算书.docx | 依据、公式、代入、结果、校验 |
 | 定值编制说明.docx | 依据、运行方式、适用范围、系数来源、假设和定值汇总 |
 | 计算复核报告.docx | 典型故障点手算过程、辐射网串联阻抗互校、与原生结果的对比 |
-| 保护配合曲线.svg、保护配置图.svg | 阶梯时限特性和保护安装位置 |
+| 原生导图清单 | v2.6 起已移除 Python 自绘 SVG；接线图、分布图与曲线图请从 PSASP / curve.exe 原生导出（首选 EMF） |
 | 潮流计算结果.xlsx | 仅在提供 `powerflow_run` 时生成 |
 
 Word 文件为宋体、黑色字体，可直接在 Word 中改格式。定值单、计算书和 Excel 读的是同一份整定结果。
