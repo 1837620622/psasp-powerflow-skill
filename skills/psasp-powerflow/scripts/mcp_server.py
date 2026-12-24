@@ -15,8 +15,8 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 from pfkit import VERSION
-from pfkit.common import check, verify, load
-from pfkit.service import Service
+from pfkit.common import check, load
+from pfkit.service import Service, sealed
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
                        openWorldHint=False)
@@ -225,12 +225,12 @@ def server(root, *, profile=None, only=None):
     def psasp_figure(run: str, view: bool = True) -> Image:
         """Return original captured PNG, lossless client crop or an observed PNG export."""
         location = svc.resolve(run)
-        check(verify(location)["ok"], "清单校验失败")
-        names = ("view.png", "screenshot.png", "export.png") if view else ("screenshot.png",)
-        meta = load(svc.resolve(location.relative_to(svc.root) / "manifest.json"))
-        check(meta["action"] in ("capture", "desktop", "export", "observe", "act", "fieldtest") and meta["version"] == VERSION,
-              "只能读取本版截图或 PNG 导出")
-        if meta["action"] == "fieldtest":
+        meta = sealed(location, "capture", "desktop", "export", "observe", "act", "fieldtest")
+        names = ("view.png", "screenshot.png") if view else ("screenshot.png",)
+        if meta["action"] == "export":
+            check(view and meta["source"] == "observed-export", "只能读取本轮原生导出的 PNG")
+            names = ("export.png",)
+        elif meta["action"] == "fieldtest":
             check(meta["source"] == "psasp-field" and "support.json" in meta["files"],
                   "该实机记录缺少截图回执")
             receipt = load(svc.resolve(location.relative_to(svc.root) / "support.json"))
