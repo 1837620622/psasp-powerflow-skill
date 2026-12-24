@@ -121,3 +121,35 @@ class TransformerFormulas(unittest.TestCase):
         legacy = workbook(entry)["变压器保护"]
         self.assertIsNone(legacy["H4"].value)
         self.assertIn("未复算", legacy["J4"].value)
+
+
+class SettingList(unittest.TestCase):
+    def test_preserves_timing_units_and_discloses_missing_inputs(self):
+        entry = transformer_entry()
+        entry["transformer"]["stages"][1]["checks"] = [dict(name="近后备灵敏系数", ok=False)]
+        line = dict(id="P", ct="120", distance=dict(name="距离保护", pt_ratio=1100, pt_assumed=True,
+                    stages=[dict(key="Z1", stage="距离Ⅰ段", zset_ohm=0.00013, zset_sec_ohm=0, t_s=0)]),
+                    recloser=dict(name="自动重合闸", stages=[dict(stage="重合闸", t_s=1, t_accel_s=0.12)]))
+        book = workbook(entry, line, writer=setting_sheet.setting_sheet)
+        ws = book.active
+        self.assertEqual(ws["J3"].value, 0.345)
+        self.assertEqual(ws["K3"].value, "600/5")
+        self.assertEqual(ws["M3"].value, 0.645)
+        self.assertIn("77 kV", ws["L3"].value)
+        self.assertIn("近后备灵敏系数", ws["P3"].value)
+        self.assertIn("180 V", ws["L5"].value)
+        self.assertEqual(ws["F6"].value, 0.00013)
+        self.assertEqual(ws["H6"].value, 0)
+        self.assertEqual(ws["N6"].value, 1100)
+        self.assertIn("假定", ws["L6"].value)
+        self.assertEqual(ws["O7"].value, 0.12)
+        self.assertIsNone(ws["F7"].value)
+        self.assertTrue(ws.auto_filter.ref)
+
+    def test_skipped_rows_are_separate_from_pickups(self):
+        stream = BytesIO()
+        setting_sheet.setting_sheet(dict(settings=[], skipped=[dict(id="Q", reason="停运")],
+                                     skipped_stages=[dict(id="P", stage="Ⅲ段", reason="无负荷电流")]), stream)
+        book = load_workbook(stream)
+        self.assertEqual(book.active.max_row, 1)
+        self.assertEqual(book["未整定"]["D3"].value, "无负荷电流")
