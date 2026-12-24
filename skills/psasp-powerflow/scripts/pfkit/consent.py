@@ -162,12 +162,36 @@ def _publish(folder, key):
         pending.unlink(missing_ok=True)
 
 
+def _take(folder, key):
+    """Atomically remove a matching receipt and disarm it, even on a new review."""
+    pending = folder / (key + ".json")
+    claim = folder / (secrets.token_hex(16) + ".claim")
+    try:
+        os.replace(pending, claim)
+    except FileNotFoundError:
+        return None
+    try:
+        _private(claim)
+        record = load(claim)
+        check(isinstance(record, dict) and record.get("digest") == key, _MISSING)
+        witness = folder / (fingerprint(record) + ".armed")
+        _private(witness)
+        witness.unlink()
+        return record.get("issued")
+    except (ValueError, OSError) as exc:
+        raise Problem(_MISSING) from exc
+    finally:
+        claim.unlink(missing_ok=True)
+
+
 def approve(service, command, path=None, **params):
     """Terminal entry point only. Never register this function as an MCP tool."""
     check(_terminal(), "请本人从本机交互终端确认，拒绝管道或重定向")
     folder = _store(service)
     request = _request(service, command, path, **params)
     key = fingerprint(request)
+    # Cancelling or interrupting this prompt must not leave an older grant usable.
+    _take(folder, key)
     print("请核对本次求解的引擎、输入、配置和全部工况。运行可能占用许可证并写入工作区。")
     if command == "fieldtest" and request["options"]["capture"]:
         print("将尝试保存当前 PSASP 窗口截图。")
@@ -194,23 +218,6 @@ def consume(service, command, path=None, *, calibration=None, **params):
               "正在执行的配置与本次核对的文件不一致")
     key = fingerprint(request)
     folder = _store(service)
-    pending = folder / (key + ".json")
-    claim = folder / (secrets.token_hex(16) + ".claim")
-    try:
-        os.replace(pending, claim)
-    except FileNotFoundError as exc:
-        raise Problem(_MISSING) from exc
-    try:
-        _private(claim)
-        record = load(claim)
-        check(isinstance(record, dict) and record.get("digest") == key, _MISSING)
-        witness = folder / (fingerprint(record) + ".armed")
-        _private(witness)
-        witness.unlink()
-        issued = record.get("issued")
-        check(type(issued) in (int, float) and 0 <= time.time() - issued < TTL, _MISSING)
-    except (ValueError, OSError) as exc:
-        raise Problem(_MISSING) from exc
-    finally:
-        claim.unlink(missing_ok=True)
+    issued = _take(folder, key)
+    check(type(issued) in (int, float) and 0 <= time.time() - issued < TTL, _MISSING)
     return request
