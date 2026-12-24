@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from pathlib import Path
 from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
 
 from pfkit import VERSION
 from pfkit.common import check, verify, load

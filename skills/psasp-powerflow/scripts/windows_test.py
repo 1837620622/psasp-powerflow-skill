@@ -8,6 +8,9 @@ from pathlib import Path
 import sys
 import time
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from pfkit import VERSION, binding, consent, discovery, field
 from pfkit.common import check, inside, workspace_root
 from pfkit.fieldlog import Journal

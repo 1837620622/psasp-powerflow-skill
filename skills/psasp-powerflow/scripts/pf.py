@@ -6,6 +6,9 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from pfkit import VERSION
 from pfkit.common import load, unique
 from pfkit.service import ACTIONS, Service
