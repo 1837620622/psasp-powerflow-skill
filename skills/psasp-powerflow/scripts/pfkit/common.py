@@ -27,7 +27,10 @@ def check(ok, message):
 
 def number(x):
     check(not isinstance(x, bool), "数字字段不能是布尔值")
-    v = float(str(x).strip().replace("D", "E").replace("d", "e"))
+    try:
+        v = float(str(x).strip().replace("D", "E").replace("d", "e"))
+    except (ValueError, OverflowError) as exc:
+        raise Problem("无法识别数值，请检查日期、占位符、分隔符或单元格错误") from exc
     check(math.isfinite(v), "数值不是有限数")
     return v
 
