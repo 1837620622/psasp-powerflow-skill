@@ -1,0 +1,165 @@
+"""Offline bootstrap tests. Use synthetic assets and never launch an installer."""
+from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
+from io import BytesIO, StringIO
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.request import Request
+from zipfile import ZipFile, ZipInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import auto_install as bootstrap
+
+
+class ReleaseInstaller(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.target = self.root / "安装 包 !"
+        self.work = self.root / "独立 工作区"
+        self.work.mkdir()
+        (self.work / "作业").write_bytes(b"keep")
+        self.folder = f"psasp-powerflow-skill-v{bootstrap.VERSION}"
+        self.archive = self.root / (self.folder + ".zip")
+        self.sums = self.root / "SHA256SUMS.txt"
+        self.files = {name: b"synthetic" for name in (
+            "01-install.sh", "01-install.cmd", "02-test.cmd", "03-collect.cmd", "LICENSE",
+            "install.py", "selfcheck.py", "requirements.txt", "tools/bootstrap.ps1", "tools/clients.py",
+            "skills/psasp-powerflow/SKILL.md", "skills/psasp-powerflow/scripts/pf.py")}
+        self.version = "skills/psasp-powerflow/scripts/pfkit/__init__.py"
+        self.files[self.version] = f'VERSION = "{bootstrap.VERSION}"\n'.encode()
+        self.args = ["--from-dir", str(self.root), "--install-dir", str(self.target)]
+        env = patch.dict(os.environ, PSASP_WORKSPACE=str(self.work), PSASP_REGISTER_MCP="1",
+                         PSASP_WITH_POWSYBL="1", PSASP_ALLOW_UI="1")
+        env.start()
+        self.addCleanup(env.stop)
+        start = patch.object(bootstrap.subprocess, "run")
+        self.launch = start.start()
+        self.addCleanup(start.stop)
+        self.launch.return_value.returncode = 0
+
+    def pack(self, *extra):
+        with ZipFile(self.archive, "w") as archive:
+            for name, data in self.files.items():
+                archive.writestr(f"{self.folder}/{name}", data)
+            for name in extra:
+                archive.writestr(name, b"extra")
+        self.sums.write_text(sha256(self.archive.read_bytes()).hexdigest() + "  " + self.archive.name + "\n",
+                             encoding="ascii")
+
+    def invoke(self, args):
+        out = StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            code = bootstrap.main(args)
+        return code, out.getvalue()
+
+    def test_check_only_and_online_fixed_release(self):
+        self.pack()
+        self.assertEqual(self.invoke([*self.args, "--check-only"])[0], 0)
+        base = f"https://github.com/1837620622/psasp-powerflow-skill/releases/download/v{bootstrap.VERSION}/"
+        assets = {base + p.name: p.read_bytes() for p in (self.sums, self.archive)}
+        urls = []
+
+        def fetch(url, **kwargs):
+            urls.append(url)
+            return BytesIO(assets[url])
+
+        with patch.object(bootstrap, "_download", side_effect=fetch):
+            self.assertEqual(self.invoke(["--install-dir", str(self.target), "--check-only"])[0], 0)
+        self.assertCountEqual(urls, assets)
+        self.assertFalse(self.target.exists())
+        self.launch.assert_not_called()
+
+    def test_redirects_stay_on_https_release_assets(self):
+        handler = bootstrap._GitHubRedirect()
+        req = Request(bootstrap.BASE + bootstrap.ARCHIVE)
+        for url in ("http://github.com/example", "https://example.org/file",
+                    "https://github.com.example.org/file"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                handler.redirect_request(req, None, 302, "", {}, url)
+        target = "https://release-assets.githubusercontent.com/test"
+        self.assertEqual(handler.redirect_request(req, None, 302, "", {}, target).full_url, target)
+
+    def test_damaged_or_ambiguous_checksum(self):
+        self.pack()
+        good = self.sums.read_bytes()
+        for invalid in (b"", good * 2, good.replace(b".zip", b".txt"), b"0" * 64 + good[64:]):
+            self.sums.write_bytes(invalid)
+            self.assertEqual(self.invoke(self.args)[0], 1)
+        self.sums.write_bytes(good)
+        self.archive.write_bytes(self.archive.read_bytes() + b"x")
+        self.assertEqual(self.invoke(self.args)[0], 1)
+        self.launch.assert_not_called()
+        self.assertFalse(self.target.exists())
+
+    def test_unsafe_archive_and_invalid_release(self):
+        symlink = ZipInfo(self.folder + "/jump")
+        symlink.create_system = 3
+        symlink.external_attr = (stat.S_IFLNK | 0o777) << 16
+        for item in ("extra/file", "/absolute", symlink,
+                     *(self.folder + "/" + n for n in ("../escape", "type:stream", "folder/../file",
+                       "FILE\\bad", "CON.txt", "a./b", "INSTALL.PY", "install.py/extra", "tools"))):
+            with self.subTest(item=item):
+                self.pack(item)
+                self.assertEqual(self.invoke(self.args)[0], 1)
+        self.pack()
+        with patch.object(bootstrap, "MAX_EXPANDED", 10):
+            self.assertEqual(self.invoke(self.args)[0], 1)
+        self.files[self.version] = b'VERSION = "0.0.1"'
+        self.pack()
+        self.assertEqual(self.invoke(self.args)[0], 1)
+        del self.files["02-test.cmd"]
+        self.pack()
+        self.assertEqual(self.invoke(self.args)[0], 1)
+        self.launch.assert_not_called()
+        self.assertFalse(self.target.exists())
+
+    def test_install_preserves_workspace_and_never_enables_optional_features(self):
+        self.pack()
+        folder = self.target / self.folder
+        for _ in range(2):
+            code, out = self.invoke(self.args)
+            self.assertEqual(code, 0, out)
+            self.assertIn(str(folder), out)
+            args, kw = self.launch.call_args
+            self.assertEqual(Path(kw["cwd"]), folder)
+            self.assertEqual(args[0][-1], "01-install.cmd" if os.name == "nt" else "01-install.sh")
+            self.assertFalse(kw.get("shell"))
+            self.assertEqual(kw["env"]["PSASP_WORKSPACE"], str(self.work))
+            self.assertEqual(kw["env"]["PSASP_NONINTERACTIVE"], "1")
+            for key in ("PSASP_WITH_POWSYBL", "PSASP_REGISTER_MCP", "PSASP_ALLOW_UI"):
+                self.assertNotEqual(kw["env"].get(key), "1")
+        self.assertEqual(self.launch.call_count, 2)
+        self.assertEqual((self.work / "作业").read_bytes(), b"keep")
+        self.assertTrue((folder / "03-collect.cmd").is_file())
+        changed = folder / "install.py"
+        changed.write_bytes(b"private change")
+        self.assertEqual(self.invoke(self.args)[0], 1)
+        self.assertEqual(changed.read_bytes(), b"private change")
+        self.assertEqual(self.launch.call_count, 2)
+
+    def test_failed_install_and_workspace_overlap(self):
+        self.pack()
+        with patch.dict(os.environ, PSASP_WORKSPACE=str(self.target)):
+            self.assertEqual(self.invoke(self.args)[0], 1)
+        self.launch.assert_not_called()
+        self.launch.return_value.returncode = 9
+        code, out = self.invoke(self.args)
+        self.assertEqual(code, 1)
+        self.assertIn("9", out)
+
+    def test_linked_destination_is_refused(self):
+        self.pack()
+        try:
+            self.target.symlink_to(self.work, target_is_directory=True)
+        except OSError:
+            self.skipTest("This host cannot create a directory symlink")
+        self.assertEqual(self.invoke(self.args)[0], 1)
+        self.assertFalse((self.work / self.folder).exists())
+        self.launch.assert_not_called()
