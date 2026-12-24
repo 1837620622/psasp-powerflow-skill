@@ -8,7 +8,7 @@ from ..verification.sensitivity import judge
 def _double_fed(ctx, p):
     """Both ends stay energized with the line open: a source feeds each side."""
     line = ctx.lines[p["line"]]
-    for mode in ctx.mode_names:
+    for mode in ctx.modes_with([p["line"]]):
         m = dict(ctx.study.mode(mode))
         m["out"] = list(m["out"]) + [p["line"]]
         live = {b for g in islands(ctx.model, m) if g["energized"] for b in g["buses"]}

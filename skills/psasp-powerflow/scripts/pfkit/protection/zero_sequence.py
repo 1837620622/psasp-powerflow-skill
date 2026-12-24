@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..verification.sensitivity import judge
+from .context import NoAvailableFault
 from .overcurrent import scan_reach
 
 GROUND = ["1ph", "2phg"]
@@ -87,7 +88,7 @@ def setting(ctx, p, down):
         try:
             rem, _ = ctx.extreme(_i0(ctx, p), [ctx.along(q, 1.0)], GROUND, mode_kind="min",
                                  elements=[p["line"], q["line"]], label=f"{p['id']} 零序末段远后备 {q['id']}")
-        except ValueError:
+        except NoAvailableFault:
             continue
         checks.append(judge(f"远后备灵敏系数（{q['id']} 末端）", rem / i3, k.required("ksen_i3_remote"),
                             basis="相邻线路末端接地故障"))

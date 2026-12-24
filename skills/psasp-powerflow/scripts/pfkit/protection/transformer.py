@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..verification.sensitivity import judge
+from .context import NoAvailableFault
 
 
 def setting(ctx, p, down):
@@ -49,7 +50,7 @@ def setting(ctx, p, down):
                 rem, _ = ctx.extreme(lambda r: ctx.tr_side(tr, r, "hv"), [ctx.along(q, 1.0)], ["2ph"],
                                      mode_kind="min", elements=[tr["id"], q["line"]],
                                      label=f"{p['id']} 远后备 {q['id']}")
-            except ValueError:
+            except NoAvailableFault:
                 continue
             backup["checks"].append(judge(f"远后备灵敏系数（{q['id']}）", rem / iset,
                                           k.required("ksen_tbak_remote"), basis="低压侧出线末端两相短路"))

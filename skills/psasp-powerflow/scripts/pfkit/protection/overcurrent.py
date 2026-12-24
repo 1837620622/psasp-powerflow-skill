@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..verification.sensitivity import judge
+from .context import NoAvailableFault
 
 
 def _a(ka):
@@ -144,7 +145,7 @@ def stage3(ctx, p, down):
             remote, _ = ctx.extreme(lambda r: ctx.through(p, r), loc if isinstance(loc, list) else [loc], ["2ph"],
                                     mode_kind="min",
                                     elements=elements, label=f"{p['id']} Ⅲ段远后备 {label}")
-        except ValueError:
+        except NoAvailableFault:
             continue
         checks.append(judge(f"远后备灵敏系数（{label}）", remote / iset, k.required("ksen_i3_remote"),
                             basis="相邻元件末端最小两相短路"))
