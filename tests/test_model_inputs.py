@@ -181,3 +181,24 @@ class SheetInputs(unittest.TestCase):
         self.bus["B600"].border = Border(bottom=Side(style="thin"))
         self.book.save(self.path)
         self.assertEqual(len(load_model(self.path)["buses"]), 1)
+
+    def test_border_only_row_past_limit_must_not_hide_data(self):
+        self.bus["B60001"].border = Border(bottom=Side(style="thin"))
+        self.book.save(self.path)
+        self.assertEqual(len(load_model(self.path)["buses"]), 1)
+        for value in (115, "=115"):
+            self.bus["B60001"].value = value
+            self.book.save(self.path)
+            with self.assertRaisesRegex(Problem, "范围"):
+                load_model(self.path)
+
+    def test_literal_equals_note_is_not_an_executable_excel_formula(self):
+        self.bus["C1"] = "备注"
+        self.bus["C2"] = "=进线侧"
+        self.bus["C2"].data_type = "s"
+        self.book.save(self.path)
+        self.assertEqual(len(load_model(self.path)["buses"]), 1)
+        self.bus["C2"] = "=100+10"
+        self.book.save(self.path)
+        with self.assertRaisesRegex(Problem, "公式"):
+            load_model(self.path)

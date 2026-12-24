@@ -24,7 +24,7 @@ def _coordinates(part):
         element = tag.rsplit("}", 1)[-1]
         if element == "row":
             index = int(attrs.get("r", row + 1))
-            check(index > row, f"工作簿 {part} 行号重复或顺序错误")
+            check(row < index <= 1_048_576, f"工作簿 {part} 行号超出范围、重复或顺序错误")
             row, column = index, 0
         elif element == "c":
             check("s" not in attrs or attrs["s"].isdecimal(), f"工作簿 {part} 的样式索引无效")
@@ -37,6 +37,9 @@ def _coordinates(part):
             index = column_index_from_string(match[1])
             check(index > column, f"工作簿 {part} 单元格重复或顺序错误 {ref}")
             column = index
+        elif element in ("v", "f", "is"):
+            # Do not trust worksheet dimensions. Styles can extend beyond the data area.
+            check(row <= 60_000 and column <= 200, f"工作簿 {part} 数据范围过大")
 
     return start
 

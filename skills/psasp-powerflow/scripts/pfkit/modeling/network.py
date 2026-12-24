@@ -112,19 +112,28 @@ def _read_sheets(book):
     def rows(sheet):
         nonlocal cells
         # The stored range can omit real cells, including formulas.
+        notes = set()
+        header_seen = False
         sheet.reset_dimensions()
         for n, row in enumerate(sheet.iter_rows(), 1):
             cells += len(row)
-            check(n <= 60_000 and len(row) <= 200 and cells <= 3_000_000,
+            check(n <= 1_048_576 and len(row) <= 200 and cells <= 3_000_000,
                   f"工作表 {sheet.title} 或工作簿范围过大")
-            for cell in row:
+            if n > 60_000:
+                check(all(c.value is None and c.data_type != "f" for c in row), f"工作表 {sheet.title} 范围过大")
+                continue
+            if not header_seen and kind and any(_cell(c.value) is not None for c in row):
+                notes = {i for i, c in enumerate(row) if str(c.value).strip().casefold() in ("备注", "remark", "notes")}
+                header_seen = True
+            for i, cell in enumerate(row):
                 if getattr(cell, "has_style", False):
                     # Read-only cells defer style lookup until the number format is used.
                     try:
                         _ = cell.number_format
                     except IndexError as exc:
                         raise Problem(f"工作表 {sheet.title} 的 {cell.coordinate} 样式索引无效") from exc
-                if cell.data_type == "f" or (isinstance(cell.value, str) and cell.value.lstrip().startswith("=")):
+                if cell.data_type == "f" or (i not in notes and isinstance(cell.value, str)
+                                             and cell.value.lstrip().startswith("=")):
                     raise Problem(f"工作表 {sheet.title} 的 {cell.coordinate} 含公式，请先粘贴为值")
                 if cell.data_type == "e":
                     raise Problem(f"工作表 {sheet.title} 的 {cell.coordinate} 含错误值")
@@ -132,7 +141,7 @@ def _read_sheets(book):
 
     data = {}
     for sheet in book.worksheets:
-        check((sheet.max_row or 1) <= 60_000 and (sheet.max_column or 1) <= 200,
+        check((sheet.max_row or 1) <= 1_048_576 and (sheet.max_column or 1) <= 200,
               f"工作表 {sheet.title} 范围过大")
         kind = _kind(sheet.title)
         if kind:
