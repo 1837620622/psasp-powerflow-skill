@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 if __name__ == "__main__":
@@ -17,7 +18,7 @@ from mcp.client.stdio import stdio_client
 SCRIPTS = Path(__file__).resolve().parent / "skills" / "psasp-powerflow" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from pfkit import VERSION
-from pfkit.common import check
+from pfkit.common import check, inside
 from pfkit.service import ACTIONS, Service
 
 
@@ -42,6 +43,21 @@ async def smoke(root):
             return len(names)
 
 
+def _stage_example(svc, folder, name, record):
+    source = SCRIPTS.parent / "assets/options" / name
+    check(source.resolve(strict=True) == source and source.is_file(), "自检示例必须是包内文件")
+    contents = source.read_bytes()
+    relative = (folder / name).relative_to(svc.root).as_posix()
+    with inside(svc.root, relative, existing=False).open("xb") as output:
+        output.write(contents)
+
+    def run_example(label, command, **kwargs):
+        check(svc.resolve(relative).read_bytes() == contents, "自检示例文件发生变化")
+        return record(label, command, relative, **kwargs)
+
+    return run_example
+
+
 def run(args, report):
     svc = Service(args.root)
     process = subprocess.run([sys.executable, "-X", "utf8", str(SCRIPTS / "pf.py"), "doctor",
@@ -57,37 +73,29 @@ def run(args, report):
         check(svc.call("verify", data["run"])["ok"], f"Invalid manifest in {label}")
         return data
     if args.protection:
-        # Synthetic example only: model check, short circuit and every setting deliverable.
-        folder = svc.resolve(".") / "protection-smoke"
-        folder.mkdir(exist_ok=True)
-        target = folder / "grid-example.json"
-        if not target.exists():
-            target.write_bytes((SCRIPTS.parent / "assets/options/grid-example.json").read_bytes())
-        model = record("model", "model", "protection-smoke/grid-example.json", options={"write_cards": True})
-        check(model["ok"] and model["psasp_cards"]["lf_header"]["bus_count"] == 6, "示例模型检查未通过")
-        sc = record("shortcircuit", "shortcircuit", "protection-smoke/grid-example.json",
-                    options={"positions": [50], "voltages": False})
-        check(sc["fault_count"] > 0, "示例短路计算没有结果")
-        setting = record("setting", "setting", "protection-smoke/grid-example.json")
-        missing = [name for name in setting["files"] if not (svc.resolve(setting["run"]) / name).is_file()]
-        check(not missing and setting["setting_rows"], f"整定交付文件缺失 {missing}")
-        sim = record("simulate", "simulate", "protection-smoke/grid-example.json",
-                     options={"events": [{"location": "L1@50%", "type": "3ph"}]})
-        check(sim["ok"], "示例保护动作仿真无选择性")
-        report["protection_files"] = len(setting["files"])
-        # Second example: parallel lines with zero-sequence mutual and a three-winding transformer.
-        target = folder / "grid-mutual-3w-example.json"
-        if not target.exists():
-            target.write_bytes((SCRIPTS.parent / "assets/options/grid-mutual-3w-example.json").read_bytes())
-        model2 = record("model_mutual_3w", "model", "protection-smoke/grid-mutual-3w-example.json",
-                        options={"write_cards": True})
-        check(model2["ok"] and model2["counts"]["mutuals"] == 1 and model2["counts"]["transformers3"] == 1,
-              "互感与三绕组示例模型检查未通过")
-        setting2 = record("setting_mutual_3w", "setting", "protection-smoke/grid-mutual-3w-example.json")
-        check(setting2["cut_points"] and setting2["setting_rows"], "双回线示例未打开配合环路或没有定值")
-        sim2 = record("simulate_mutual_3w", "simulate", "protection-smoke/grid-mutual-3w-example.json",
-                      options={"events": [{"location": "L1@30%", "type": "2phg"}, {"location": "C10", "type": "3ph"}]})
-        check(sim2["ok"], "双回线示例保护动作仿真无选择性")
+        # Stage only packaged inputs. Keep the sealed runs outside the temporary directory.
+        with TemporaryDirectory(dir=svc.resolve("."), prefix="protection-smoke-") as folder:
+            radial = _stage_example(svc, Path(folder), "grid-example.json", record)
+            model = radial("model", "model", options={"write_cards": True})
+            check(model["ok"] and model["psasp_cards"]["lf_header"]["bus_count"] == 6, "示例模型检查未通过")
+            sc = radial("shortcircuit", "shortcircuit", options={"positions": [50], "voltages": False})
+            check(sc["fault_count"] > 0, "示例短路计算没有结果")
+            setting = radial("setting", "setting")
+            missing = [name for name in setting["files"] if not (svc.resolve(setting["run"]) / name).is_file()]
+            check(not missing and setting["setting_rows"], f"整定交付文件缺失 {missing}")
+            sim = radial("simulate", "simulate", options={"events": [{"location": "L1@50%", "type": "3ph"}]})
+            check(sim["ok"], "示例保护动作仿真无选择性")
+            report["protection_files"] = len(setting["files"])
+
+            mutual = _stage_example(svc, Path(folder), "grid-mutual-3w-example.json", record)
+            model2 = mutual("model_mutual_3w", "model", options={"write_cards": True})
+            check(model2["ok"] and model2["counts"]["mutuals"] == 1 and model2["counts"]["transformers3"] == 1,
+                  "互感与三绕组示例模型检查未通过")
+            setting2 = mutual("setting_mutual_3w", "setting")
+            check(setting2["cut_points"] and setting2["setting_rows"], "双回线示例未打开配合环路或没有定值")
+            sim2 = mutual("simulate_mutual_3w", "simulate",
+                          options={"events": [{"location": "L1@30%", "type": "2phg"}, {"location": "C10", "type": "3ph"}]})
+            check(sim2["ok"], "双回线示例保护动作仿真无选择性")
     if args.capture:
         print("请在 5 秒内切回已核对的 PSASP 窗口。", file=sys.stderr, flush=True)
         time.sleep(5)
