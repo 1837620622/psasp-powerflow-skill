@@ -203,7 +203,7 @@ class RelaySelectivity(unittest.TestCase):
                         "P2": {kind: dict(name=kind, stages=[dict(_stage(first, 0), range_min=.5, range_max=.6),
                                                             _stage(second)])}}
 
-                def checked():
+                def checked(rows=rows):
                     return next(r["ok"] for r in selectivity.check(ctx, rows) if r["item"] == "Ⅱ段时间级差")
 
                 self.assertFalse(checked())
