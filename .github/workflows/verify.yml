@@ -62,6 +62,7 @@ jobs:
           test -f "$PSASP_WORKSPACE/client-configs/cursor-mcp.json"
           test -f "$HOME/.claude/skills/psasp-powerflow/SKILL.md"
           "$XDG_DATA_HOME/psasp-powerflow/venv/bin/python" "$HOME/.agents/skills/psasp-powerflow/scripts/pf.py" doctor --root "$PSASP_WORKSPACE"
+          python -I -B -X utf8 "$HOME/.agents/skills/psasp-powerflow/scripts/cc_switch.py"
       - name: Check PowerShell syntax
         if: runner.os == 'Windows'
         shell: pwsh
