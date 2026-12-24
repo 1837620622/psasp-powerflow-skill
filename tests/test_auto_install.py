@@ -279,3 +279,14 @@ class ReleaseInstaller(unittest.TestCase):
         with online:
             self.assertEqual(self.invoke(["--update"])[0], 1)
         self.launch.assert_not_called()
+
+    def test_updater_does_not_claim_failed_or_incomplete_install_is_current(self):
+        for version in (bootstrap.VERSION, None):
+            self.installed(version, ok=False)
+            _, online = self.online_release(bootstrap.VERSION)
+            with online, self.subTest(version=version):
+                code, msg = self.invoke(["--check-update"])
+                self.assertEqual(code, 1)
+                self.assertIn("install-check.json", msg)
+                self.assertEqual(self.urls, [])
+        self.launch.assert_not_called()
