@@ -117,3 +117,5 @@ python scripts/collect_drawings.py --root "$HOME/PSASP-Work" --drawings flow-pai
 需要收图时，把上面命令的 --check-only 换成 --format bmp 或 --format emf。收到就绪提示后，依次选中两套作业并核对潮流显示。使用 PSASP 的“文件 → 图形导出”分别保存到提示的两个新路径。若安装版本的菜单或格式不同，以本机帮助为准。按提示保存原文件，保留原有扩展名。
 
 收图程序不启动界面，不绘图。缺图、同一文件改名重复提交或收图期间作业变化都会提示异常。接收成功只证明文件收齐且通过基本检查，producer_verified 和 ready_for_delivery 仍为 false。交付前须核对软件来源、工况、数值、箭头及可读性。
+
+软件只能导出 BMP 且需要 PNG 时，使用 --format bmp --png-copy。工具在本轮收图目录单独保存 PNG 副本，重新解码比对宽高及每个像素，记录原件与副本摘要。原件、封存目录和索引不变。转换不证明文件来源，仍须在 PSASP 核实。
