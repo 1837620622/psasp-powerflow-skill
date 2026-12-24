@@ -227,6 +227,10 @@ def server(root, *, profile=None, only=None):
         check(meta["action"] in ("capture", "desktop", "export", "observe", "act", "fieldtest") and meta["version"] == VERSION,
               "只能读取本版截图或 PNG 导出")
         if meta["action"] == "fieldtest":
+            check(meta["source"] == "psasp-field" and "support.json" in meta["files"],
+                  "该实机记录缺少截图回执")
+            receipt = load(svc.resolve(location.relative_to(svc.root) / "support.json"))
+            check(receipt.get("screenshot") is True, "本轮截图或窗口身份核验失败，不能返回残留图片")
             names = tuple("after/" + n for n in names)
         path = next((svc.resolve(location.relative_to(svc.root) / n) for n in names
                      if n in meta["files"]), None)
