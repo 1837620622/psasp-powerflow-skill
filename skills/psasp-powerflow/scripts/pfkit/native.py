@@ -40,9 +40,50 @@ FIELD_INDEX = {
 _NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[DdEe][+-]?\d+)?")
 _FAIL = re.compile(
     r"不收敛|未收敛|不成功|计算失败|计算发散|未通过校验|"
-    r"\b(?:failed to converge|not converged|no convergence|diverged)\b",
+    r"\b(?:failed to converge|did not converge|not converged|no convergence|diverged)\b",
     re.IGNORECASE,
 )
+
+
+# Recognize complete result lines, never a case name, input topology or an
+# unverified numeric failure code. A generic Problem always stops the batch.
+_NOT_CONVERGED = re.compile(
+    r"(?:(?:交流)?(?:潮流)?(?:计算|迭代)?(?:不收敛|未收敛|发散)|"
+    r"(?:(?:power|load) flow )?(?:failed to converge|did not converge|not converged|"
+    r"no convergence|diverged))[。.!！]?", re.IGNORECASE)
+_ISLANDED = re.compile(
+    r"(?:(?:电力系统|系统|电网|网络)?(?:发生|已)?解列|(?:系统|电网|网络)?出现孤岛|"
+    r"(?:(?:system|network|grid) (?:is )?)?islanded|islanding detected)[。.!！]?", re.IGNORECASE)
+# Embedded failure text can invalidate a success flag, but it cannot
+# establish a recoverable outcome (only a complete native line can do that).
+_ISLAND_HINT = re.compile(
+    r"(?:系统|电网|网络)(?:发生|已)?解列|出现孤岛|\b(?:islanded|islanding detected)\b",
+    re.IGNORECASE)
+_SUCCESS = re.compile(
+    r"(?:(?:交流)?(?:潮流)?(?:计算|迭代)?(?:收敛|成功)|"
+    r"(?:(?:power|load) flow )?(?:converged|successful))[。.!！]?", re.IGNORECASE)
+_LICENSE_FAILURE = re.compile(
+    r"未授权|(?:许可|授权|加密狗).{0,24}(?:失效|过期|错误|无效|失败|不存在|不足)|"
+    r"(?:无效|缺少|未找到).{0,16}(?:许可|授权|加密狗)|"
+    r"(?:licen[cs]e|dongle).{0,32}(?:expired|invalid|unavailable|error|failed|denied|not found)|"
+    r"(?:no|missing|invalid|expired)[ _-]+(?:licen[cs]e|dongle)", re.IGNORECASE)
+_FATAL = re.compile(
+    r"许可|授权|加密狗|超时|错误|异常|失败|中止|未通过校验|"
+    r"\b(?:licen[cs]e|dongle|timeout|timed out|abort(?:ed)?|fatal|error|denied|"
+    r"invalid|failed|failure)\b", re.IGNORECASE)
+
+
+_LICENSE_OK = re.compile(
+    r"(?:(?:授权|许可(?:证)?)(?:验证)?(?:成功|有效|正常)|"
+    r"licen[cs]e(?: check)? (?:ok|valid|granted|passed))[。.!！]?", re.IGNORECASE)
+
+
+class NotConverged(Problem):
+    status = "NOT_CONVERGED"
+
+
+class Islanded(Problem):
+    status = "ISLANDED"
 
 
 def _snapshot(folder, only_inputs=False):
@@ -192,6 +233,14 @@ def _iterations(log):
     return trace
 
 
+def _solver_clock(rows):
+    if len(rows) > 1 and len(rows[1]) >= 2:
+        clock = "".join(rows[1][:2])
+        if re.fullmatch(r"\d{14}", clock):
+            return datetime.strptime(clock, "%Y%m%d%H%M%S")
+    return None
+
+
 def _diagnose(data, files, max_age_h=168, *, age_as_warning=False):
     problems, notes = [], []
     output = dict(files=files, issues=problems, warnings=notes, input_hash=_input_hash(files),
@@ -245,18 +294,20 @@ def _diagnose(data, files, max_age_h=168, *, age_as_warning=False):
         status = [s for s in first[0] if s] if first else []
         if status != ["1", "0"] or first[0][:2] != ["1", "0"]:
             problems.append("LF.CAL 首行不是已支持的成功标志 1,0")
-        if len(first) > 1 and len(first[1]) >= 2:
-            clock = "".join(first[1][:2])
-            if re.fullmatch(r"\d{14}", clock):
-                local = datetime.strptime(clock, "%Y%m%d%H%M%S")
-                output["solver_local_time"] = local.isoformat()
-                if abs(local.timestamp() - files["LF.CAL"]["mtime_ns"] / 1e9) > 27 * 3600:
-                    problems.append("LF.CAL 内部日期与文件时间矛盾")
-    for k in ("LFCAL.LIS", "LFREPORT.LIS"):
+        local = _solver_clock(first)
+        if local:
+            output["solver_local_time"] = local.isoformat()
+            if abs(local.timestamp() - files["LF.CAL"]["mtime_ns"] / 1e9) > 27 * 3600:
+                problems.append("LF.CAL 内部日期与文件时间矛盾")
+    for k in ("LF.CAL", "LFCAL.LIS", "LFREPORT.LIS"):
         if not data.get(k):
             continue
         log = _decode(data[k])[0]
-        if _FAIL.search(log):
+        if _LICENSE_FAILURE.search(log):
+            problems.append(f"{k} 声明许可异常，请核对本机授权")
+        if _ISLAND_HINT.search(log) or any(_ISLANDED.fullmatch(line.strip()) for line in log.splitlines()):
+            problems.append(f"{k} 声明解列，需核对作业")
+        if _FAIL.search(log) or any(_NOT_CONVERGED.fullmatch(line.strip()) for line in log.splitlines()):
             problems.append(f"{k} 声明计算失败或未收敛")
         if k == "LFCAL.LIS":
             trace = output["trace"] = _iterations(log)
@@ -420,7 +471,10 @@ def _card_loss(tokens, j_sign, pscale, key):
 def read_result(folder: Path, profile: dict) -> dict:
     """Parse a consistent snapshot. Never assume missing records are zero."""
     _check_profile(profile)
-    data, files = _snapshot(folder)
+    return _read_result(*_snapshot(folder), profile)
+
+
+def _read_result(data, files, profile):
     state = _diagnose(data, files, number(profile.get("max_age_hours", 168)))
     check(state["ok"], " | ".join(state["issues"]))
     case = state["case"]
@@ -533,7 +587,10 @@ def run_native(folder: Path, dest: Path, profile: dict, timeout: int = 120) -> d
 
 def read_raw(folder):
     """Read unscaled AC results only. Do not assume units, angle or the J-end convention."""
-    data, files = _snapshot(folder)
+    return _read_raw(*_snapshot(folder))
+
+
+def _read_raw(data, files):
     state = _diagnose(data, files)
     check(state["ok"], " | ".join(state["issues"]))
     check(state["trace"], "没有可识别的 LFCAL.LIS 迭代记录")
@@ -553,6 +610,61 @@ def run_unscaled(folder, dest, expected_hash, timeout=120):
     """First use without a calibrated profile. This never creates a normalized result."""
     check(isinstance(expected_hash, str) and len(expected_hash) == 64, "缺少原始输入指纹")
     return _execute(folder, dest, None, timeout, expected_hash)
+
+
+def _run_signal(name, text):
+    if _NOT_CONVERGED.fullmatch(text):
+        return NotConverged
+    if _ISLANDED.fullmatch(text):
+        return Islanded
+    check(not (_FAIL.search(text) or _ISLAND_HINT.search(text)), f"{name} 含未核实的求解异常")
+    check(not (_FATAL.search(text) or _LICENSE_FAILURE.search(text)) or _LICENSE_OK.fullmatch(text),
+          f"{name} 含运行异常或未核实的许可信息，请检查现场")
+    return None
+
+
+def _check_run_reports(data, files, out, err):
+    """Only a fresh, unambiguous native report permits a batch to continue."""
+    signals = {}
+    success = False
+    for name in ("LFCAL.LIS", "LFREPORT.LIS", "LF.CAL"):
+        for line in _decode(data.get(name, b""))[0].splitlines():
+            text = line.strip()
+            success = success or bool(_SUCCESS.fullmatch(text))
+            signal = _run_signal(name, text)
+            if signal:
+                signals[signal] = f"{name} {text}"
+    # Console messages may invalidate a report, but cannot establish a
+    # recoverable outcome. Read the original descriptors, never reopen paths.
+    for stream in (out, err):
+        stream.seek(0)
+        blob = stream.read(MAX_FILE + 1)
+        check(len(blob) <= MAX_FILE, "原生程序日志超过读取上限")
+        text = _decode(blob)[0]
+        for line in text.splitlines():
+            success = success or bool(_SUCCESS.fullmatch(line.strip()))
+            signal = _run_signal("原生程序日志", line.strip())
+            check(not signal or signal in signals, "原生程序日志与结果报告不一致")
+        if signals and stream is err:
+            check(not text.strip(), "原生程序同时写入错误日志，无法判明失败原因")
+    if not signals:
+        return
+    check(not success and len(signals) == 1, "原生报告状态冲突，暂停批量计算")
+    if _has_text(data.get("LF.CAL")):
+        rows = _rows(data, "LF.CAL")
+        check(rows[0][:2] == ["0", "0"] and not any(rows[0][2:]),
+              "LF.CAL 与求解失败原因冲突或状态未知")
+        local = _solver_clock(rows)
+        if local:
+            check(abs(local.timestamp() - files["LF.CAL"]["mtime_ns"] / 1e9) <= 27 * 3600,
+                  "LF.CAL 内部日期与文件时间矛盾")
+    latest = max(v["mtime_ns"] for k, v in files.items() if k in INPUTS)
+    now = time.time_ns()
+    check(all(latest <= v["mtime_ns"] <= now + 60 * 10**9
+              for k, v in files.items() if k in RESULTS and v["bytes"]),
+          "求解失败报告时间与输入或系统时钟不符")
+    kind, detail = next(iter(signals.items()))
+    raise kind(detail)
 
 
 def _execute(folder, dest, profile, timeout, expected_hash):
@@ -576,19 +688,21 @@ def _execute(folder, dest, profile, timeout, expected_hash):
         log["engine_file_version"] = _version(exe)
     try:
         started_ns = time.time_ns()
-        with (work / "stdout.log").open("xb") as out, (work / "stderr.log").open("xb") as err:
+        with (work / "stdout.log").open("x+b") as out, (work / "stderr.log").open("x+b") as err:
             proc = subprocess.run([str(exe)], cwd=work, stdin=subprocess.DEVNULL,
                                   stdout=out, stderr=err, timeout=timeout, check=False,
                                   shell=False)
-        log["exit_code"] = proc.returncode
-        log["exit_hex"] = f"0x{proc.returncode & 0xFFFFFFFF:08X}"
-        check(proc.returncode == 0, f"原生程序返回 {proc.returncode}，请核查工作目录日志")
-        result = read_raw(work) if profile is None else read_result(work, profile)
-        current = result["evidence"]["files"]
-        check(log["input_hash"] == result["input_hash"], "运行中输入发生变化，结果不予采信")
-        check(all(v["mtime_ns"] >= started_ns - 2_000_000_000
-                  for k, v in current.items() if k in RESULTS and v["bytes"]),
-              "检测到早于本次计算的缓存结果")
+            log["exit_code"] = proc.returncode
+            log["exit_hex"] = f"0x{proc.returncode & 0xFFFFFFFF:08X}"
+            check(proc.returncode == 0, f"原生程序返回 {proc.returncode}，请核查工作目录日志")
+            data, current = _snapshot(work)
+            check(log["input_hash"] == _input_hash(current) == _input_hash(_source(folder)[1]),
+                  "运行中输入发生变化，结果不予采信")
+            check(all(v["mtime_ns"] >= started_ns - 2_000_000_000
+                      for k, v in current.items() if k in RESULTS and v["bytes"]),
+                  "检测到早于本次计算的缓存结果")
+            _check_run_reports(data, current, out, err)
+        result = _read_raw(data, current) if profile is None else _read_result(data, current, profile)
         log["ok"] = True
         result["source"] = "psasp-native" if profile is not None else "psasp-native-unscaled"
         result["evidence"]["engine_sha256"] = log["engine_sha256"]
