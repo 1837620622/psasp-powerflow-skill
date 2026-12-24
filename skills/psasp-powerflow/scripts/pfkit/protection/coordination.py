@@ -149,6 +149,7 @@ def run(model, options=None):
                  for b in (r.get(k) for k in ("overcurrent", "zero_sequence", "distance")) if b
                  for rev in b.get("revisions", [])]
     failed = [c for c in checks if not c["ok"]] + [c for c in coord if not c["ok"]]
+    findings = sensitivity.findings(ctx, failed)
     checked = sum(c["required"] != "参考" for c in checks) + sum(c["item"] != "不配合点" for c in coord)
     incomplete = []
     for entry in ordered:
@@ -162,6 +163,7 @@ def run(model, options=None):
     return dict(source="setting-python", settings=ordered, skipped=skipped, checks=checks, coordination=coord,
                 curves=selectivity.curves(ctx, {pid: results[pid] for pid in chosen}),
                 revisions=revisions, failed=failed, checked_count=checked, skipped_stages=incomplete,
+                findings=findings, finding_count=len(findings), duplicate_count=len(failed) - len(findings),
                 ok=checked > 0 and not (failed or skipped or incomplete), coefficients=coeffs.table(),
                 notice=coeffs.notice, trace=ctx.trace, modes=ctx.mode_names, cut_points=ctx.cut_notes,
                 sequential=ctx.sequential,

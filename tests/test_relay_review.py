@@ -111,3 +111,61 @@ class ProtectionSelection(unittest.TestCase):
                                        0.876460099, places=7)
                 if selection:
                     self.assertEqual(list(result), selection)
+
+
+class FailureEvidence(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.radial, cls.mutual = [coordination.run(normalize(example(name)))
+                                 for name in ("grid-example", "grid-mutual-3w-example")]
+
+    def test_full_precision_and_conservative_boundary(self):
+        from pfkit.verification.sensitivity import judge
+        just_below = judge("灵敏系数", 1.39999999, 1.4)
+        self.assertFalse(just_below["ok"])
+        self.assertLess(just_below["actual"], just_below["threshold"])
+        self.assertLess(just_below["margin"], 0)
+        self.assertLess(judge("小于等于", 1.0001, 1, higher=False)["margin"], 0)
+
+    def test_only_the_same_phase_reach_is_counted_once(self):
+        for result, count, unique in ((self.radial, 6, 4), (self.mutual, 12, 11)):
+            self.assertFalse(result["ok"])
+            self.assertEqual(len(result["failed"]), count)
+            self.assertEqual(result["finding_count"], unique)
+            self.assertEqual(result["duplicate_count"], count - unique)
+            indices = [i for f in result["findings"] for i in f["records"]]
+            self.assertEqual(sorted(indices), list(range(1, count + 1)))
+            for f in result["findings"]:
+                self.assertEqual(len(f["records"]), 2 if f["key"] == "I1" else 1)
+
+    def test_independent_ohmic_reference_currents(self):
+        def check(result, expected):
+            actual = {(f["protection"], f["key"]): f for f in result["findings"]}
+            self.assertEqual(set(actual), set(expected))
+            for key, (current, pickup) in expected.items():
+                with self.subTest(key=key):
+                    row = actual[key]
+                    self.assertAlmostEqual(row["measured_ka"], current, places=6)
+                    self.assertAlmostEqual(row["iset_ka"], pickup, places=6)
+                    self.assertLess(row["margin"], 0)
+                    if key[1] in ("I1", "I01"):
+                        self.assertEqual(row["actual"], 0)
+                        self.assertLess(current, pickup)
+                        self.assertEqual(row["sample_fraction"], 0.001)
+                    else:
+                        self.assertAlmostEqual(row["actual"], current / pickup, places=6)
+            return actual
+
+        check(self.radial, {("P1", "I02"): (1.423751843, 1.093551913),
+                            ("P2", "I1"): (2.716453272, 3.051638848), ("P3", "I1"): (2.716611568, 3.180544625),
+                            ("P2", "I2"): (1.890524991, 1.378902508)})
+        values = {("P3", "I1"): (3.398524181, 4.08702162), ("P3", "I2"): (2.095394766, 1.779335593),
+                  ("P1B", "I01"): (1.069847304, 2.062823610)}
+        for pid in ("P1", "P2"):
+            values[pid, "I2"] = (2.249293717, 1.957269153)
+            values[pid + "B", "I2"] = (1.815834444, 2.152996068)
+            values[pid + "B", "I02"] = (0.322783898, 0.876460099)
+            values[pid + "B", "I03"] = (0.322783898, 0.3)
+        rows = check(self.mutual, values)
+        self.assertTrue(rows["P1B", "I2"]["where"]["sequential"])
+        self.assertEqual(rows["P2B", "I02"]["where"]["type"], "2phg")

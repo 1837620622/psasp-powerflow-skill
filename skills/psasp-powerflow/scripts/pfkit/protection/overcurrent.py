@@ -72,7 +72,7 @@ def stage1(ctx, p):
     lmin, mode_min = scan_reach(ctx, p, iset, "2ph", "min")
     lmax, mode_max = scan_reach(ctx, p, iset, "3ph", "max")
     need = k.required("i1_min_range")
-    checks = [judge("最小保护范围", lmin, need, unit="", higher=True, basis="Ⅰ段最小保护范围不小于线路全长的 15%"),
+    checks = [judge("最小保护范围", lmin, need, unit="", higher=True, basis=f"Ⅰ段最小保护范围不小于线路全长的 {need:.6g} 倍"),
               dict(name="最大保护范围", value=round(lmax, 3), required="<1.0", ok=lmax < 1.0,
                    basis="Ⅰ段不得伸出本线路")]
     return dict(stage="Ⅰ段", key="I1", iset_ka=iset, iset_a=_a(iset), iset_sec_a=_sec(ctx, p, iset),
@@ -197,7 +197,7 @@ def stage3(ctx, p, down):
                             basis="相邻元件末端最小两相短路"))
     return dict(stage="Ⅲ段", key="I3", iset_ka=iset, iset_a=_a(iset), iset_sec_a=_sec(ctx, p, iset), t_s=t,
                 formula="Iset3 = Krel3 × Kss / Kre × IL.max", values=dict(Krel3=k["krel_i3"], Kss=k["kss"],
-                                                                          Kre=k["kre"], IL_max_a=il),
+                                                                          Kre=k["kre"], IL_max_a=il, Ik2_min_ka=near),
                 where=w_near, checks=checks), None
 
 
@@ -219,19 +219,3 @@ def setting(ctx, p, down):
     ok = all(c["ok"] for s in stages for c in s.get("checks", []))
     return dict(type="overcurrent", name="三段式电流保护", stages=stages, revisions=revisions,
                 suggestions=suggestions, ok=ok)
-
-
-def remote_reach(ctx, p, q, iset_ka, quantity="imax_ka", ftype="3ph"):
-    """Fraction of downstream line q over which relay p still picks up (max over modes)."""
-    step = max(ctx.scan_step, 0.1)
-    fracs = [round(i * step, 6) for i in range(1, int(round(1 / step)) + 1)]
-    best = 0.0
-    for mode in ctx.modes_with([p["line"], q["line"]]):
-        reach = 0.0
-        for f in fracs:
-            if ctx.through(p, ctx.fault(mode, ctx.along(q, f), ftype), quantity) >= iset_ka:
-                reach = f
-            else:
-                break
-        best = max(best, reach)
-    return best
