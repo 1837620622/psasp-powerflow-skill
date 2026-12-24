@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from . import audit, native, operations, protocol
+from .scratch import child_environment
 from .common import Problem, check, load, save, table, workspace_root
 from .fieldlog import Journal
 from .probe import probe
@@ -102,10 +103,11 @@ def checked_raw(dest, result):
 
 def _window(options, directory):
     # Bound the waiting time even when PrintWindow is blocked by a vendor dialog.
-    process = subprocess.run([sys.executable, "-X", "utf8", str(BASE / "field_window.py"),
-                              str(directory), json.dumps(options)],
-                             cwd=BASE, timeout=25, stdin=subprocess.DEVNULL,
-                             capture_output=True, shell=False)
+    with child_environment(directory) as env:
+        process = subprocess.run([sys.executable, "-X", "utf8", str(BASE / "field_window.py"),
+                                  str(directory), json.dumps(options)],
+                                 cwd=BASE, timeout=25, stdin=subprocess.DEVNULL,
+                                 capture_output=True, env=env, shell=False)
     if process.returncode:
         raise Problem(process.stderr.decode("utf-8", errors="replace")[-600:] or "窗口取图失败")
     return json.loads(process.stdout)
