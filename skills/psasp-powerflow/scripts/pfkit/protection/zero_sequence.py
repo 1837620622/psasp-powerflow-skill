@@ -101,7 +101,7 @@ def setting(ctx, p, down):
             continue
         checks.append(judge(f"远后备灵敏系数（{q['id']} 末端）", rem / i3, k.required("ksen_i3_remote"),
                             basis="相邻线路末端接地故障"))
-    s3 = dict(stage="零序Ⅲ段", key="I03", iset_ka=i3, t_s=t3,
+    s3 = dict(stage="零序Ⅲ段", key="I03", iset_ka=i3, t_s=t3, values=dict(I0_min_ka=imin), where=w_min,
               formula=f"I03 ≤ {k['i0_last_max_a']:g} A，且不大于 0.8×I02", basis="最末段按规程上限及灵敏度取值",
               checks=checks)
     stages = [s1, s2, s3]
