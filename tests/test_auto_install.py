@@ -109,7 +109,7 @@ class ReleaseInstaller(unittest.TestCase):
         symlink.external_attr = (stat.S_IFLNK | 0o777) << 16
         for item in ("extra/file", "/absolute", symlink,
                      *(self.folder + "/" + n for n in ("../escape", "type:stream", "folder/../file",
-                       "FILE\\bad", "CON.txt", "a./b", "INSTALL.PY", "install.py/extra", "tools"))):
+                       "FILE\\bad", "CON.txt", "a./b", "INSTALL.PY", "install.py/extra", "tools", "vendor.exe", "tools/extra.DLL"))):
             with self.subTest(item=item):
                 self.pack(item)
                 self.assertEqual(self.invoke(self.args)[0], 1)
@@ -192,4 +192,90 @@ class ReleaseInstaller(unittest.TestCase):
             self.skipTest("This host cannot create a directory symlink")
         self.assertEqual(self.invoke(self.args)[0], 1)
         self.assertFalse((self.work / self.folder).exists())
+        self.launch.assert_not_called()
+
+    def online_release(self, version):
+        base = "https://github.com/1837620622/psasp-powerflow-skill/releases/"
+        self.folder = f"psasp-powerflow-skill-v{version}"
+        self.archive = self.root / (self.folder + ".zip")
+        self.files[self.version] = f'VERSION = "{version}"\n'.encode()
+        self.pack()
+        self.api = "https://api.github.com/repos/1837620622/psasp-powerflow-skill/releases/latest"
+        self.urls = []
+        contents = {base + f"download/v{version}/" + p.name: p.read_bytes()
+                    for p in (self.archive, self.sums)}
+        release = dict(tag_name="v" + version, html_url=base + "tag/v" + version,
+                       draft=False, prerelease=False, assets=[
+                           dict(name=link.rsplit("/", 1)[1], browser_download_url=link, state="uploaded",
+                                digest="sha256:" + sha256(data).hexdigest()) for link, data in contents.items()])
+
+        def fetch(url):
+            self.urls.append(url)
+            if url == self.api:
+                return BytesIO(json.dumps(release).encode())
+            return BytesIO(contents[url])
+
+        return release, patch.object(bootstrap, "_download", side_effect=fetch)
+
+    def test_check_update_only_contacts_official_metadata(self):
+        _, online = self.online_release("42.12.0")
+        self.installed("42.9.0")
+        with online:
+            code, report = self.invoke(["--check-update"])
+        self.assertEqual(code, 0, report)
+        self.assertIn("42.9.0", report)
+        self.assertIn("42.12.0", report)
+        self.assertEqual(self.urls, [self.api])
+        self.launch.assert_not_called()
+
+    def test_updater_respects_newer_install_and_script_floor(self):
+        for remote, local in ((bootstrap.VERSION, "1.0.0"), ("1.1.0", "1.0.0"), ("42.9.0", "42.10.0")):
+            self.installed(local)
+            _, online = self.online_release(remote)
+            with self.subTest(version=remote), online:
+                code, report = self.invoke(["--update"])
+                self.assertEqual(code, 0, report)
+                self.assertEqual(self.urls, [self.api])
+        self.launch.assert_not_called()
+
+    def test_update_preserves_runtime_mode_and_uses_full_archive(self):
+        self.installed("42.9.0", mode="runtime-only")
+        _, online = self.online_release("42.10.0")
+        with online:
+            args = ["--update", "--install-dir", str(self.target)]
+            self.assertEqual(self.invoke([*args, "--check-only"])[0], 0)
+            self.assertFalse(self.target.exists())
+            self.launch.assert_not_called()
+            code, report = self.invoke(args)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(len(self.urls), 6)
+        self.assertEqual(self.launch.call_count, 1)
+        self.assertEqual(self.launch.call_args.kwargs["env"]["PSASP_RUNTIME_ONLY"], "1")
+        self.assertEqual(self.launch.call_args.kwargs["cwd"], self.target / self.folder)
+        self.assertTrue((self.target / self.folder / "02-test.cmd").exists())
+
+    def test_unknown_release_or_asset_is_never_treated_as_current(self):
+        for change in ({"tag_name": "v02.1.0"}, {"tag_name": "v2.1.0-rc1"}, {"tag_name": None},
+                       {"tag_name": "../bad"}, {"tag_name": "2.1.0"}, {"draft": True},
+                       {"prerelease": True}, {"html_url": "https://example.org/releases"},
+                       {"assets": []}, {"assets": [{"name": "setup.exe"}]}):
+            release, online = self.online_release(bootstrap.VERSION)
+            release.update(change)
+            with online, self.subTest(change=change):
+                self.assertEqual(self.invoke(["--check-update"])[0], 1)
+                self.assertEqual(self.urls, [self.api])
+        for change in ({"name": "install.exe"}, {"state": "new"},
+                       {"browser_download_url": "https://example.org/other.zip"}):
+            release, online = self.online_release("42.12.0")
+            release["assets"][0].update(change)
+            with online, self.subTest(change=change):
+                self.assertEqual(self.invoke(["--update"])[0], 1)
+                self.assertEqual(self.urls, [self.api])
+        self.launch.assert_not_called()
+
+    def test_update_rechecks_github_asset_digest(self):
+        release, online = self.online_release("42.12.0")
+        release["assets"][0]["digest"] = "sha256:" + "0" * 64
+        with online:
+            self.assertEqual(self.invoke(["--update"])[0], 1)
         self.launch.assert_not_called()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from hashlib import sha256
+from http.client import HTTPException
 from io import BytesIO
 import json
 import os
@@ -20,7 +21,9 @@ from zlib import error as ZipDataError
 VERSION = "2.1.0"
 FOLDER = f"psasp-powerflow-skill-v{VERSION}"
 ARCHIVE = FOLDER + ".zip"
-BASE = f"https://github.com/1837620622/psasp-powerflow-skill/releases/download/v{VERSION}/"
+RELEASES = "https://github.com/1837620622/psasp-powerflow-skill/releases"
+LATEST = "https://api.github.com/repos/1837620622/psasp-powerflow-skill/releases/latest"
+BASE = f"{RELEASES}/download/v{VERSION}/"
 MAX_ARCHIVE = 16_000_000
 MAX_EXPANDED = 32_000_000
 VERSION_FILE = "skills/psasp-powerflow/scripts/pfkit/__init__.py"
@@ -38,6 +41,7 @@ def require(condition, message):
 
 class _GitHubRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        require(req.full_url != LATEST, "拒绝将本仓库版本查询重定向到其他位置")
         parts = urlsplit(newurl)
         require(parts.scheme == "https" and parts.netloc in (
             "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"),
@@ -56,9 +60,9 @@ def _ordinary(path, *, directory=False):
             & stat.FILE_ATTRIBUTE_REPARSE_POINT, f"拒绝链接、重解析点或特殊文件 {path}")
 
 
-def _asset(source, name, limit):
+def _asset(source, name, limit, version, digests):
     if source is None:
-        stream = _download(BASE + name)
+        stream = _download(f"{RELEASES}/download/v{version}/{name}")
     else:
         path = source / name
         _ordinary(path)
@@ -66,10 +70,12 @@ def _asset(source, name, limit):
     with stream:
         data = stream.read(limit + 1)
     require(0 < len(data) <= limit, f"发布文件为空或超出大小限制 {name}")
+    if name in digests:
+        require(sha256(data).hexdigest() == digests[name], f"GitHub 资产摘要不一致 {name}")
     return data
 
 
-def _members(data):
+def _members(data, version=VERSION):
     """The release builder writes only regular files below one versioned root."""
     files, directories, sizes = {}, set(), 0
     with ZipFile(BytesIO(data)) as bundle:
@@ -79,7 +85,7 @@ def _members(data):
             path = info.orig_filename
             parts = path.split("/")
             require(path == info.filename and len(path) <= 220 and 2 <= len(parts) <= 16
-                    and parts[0] == FOLDER, "ZIP 目录与版本不符")
+                    and parts[0] == f"psasp-powerflow-skill-v{version}", "ZIP 目录与版本不符")
             for part in parts[1:]:
                 require(re.fullmatch(r"[a-zA-Z0-9_.-]+", part) and not part.endswith(".")
                         and not re.fullmatch(r"(con|prn|aux|nul|com[1-9]|lpt[1-9])",
@@ -93,6 +99,10 @@ def _members(data):
             require(info.file_size <= 8_000_000 and sizes <= MAX_EXPANDED
                     and info.file_size <= max(1, info.compress_size) * 200, "ZIP 解压大小或压缩比异常")
             name = "/".join(parts[1:])
+            require(name in {"LICENSE", ".gitattributes", ".gitignore"} or
+                    Path(name).suffix in {".cmd", ".sh", ".py", ".ps1", ".txt", ".md",
+                                          ".svg", ".json", ".yml", ".yaml"},
+                    "拒绝发行源码格式以外的文件")
             key = name.casefold()
             require(key not in files and key not in directories, "ZIP 文件重复或与目录冲突")
             for i in range(2, len(parts)):
@@ -100,25 +110,28 @@ def _members(data):
                 require(parent not in files, "ZIP 文件与目录冲突")
                 directories.add(parent)
             body = bundle.read(info)
-            require(len(body) == info.file_size, "ZIP 文件不完整")
+            require(len(body) == info.file_size and b"\0" not in body, "ZIP 文件不完整或包含二进制内容")
+            body.decode("utf-8")
             files[key] = (name, body)
     contents = dict(files.values())
     require(REQUIRED <= contents.keys(), "发布包缺少必需文件")
     versions = re.findall(r"""(?m)^VERSION\s*=\s*["']([^"']+)["']\s*$""",
                           contents[VERSION_FILE].decode("utf-8"))
-    require(versions == [VERSION], "发行包内部版本不一致")
+    require(versions == [version], "发行包内部版本不一致")
     return contents
 
 
-def verified_release(source):
-    sums = _asset(source, "SHA256SUMS.txt", 4096).decode("ascii")
-    expected = re.fullmatch(r"([a-fA-F0-9]{64})  " + re.escape(ARCHIVE) + r"(?:\r?\n)?", sums)
+def verified_release(source, version=VERSION, digests=None):
+    _version_key(version)
+    archive = f"psasp-powerflow-skill-v{version}.zip"
+    sums = _asset(source, "SHA256SUMS.txt", 4096, version, digests or {}).decode("ascii")
+    expected = re.fullmatch(r"([a-fA-F0-9]{64})  " + re.escape(archive) + r"(?:\r?\n)?", sums)
     require(expected, "SHA256SUMS.txt 必须只含对应发行包的校验值")
-    data = _asset(source, ARCHIVE, MAX_ARCHIVE)
+    data = _asset(source, archive, MAX_ARCHIVE, version, digests or {})
     actual = sha256(data).hexdigest()
     require(actual == expected.group(1).lower(), "ZIP 的 SHA-256 不一致")
-    result = _members(data)
-    print(f"校验通过 {ARCHIVE}  SHA-256 {actual}", flush=True)
+    result = _members(data, version)
+    print(f"校验通过 {archive}  SHA-256 {actual}", flush=True)
     return result
 
 
@@ -158,6 +171,37 @@ def local_state():
     return version, info["mode"] == "runtime-only"
 
 
+def latest_release():
+    with _download(LATEST) as stream:
+        data = stream.read(1_000_001)
+    require(len(data) <= 1_000_000, "版本信息超出读取上限")
+    release = json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
+    require(isinstance(release, dict) and release.get("draft") is False
+            and release.get("prerelease") is False, "未获得本仓库的正式发布信息")
+    tag = release.get("tag_name")
+    require(isinstance(tag, str) and tag.startswith("v"), "正式版标签缺失或格式无效")
+    version = tag[1:]
+    _version_key(version)
+    require(release.get("html_url") == f"{RELEASES}/tag/{tag}", "正式版标签与来源不匹配")
+    assets = release.get("assets")
+    require(isinstance(assets, list) and len(assets) == 2, "正式版资产清单异常")
+    required = {f"psasp-powerflow-skill-{tag}.zip", "SHA256SUMS.txt"}
+    digests = {}
+    for asset in assets:
+        require(isinstance(asset, dict) and asset.get("state") == "uploaded", "正式版资产尚未就绪")
+        name = asset.get("name")
+        require(isinstance(name, str) and name in required and
+                asset.get("browser_download_url") == f"{RELEASES}/download/{tag}/{name}",
+                "正式版资产名称或来源不匹配")
+        required.remove(name)
+        digest = asset.get("digest")
+        if digest is not None:
+            require(isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest),
+                    "正式版资产校验值格式无效")
+            digests[name] = digest[7:]
+    return version, digests
+
+
 def _reuse(folder, files):
     pending = [folder]
     found = set()
@@ -179,10 +223,11 @@ def _reuse(folder, files):
     require(found == files.keys(), "已有目录不完整，请指定不同的 --install-dir")
 
 
-def stage(root, files):
+def stage(root, files, version=VERSION):
     require(root.is_absolute() and root.parent != root and ".." not in root.parts
             and not str(root).startswith(("//", chr(92))), "请指定本地绝对安装目录")
-    folder = root / FOLDER
+    _version_key(version)
+    folder = root / f"psasp-powerflow-skill-v{version}"
     work = Path(os.getenv("PSASP_WORKSPACE") or Path.home() / "PSASP-Work")
     require(work.is_absolute() and not folder.resolve().is_relative_to(work.resolve())
             and not work.resolve().is_relative_to(folder.resolve()), "工作区和发行包目录不能重叠")
@@ -194,7 +239,7 @@ def stage(root, files):
         _reuse(folder, files)
         return folder
     with TemporaryDirectory(dir=root) as tmp:
-        unpacked = Path(tmp) / FOLDER
+        unpacked = Path(tmp) / folder.name
         for name, data in files.items():
             path = unpacked / name
             path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
@@ -226,18 +271,33 @@ def main(argv=None):
     parser.add_argument("--install-dir", type=Path, help="发行包保存目录，内部按版本分开")
     parser.add_argument("--check-only", action="store_true", help="只校验，不解压到磁盘，不启动安装")
     parser.add_argument("--runtime-only", action="store_true", help="仅准备运行环境和自检，技能由 CC Switch 管理")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--update", action="store_true", help="检查本仓库正式版并只升级到更高版本")
+    mode.add_argument("--check-update", action="store_true", help="只比较版本，不下载安装包")
     args = parser.parse_args(argv)
     try:
-        files = verified_release(args.from_dir)
+        version, digests = VERSION, {}
+        if args.update or args.check_update:
+            require(args.from_dir is None, "查询正式更新不能与 --from-dir 同用")
+            current, _ = local_state()
+            version, digests = latest_release()
+            print(f"本地版本下限 {current}，GitHub 正式版 {version}", flush=True)
+            if _version_key(version) <= _version_key(current):
+                print("没有更高的正式版本，保留现有安装。")
+                return 0
+            if args.check_update:
+                print("有可用更新。未下载安装包。")
+                return 0
+        files = verified_release(args.from_dir, version, digests)
         if not args.check_only:
             current, runtime_only = local_state()
-            require(_version_key(VERSION) >= _version_key(current), f"检测到更高版本 {current}，拒绝降级")
-            folder = stage(args.install_dir or default_root(), files)
+            require(_version_key(version) >= _version_key(current), f"检测到更高版本 {current}，拒绝降级")
+            folder = stage(args.install_dir or default_root(), files, version)
             print(f"发行包保存位置 {folder}", flush=True)
             install(folder, args.runtime_only or runtime_only)
-            print(f"安装完成，版本 {VERSION}。Windows 实机入口 {folder / '02-test.cmd'}")
+            print(f"安装完成，版本 {version}。Windows 实机入口 {folder / '02-test.cmd'}")
         return 0
-    except (OSError, ValueError, RuntimeError, KeyError, BadZipFile, ZipDataError, EOFError) as exc:
+    except (OSError, ValueError, RuntimeError, KeyError, HTTPException, BadZipFile, ZipDataError, EOFError) as exc:
         print(f"安装未完成。{exc}", file=sys.stderr)
         return 1
 
