@@ -78,6 +78,23 @@ def _current_row(pid, s, keys, rowmap, crow):
     return None, None, "未复算，缺少输入或配合段", s["iset_ka"]
 
 
+def _zone_two(stage, r, zl, rowmap, crow):
+    v = stage.get("values", {})
+    partner = stage.get("partner")
+    target = _partner_stage(stage, "Z1", "Z2")
+    kb = v.get("Kb_min")
+    formula = f"=D{r}*(E{r}+F{r}*G{r})"
+    if not partner and v.get("Ksen_required"):
+        return [v["Ksen_required"], zl, None, None, f"=D{r}*E{r}"]
+    if kb is not None:
+        if target == "LV" and v.get("Zt_ohm") is not None:
+            return [0.7, zl, kb, v["Zt_ohm"], formula]
+        # Legacy revisions retained the pre-revision Kb. Never use it for the new partner.
+        if (partner, target) in rowmap and (target == "Z1" or stage.get("partner_stage") == "Z2"):
+            return [f"={_ref(crow, 'krel_z2')}", zl, kb, f"=H{rowmap[partner, target]}", formula]
+    return [None, zl, None, None, stage["zset_ohm"]]
+
+
 def calculation_book(setting, path):
     book = new_book()
     ws = book.create_sheet(COEF)
@@ -128,10 +145,10 @@ def calculation_book(setting, path):
             basis = s.get("basis") or s.get("formula", "")
             if s["key"] == "Z1":
                 row = [f"={_ref(crow, 'krel_z1')}", zl_line, None, None, f"=D{r}*E{r}"]
-            elif s["key"] == "Z2" and s.get("partner") and s["values"].get("Kb_min") is not None \
-                    and (s["partner"], "Z1") in rowmap and "Ⅱ段配合" not in basis:
-                row = [f"={_ref(crow, 'krel_z2')}", zl_line, s["values"]["Kb_min"], f"=H{rowmap[(s['partner'], 'Z1')]}",
-                       f"=D{r}*(E{r}+F{r}*G{r})"]
+            elif s["key"] == "Z2":
+                row = _zone_two(s, r, zl_line, rowmap, crow)
+                if row[0] is None:
+                    basis += "（缺少配合输入，未复算）"
             elif s["key"] == "Z3":
                 v = s["values"]
                 row = [f"={_ref(crow, 'krel_z3')}*{_ref(crow, 'kss')}/{_ref(crow, 'kre')}", v["Zload_min_ohm"],
@@ -141,7 +158,7 @@ def calculation_book(setting, path):
                 row = [1, zl_line, None, s["zset_ohm"], f"=D{r}*G{r}"]
             sec = s.get("zset_sec_ohm")
             ws.append([e["id"], e.get("line"), s["stage"], *row, s["zset_ohm"],
-                       f"=ABS(H{r}-I{r})/MAX(ABS(I{r}),1E-9)",
+                       f"=ABS(H{r}-I{r})/MAX(ABS(I{r}),1E-9)" if row[0] is not None else None,
                        f"=H{r}*{sec / s['zset_ohm']:.9g}" if sec else None, s["t_s"], basis])
     finish(ws, {13: 46}, formula_columns=("D", "F", "G", "H", "J", "K"))
 
