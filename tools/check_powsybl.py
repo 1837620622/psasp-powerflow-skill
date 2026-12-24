@@ -9,8 +9,18 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "psasp-powerflow" / "scripts"))
-from pfkit.powsybl import run
+from pfkit import consent, powsybl
+from pfkit.service import Service
 from pfkit.common import check, digest, load, save, seal, verify
+
+
+def run(source, dest, options):
+    service = Service(Path("out").resolve())
+    path = source.resolve().relative_to(service.root).as_posix() if source else None
+    params = dict(engine="powsybl", options=options)
+    consent.approve(service, "bridge", path, **params)
+    consent.consume(service, "bridge", path, **params)
+    return powsybl.run(source, dest, options)
 
 
 def terminal_values(folder, levels=("VL4",)):

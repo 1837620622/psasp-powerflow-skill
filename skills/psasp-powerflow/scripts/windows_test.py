@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import sys
 import time
 
-from pfkit import VERSION, binding, discovery, field
-from pfkit.common import check, workspace_root
+from pfkit import VERSION, binding, consent, discovery, field
+from pfkit.common import check, inside, workspace_root
 from pfkit.fieldlog import Journal
 
 
@@ -75,6 +76,54 @@ def get_case(work, choice, args, quiet):
     return field.selected_folder(pick_dir("选择工程副本或作业的 Temp 文件夹"))
 
 
+@dataclass(frozen=True)
+class _Selection:
+    """Only the two files/locations explicitly picked in the interactive launcher."""
+    root: Path
+    job: Path
+    profile: Path | None
+
+    def resolve(self, path):
+        if path == self.job:
+            return workspace_root(self.job, create=False)
+        check(path == self.profile and self.profile is not None, "未选择此文件")
+        return inside(self.profile.parent, self.profile.name)
+
+
+def _authorization(work, folder, cfg, choice, record, args):
+    options = dict(timeout=args.timeout, hwnd=args.hwnd, capture=not args.no_capture)
+    if args.confirm:
+        from pfkit.service import Service
+        service = Service(work)
+        selected = Path(args.job or os.environ["PSASP_JOB"]).expanduser().absolute()
+        check(selected.is_relative_to(work) and (cfg is None or cfg.is_relative_to(work)),
+              "--confirm 仅消费工作区内已有授权，外部作业请改用交互模式")
+        path = selected.relative_to(work).as_posix()
+        profile = cfg.relative_to(work).as_posix() if cfg else None
+        check(field.selected_folder(service.resolve(path)) == folder, "所选作业已变化")
+        if profile:
+            check(service.resolve(profile) == cfg, "配置路径发生变化")
+    else:
+        service = _Selection(work, folder, cfg)
+        path, profile = folder, cfg
+        # Saving this binding is a separate side effect of the interactive launcher.
+        # A fieldtest approval issued by another client never authorizes that write.
+        options["remember_binding"] = record
+        print("同意后会保存上述程序路径和摘要用于后续识别。")
+        consent.approve(service, "fieldtest", path, profile=profile, options=options)
+
+    def authorize(input_hash, calibration):
+        check(binding.encode(choice, work) == record, "程序摘要已变化，请重新核对")
+        reviewed = consent.consume(service, "fieldtest", path, options=options,
+                                   profile=profile, calibration=calibration)
+        check(reviewed["job"] == str(folder) and reviewed["input_hash"] == input_hash,
+              "作业快照与授权时的输入指纹不一致")
+        if not args.confirm:
+            binding.remember(record)
+
+    return authorize
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("job", nargs="?")
@@ -84,7 +133,7 @@ def main():
     cli.add_argument("--timeout", type=int, default=120)
     cli.add_argument("--no-capture", action="store_true")
     cli.add_argument("--hwnd", type=int)
-    cli.add_argument("--confirm", action="store_true")
+    cli.add_argument("--confirm", action="store_true", help="仅消费已由 approve.py 确认的本次请求")
     cli.add_argument("--check-only", action="store_true")
     cli.add_argument("--rebind", action="store_true")
     args = cli.parse_args()
@@ -99,7 +148,7 @@ def main():
         j.safe["discovery_only"] = args.check_only
         if not args.rebind and not args.install_dir:
             binding.restore(work)
-        choice = installation(args, quiet or args.check_only)
+        choice = installation(args, quiet or args.check_only or args.confirm)
         j.local["installation"] = choice
         j.versions(choice)
         print("界面", choice["gui"], choice["gui_version"])
@@ -109,8 +158,13 @@ def main():
             j.safe["ok"] = True
         else:
             j.step("project")
-            folder = get_case(work, choice, args, quiet)
-            cfg = Path(args.profile).resolve(strict=True) if args.profile else work / "profile.json"
+            if args.confirm:
+                check(args.job or os.getenv("PSASP_JOB"), "--confirm 必须明确指定已授权的作业")
+            else:
+                check(not quiet and consent._terminal(),
+                      "请在本机交互终端确认，或先用 approve.py 授权后提供 --confirm")
+            folder = get_case(work, choice, args, quiet or args.confirm)
+            cfg = Path(args.profile).expanduser().absolute() if args.profile else work / "profile.json"
             if not args.profile and not cfg.exists():
                 cfg = None
             print("本次作业", folder)
@@ -120,20 +174,13 @@ def main():
             check(all(not Path(v["path"]).is_relative_to(folder) for v in record.values()),
                   "计算程序与作业须分开存放")
             print("本地程序摘要", record["engine"]["sha256"])
-            if not args.confirm:
-                check(not quiet, "未授权执行。静默运行需要明确提供 --confirm")
-                check(input("确认以上软件及作业，运行隔离潮流并保存程序位置？输入 Y 继续 > ").strip().casefold()
-                      in ("y", "yes"), "用户已取消")
-            else:
-                check(os.environ.get("PSASP_LF_EXE") and (args.job or os.getenv("PSASP_JOB")),
-                      "自动执行须先确认本机安装或配置 PSASP_LF_EXE，并明确指定作业")
             binding.activate(record)
-            binding.remember(record)
+            authorize = _authorization(work, folder, cfg, choice, record, args)
             if not args.no_capture and choice["gui"] and not quiet:
                 print("请切回已打开的目标 PSASP 图窗，保持可见。5 秒后只读截图，计算不会改写原工程。")
                 time.sleep(5)
             field.execute(j, folder, profile=cfg, timeout=args.timeout, hwnd=args.hwnd,
-                          capture_window=not args.no_capture)
+                          capture_window=not args.no_capture, before_execute=authorize)
     except (Exception, KeyboardInterrupt) as exc:
         j.note(exc)
     result = j.finish()

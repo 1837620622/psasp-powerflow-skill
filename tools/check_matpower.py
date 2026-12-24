@@ -66,6 +66,8 @@ def main():
     service = Service(work)
     prior = set((work / "runs").glob("*"))
     try:
+        from pfkit.consent import approve
+        approve(service, "bridge", "case9.m", engine="matpower")
         result = service.call("bridge", "case9.m", engine="matpower", confirm=True)
         report = inspect_result(service, result, source)
     except Exception:
