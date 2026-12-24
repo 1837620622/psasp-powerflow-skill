@@ -180,3 +180,12 @@ class TaskRouting(unittest.TestCase):
                                  {"native", "bridge", "fieldtest", "batch", "prepare"})
         self.assertEqual(self.ask("不要重新计算，先把当前接线图保存下来")["next_action"], "collect")
         self.assertEqual(self.ask("PowSyBl IEEE14 导出单线图")["next_action"], "bridge")
+
+    def test_field_test_disables_explicitly_declined_capture(self):
+        for request in ("PSASP实机测试，不要截图", "不要截屏，做实机测试", "实机验收，不截图",
+                        "field test without screenshots", "field test, don't take a screenshot"):
+            with self.subTest(request=request):
+                result = self.ask(request)
+                self.assertEqual([s["action"] for s in result["steps"]], ["fieldtest"])
+                self.assertIs(result["steps"][0]["arguments"]["capture"], False)
+                self.assertTrue(result["requires_confirmation"])
