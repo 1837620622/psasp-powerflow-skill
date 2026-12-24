@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import textcodec
-from ..common import Problem, check, digest, save
+from ..common import Problem, _physical, check, digest, inside, save
 from ..scratch import child_environment
 
 MAX_FILE = 48 * 1024**2
@@ -45,50 +45,60 @@ def _executable():
 def _inventory(folder):
     out = {}
     for item in sorted(Path(folder).iterdir()):
-        st = item.lstat()
-        if not stat.S_ISREG(st.st_mode) or not _NAME.match(item.name):
+        if not _NAME.fullmatch(item.name):
+            continue
+        st = _physical(item)
+        if not st or not stat.S_ISREG(st.st_mode):
             continue
         check(st.st_size <= MAX_FILE, f"文件过大 {item.name}")
-        out[item.name.upper()] = dict(bytes=st.st_size, mtime_ns=st.st_mtime_ns,
+        check(item.name.upper() not in out, f"存在大小写同名文件 {item.name}")
+        out[item.name.upper()] = dict(name=item.name, bytes=st.st_size, mtime_ns=st.st_mtime_ns,
                                       sha256=hashlib.sha256(item.read_bytes()).hexdigest())
     return out
 
 
-def plan(folder, options):
+def plan(folder, options, *, inventory=None):
     """Read-only: which files would be copied, and whether a program is configured."""
     opt = dict(options or {})
     names = opt.get("inputs")
-    present = _inventory(folder)
+    present = _inventory(folder) if inventory is None else inventory
     if names is None:
         chosen = sorted(n for n in present if DEFAULT_INPUTS.match(n))
     else:
-        check(isinstance(names, list) and all(isinstance(n, str) and _NAME.match(n) for n in names),
+        check(isinstance(names, list) and all(isinstance(n, str) and _NAME.fullmatch(n) for n in names),
               "inputs 须为文件名列表，如 [\"LF.L1\", \"SC.L1\"]")
         chosen = sorted({n.upper() for n in names})
         missing = [n for n in chosen if n not in present]
         check(not missing, f"作业目录缺少输入 {missing}")
-    check(any(n.startswith("LF.L") for n in chosen), "短路计算需要同一作业的潮流输入卡 LF.L*")
+    check(any(re.fullmatch(r"LF\.L\d", n) for n in chosen), "短路计算需要同一作业的潮流输入卡 LF.L*")
     return dict(inputs=chosen, present=sorted(present), configured=bool(os.getenv("PSASP_SC_EXE")),
                 verified=False, note="SC 程序名、输入卡与报表格式需按本机版本现场核对")
 
 
-def run(folder, dest, options, timeout=180):
+def run(folder, dest, options, timeout=180, *, approval):
     check(type(timeout) is int and 1 <= timeout <= 1800, "timeout 必须在 1 至 1800 秒之间")
     exe = _executable()
-    info = plan(folder, options)
+    inventory = _inventory(folder)
+    info = plan(folder, options, inventory=inventory)
+    check(approval and approval.get("inputs") == {n: inventory[n]["sha256"] for n in info["inputs"]},
+          "短路作业输入与本机授权不一致")
+    installation = approval["installation"]
+    check(exe.resolve(strict=True) == Path(installation["path"]), "短路程序路径与本机授权不一致")
     folder = Path(folder)
     check(not exe.is_relative_to(folder.resolve()), "计算程序不能来自待处理的作业目录")
     work = Path(dest) / "native-sc"
     work.mkdir()
     before = {}
     for name in info["inputs"]:
-        blob = (folder / name).read_bytes()
+        blob = inside(folder, inventory[name]["name"]).read_bytes()
+        before[name] = hashlib.sha256(blob).hexdigest()
+        check(before[name] == approval["inputs"][name], "复制的输入与本机授权不一致")
         with (work / name).open("xb") as handle:
             handle.write(blob)
-        before[name] = hashlib.sha256(blob).hexdigest()
     log = dict(engine=exe.name, engine_sha256=digest(exe), timeout_seconds=timeout, inputs=before,
                started_utc=datetime.now(timezone.utc).isoformat(), ok=False, verified=False)
     try:
+        check(log["engine_sha256"] == installation["sha256"], "短路程序摘要与本机授权不一致")
         started = time.time_ns()
         with (work / "stdout.log").open("x+b") as out, (work / "stderr.log").open("x+b") as err:
             with child_environment(dest, report=log.setdefault("cleanup", {})) as env:
@@ -100,6 +110,7 @@ def run(folder, dest, options, timeout=180):
             err.seek(0)
             console = textcodec.decode(out.read(MAX_FILE))[0] + "\n" + textcodec.decode(err.read(MAX_FILE))[0]
         after = _inventory(work)
+        check(before.keys() <= after.keys(), "短路程序删除了输入卡，结果不予采信")
         changed = {}
         for name, meta in after.items():
             if name in ("STDOUT.LOG", "STDERR.LOG"):
@@ -110,8 +121,8 @@ def run(folder, dest, options, timeout=180):
             check(meta["mtime_ns"] >= started - 2_000_000_000, f"{name} 早于本次计算")
             changed[name] = meta
         check(changed, "短路程序没有生成任何新文件")
-        text = console + "\n".join(textcodec.decode((work / n).read_bytes())[0]
-                                   for n, m in changed.items() if m["bytes"] < 4_000_000)
+        text = console + "\n".join(textcodec.decode(inside(work, m["name"]).read_bytes())[0]
+                                   for m in changed.values() if m["bytes"] < 4_000_000)
         failures = sorted({line.strip() for line in text.splitlines() if _FAILURE.search(line)})[:20]
         success = bool(_SUCCESS.search(text))
         log.update(outputs=changed, success_text=success, failure_lines=failures,

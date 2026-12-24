@@ -128,6 +128,7 @@ class Request:
     second: Path | None = None
     target: Path | None = None
     calibration: dict | None = None
+    approval: dict | None = None
 
 
 def _doctor(req):
@@ -433,8 +434,8 @@ class Service:
             req.second = self.resolve(other)
         if command in ("native", "batch", "bridge", "scnative"):
             from . import consent
-            consent.consume(self, command, path, options=opt, profile=profile, other=other,
-                            engine=engine, calibration=req.calibration)
+            req.approval = consent.consume(self, command, path, options=opt, profile=profile, other=other,
+                                           engine=engine, calibration=req.calibration)
         if command == "export":
             check(path, "指定还不存在的工作区导出路径")
             req.target = inside(self.root, path, existing=False)
