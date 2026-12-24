@@ -205,3 +205,13 @@ class TaskRouting(unittest.TestCase):
                 self.assertEqual([s["action"] for s in result["steps"]], expected)
                 self.assertEqual(result["next_action"], expected[0])
                 self.assertEqual(result["requires_confirmation"], "native" in expected or "batch" in expected)
+
+    def test_excluded_application_is_not_selected_as_an_engine(self):
+        for request in ("非 PSASP 工程，算一下潮流", "这不是PSASP，请跑一下潮流",
+                        "不用 MATPOWER，跑潮流", "not PSASP, run power flow"):
+            with self.subTest(request=request):
+                result = self.ask(request)
+                self.assertIsNone(result["application"])
+                self.assertFalse(result["steps"])
+                self.assertFalse(result["requires_confirmation"])
+                self.assertTrue(result["needs"])

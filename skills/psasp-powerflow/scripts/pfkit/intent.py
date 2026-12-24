@@ -295,6 +295,11 @@ def select(root, path, request):
                   requires_confirmation=False)
     if task in ("unknown", "theory"):
         result["needs"].append("没有识别到需要操作的工程任务")
+    elif len(named) == 1 and re.search(
+            r"(?:非|不是|不(?:要|想)?(?:使|采)?用|别用|禁止使用|\bnot(?: using)?|\bnon-)\s*(?:"
+            + _NAMES[named[0]] + r")", text):
+        result["application"] = None
+        result["needs"].append("已排除指定软件，请明确本次使用的软件与算例")
     elif len(named) > 1:
         result["needs"].append("涉及多个软件，请明确各自的输入和用途")
     else:
