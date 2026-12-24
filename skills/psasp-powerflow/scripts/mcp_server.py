@@ -35,6 +35,7 @@ _GROUPS = {
                       "restore", "prepare", "native", "batch", "fieldtest", "bridge", "compare"},
     "draw": _CORE | {"window", "figure", "menu", "collect_export", "observe", "collect_drawings",
                       "invoke", "operate", "act"},
+    "protect": _CORE | {"model", "short_circuit", "sc_native", "sc_import", "sc_compare", "setting", "simulate"},
 }
 _GROUPS["all"] = set().union(*_GROUPS.values())
 _UI = {"psasp_operate", "psasp_invoke", "psasp_act"}
@@ -300,6 +301,45 @@ def server(root, *, profile=None, only=None):
         return svc.call("act", run, options=dict(options, action=action, fallback_reason=fallback_reason),
                         confirm=confirm)
 
+    @tool(annotations=NEW)
+    def psasp_model(model: str, options: dict | None = None) -> dict[str, Any]:
+        """Check a grid parameter file (JSON, XLSX or CSV folder); optionally write candidate PSASP cards."""
+        return svc.call("model", model, options=options)
+
+    @tool(annotations=NEW)
+    def psasp_short_circuit(model: str, options: dict | None = None) -> dict[str, Any]:
+        """Independent short-circuit study over modes, buses, line points and four fault types."""
+        return svc.call("shortcircuit", model, options=options)
+
+    @tool(annotations=LIVE)
+    def psasp_sc_native(folder: str, inputs: list[str] | None = None, confirm: bool = False,
+                        timeout: int = 180) -> dict[str, Any]:
+        """Run the configured PSASP SC program on an isolated job copy after local approval. Raw evidence only."""
+        opts = {"timeout": timeout} if inputs is None else {"inputs": inputs, "timeout": timeout}
+        return svc.call("scnative", folder, options=opts, confirm=confirm)
+
+    @tool(annotations=NEW)
+    def psasp_sc_import(path: str, mapping: dict) -> dict[str, Any]:
+        """Import a native short-circuit table with explicit columns and units."""
+        return svc.call("scimport", path, options=mapping)
+
+    @tool(annotations=NEW)
+    def psasp_sc_compare(theory_run: str, native_run: str, tolerance: float = 0.05,
+                         mode: str | None = None) -> dict[str, Any]:
+        """Compare a shortcircuit run with a scimport run. Both stay separate sources."""
+        opts = {"tolerance": tolerance} if mode is None else {"tolerance": tolerance, "mode": mode}
+        return svc.call("sccompare", theory_run, other=native_run, options=opts)
+
+    @tool(annotations=NEW)
+    def psasp_setting(model: str, options: dict | None = None) -> dict[str, Any]:
+        """Relay settings, sensitivity and coordination checks, setting sheets and calculation books."""
+        return svc.call("setting", model, options=options)
+
+    @tool(annotations=NEW)
+    def psasp_simulate(model: str, events: list[dict], options: dict | None = None) -> dict[str, Any]:
+        """Quasi-steady protection operation sequence for given faults, including reclosing."""
+        return svc.call("simulate", model, options={**(options or {}), "events": events})
+
     @app.resource("psasp://guide/sop", mime_type="text/markdown")
     def native_guide() -> str:
         """Native operation order, prerequisites and data requirements."""
@@ -310,6 +350,11 @@ def server(root, *, profile=None, only=None):
     def field_guide() -> str:
         """Windows field workflow, native-only evidence and encoding checks."""
         return (Path(__file__).resolve().parents[1] / "references/field.md").read_text(encoding="utf-8")
+
+    @app.resource("psasp://guide/protection", mime_type="text/markdown")
+    def protection_guide() -> str:
+        """Grid modeling, short circuit, relay setting, verification and deliverables."""
+        return (Path(__file__).resolve().parents[1] / "references/protection.md").read_text(encoding="utf-8")
 
     @app.resource("psasp://guide/api", mime_type="text/markdown")
     def api_guide() -> str:

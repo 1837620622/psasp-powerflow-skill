@@ -33,9 +33,11 @@ class Registration(unittest.TestCase):
         self.assertIn("psasp_diagnose", direct)
         self.assertNotIn("psasp_native", direct)
         self.assertEqual(set(self.tools(only="psasp_compare")), {"psasp_compare"})
-        groups = {name: self.tools(profile=name) for name in ("inspect", "solve", "audit", "draw")}
+        groups = {name: self.tools(profile=name) for name in ("inspect", "solve", "audit", "draw", "protect")}
         self.assertIn("psasp_batch", groups["solve"])
         self.assertIn("psasp_collect_drawings", groups["draw"])
+        self.assertIn("psasp_setting", groups["protect"])
+        self.assertNotIn("psasp_sc_native", direct)
         self.assertEqual(set().union(*groups.values()), set(self.tools(profile="all")))
         with self.assertRaises(ValueError):
             self.tools(profile="oops")

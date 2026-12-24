@@ -133,3 +133,16 @@ python scripts/pf.py diff runs/PSASP_RUN --other runs/POWSYBL_RUN --options mapp
 ```
 
 MCP 调用 `psasp_compare(left, right, mapping)`，或 Python 调用 `svc.call("diff", left, other=right, options=mapping)`。跨引擎对照使用 `mapping.tolerance`，不能混用两份 PSASP 结果的 `atol`。读取 `measurements.csv` 的两侧原值、差值、容差、端点交换标记和 `exceeds`。`changed` 是超出容差的字段数，`unmapped_psasp_buses` 和 `unmapped_psasp_branches` 表示未覆盖的范围。零差异仅适用于已比对的量，不能据此认定整个模型等价。
+
+## 短路计算与继电保护整定
+
+`protect` 工具组包含 `psasp_model`、`psasp_short_circuit`、`psasp_sc_native`、`psasp_sc_import`、`psasp_sc_compare`、`psasp_setting`、`psasp_simulate`。启动服务时设 `PSASP_MCP_PROFILE=protect`，或用 `mcp_once.py psasp_setting` 单次调用。Python 调用与 CLI 同名：
+
+```python
+model = svc.call("model", "grid.json")
+sc = svc.call("shortcircuit", "grid.json", options={"positions": [15, 50, 85]})
+result = svc.call("setting", "grid.json", options={"adaptive": True})
+print(result["run"], result["ok"], result["files"])
+```
+
+`setting` 返回的 `settings`、`checks`、`coordination` 被截断时，用 `psasp_read_page` 按 `run` 和表名分页读取。参数格式和规则见[建模、短路与整定](protection.md)。

@@ -29,14 +29,14 @@ class MCPTests(unittest.TestCase):
                 async with ClientSession(*streams) as client:
                     await client.initialize()
                     items = {tool.name: tool for tool in (await client.list_tools()).tools}
-                    self.assertEqual(len(items), 30)
+                    self.assertEqual(len(items), 37)
                     self.assertIsNotNone(items["psasp_doctor"].outputSchema)
                     self.assertTrue(items["psasp_native"].annotations.destructiveHint)
                     self.assertTrue(items["psasp_temp"].annotations.readOnlyHint)
                     guide = await client.read_resource("psasp://guide/sop")
                     self.assertIn("PSASP", guide.contents[0].text)
                     for key, phrase in [("field", "support.zip"), ("api", "psasp_compare"),
-                                        ("powsybl", "OpenLoadFlow")]:
+                                        ("powsybl", "OpenLoadFlow"), ("protection", "psasp_setting")]:
                         item = await client.read_resource("psasp://guide/" + key)
                         self.assertIn(phrase, item.contents[0].text)
                     self.assertIn("diagnose_export", {p.name for p in (await client.list_prompts()).prompts})

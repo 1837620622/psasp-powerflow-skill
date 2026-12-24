@@ -1,0 +1,162 @@
+"""Word deliverables: setting calculation book, setting explanation, and verification report."""
+from __future__ import annotations
+
+from ..standards.references import DLT584, GBT14285, GBT15544
+from .setting_sheet import setting_rows
+from .word import Document
+
+
+def _f(v, d=3):
+    if v is None:
+        return "—"
+    if isinstance(v, bool):
+        return "通过" if v else "不通过"
+    if isinstance(v, float):
+        return f"{v:.{d}f}"
+    return str(v)
+
+
+def _state(d):
+    parts = []
+    if "iset_ka" in d:
+        parts.append(f"Iset = {d['iset_ka'] * 1000:.1f} A")
+    if "zset_ohm" in d:
+        parts.append(f"Zset = {d['zset_ohm']:.3f} Ω")
+    if "t_s" in d:
+        parts.append(f"t = {d['t_s']:.2f} s")
+    if "ksen" in d:
+        parts.append(f"灵敏系数 {d['ksen']:.3f}")
+    return "，".join(parts)
+
+
+def _values(s):
+    return "；".join(f"{k} = {_f(v, 4)}" for k, v in (s.get("values") or {}).items() if v is not None)
+
+
+def setting_book(model, setting, path, sc_summary=None):
+    doc = Document(f"{model['name']} 继电保护整定计算书")
+    doc.heading("一、计算依据", 1)
+    doc.bullets([DLT584, GBT14285, GBT15544, "本计算书各系数取值见“整定系数表”，来源逐项标注"])
+    doc.heading("二、系统概况与运行方式", 1)
+    doc.paragraph(f"基准容量 SB = {model['base_mva']:g} MVA，各电压等级取平均额定电压为基准电压。")
+    doc.table(["运行方式", "类型", "电源水平", "停运设备"],
+              [[m["name"], m["kind"], m["source_level"], "、".join(m["out"]) or "无"] for m in model["modes"]])
+    if sc_summary:
+        doc.heading("三、短路电流计算结果（摘要）", 1)
+        doc.table(["运行方式", "故障位置", "类型", "短路电流 kA", "3I0 kA"],
+                  [[r["mode"], r["location"], r["type_name"], _f(r["fault_ka"]), _f(r["i3i0_ka"])]
+                   for r in sc_summary[:80]])
+    doc.heading("四、整定系数表", 1)
+    doc.table(["代号", "名称", "取值", "常用范围", "来源"],
+              [[c["key"], c["name"], _f(c["value"], 3), f"{c['low']:g}～{c['high']:g}",
+                "用户指定" if c["origin"] == "user" else "默认"] for c in setting["coefficients"]])
+    doc.heading("五、各保护整定计算", 1)
+    for e in setting["settings"]:
+        where = e.get("line") or e.get("transformer_id") or e.get("bus")
+        doc.heading(f"{e['id']}（{where}{'，安装于 ' + e['at'] if e.get('at') else ''}）", 2)
+        for kind in ("overcurrent", "zero_sequence", "distance", "transformer", "bus_differential",
+                     "pilot_differential", "recloser"):
+            block = e.get(kind)
+            if not block:
+                continue
+            doc.heading(block["name"], 3)
+            if block.get("skipped"):
+                doc.bullets(block.get("suggestions", []))
+                continue
+            for s in block["stages"]:
+                if s.get("skipped"):
+                    doc.paragraph(f"{s['stage']}：{s.get('reason', '未整定')}")
+                    continue
+                value = (f"Zset = {_f(s['zset_ohm'])} Ω（二次 {_f(s.get('zset_sec_ohm'))} Ω）" if "zset_ohm" in s else
+                         f"Iset = {_f(s.get('iset_a'), 1)} A（二次 {_f(s.get('iset_sec_a'))} A）" if "iset_a" in s else "")
+                lines = [f"{s['stage']}：{s.get('formula', '')}"]
+                if s.get("basis"):
+                    lines.append(f"依据：{s['basis']}")
+                if s.get("values"):
+                    lines.append(f"代入：{_values(s)}")
+                lines.append(f"结果：{value}，t = {_f(s.get('t_s'), 2)} s")
+                if s.get("where"):
+                    w = s["where"]
+                    lines.append(f"取值工况：{w.get('mode')}，{w.get('location')}，{w.get('type')}")
+                if "range_min" in s:
+                    lines.append(f"保护范围：最小 {s['range_min'] * 100:.1f}%"
+                                 + (f"，最大 {s['range_max'] * 100:.1f}%" if s.get("range_max") is not None else ""))
+                doc.paragraph("\n".join(lines))
+                if s.get("checks"):
+                    doc.table(["校验项", "计算值", "要求", "结论", "依据"],
+                              [[c["name"], _f(c["value"]), c["required"], _f(c["ok"]), c.get("basis", "")]
+                               for c in s["checks"]])
+            for rev in block.get("revisions", []):
+                doc.paragraph(f"修正：{rev['stage']}，{rev['reason']}。修正前 {_state(rev['before'])}；"
+                              f"修正后 {_state(rev['after'])}。")
+            for note in block.get("notes", []):
+                doc.paragraph(f"说明：{note}")
+            for tip in block.get("suggestions", []):
+                doc.paragraph(f"建议：{tip}")
+    doc.heading("六、配合校验", 1)
+    doc.table(["上级", "下级", "类型", "校验项", "结论", "说明"],
+              [[r["upstream"], r["downstream"] or "—", r["kind"], r["item"], _f(r["ok"]), r["detail"]]
+               for r in setting["coordination"]])
+    doc.heading("七、结论", 1)
+    if setting["failed"]:
+        doc.paragraph(f"共有 {len(setting['failed'])} 项校验未通过，已保留不通过结论，处理建议见各保护说明。")
+    else:
+        doc.paragraph("全部灵敏度与配合校验通过。")
+    doc.paragraph(setting["notice"])
+    return doc.save(path)
+
+
+def explanation(model, setting, path):
+    doc = Document(f"{model['name']} 定值编制说明")
+    doc.heading("一、编制依据", 1)
+    doc.bullets([DLT584, GBT14285, "电网参数表、运行方式及设备铭牌参数"])
+    doc.heading("二、适用范围", 1)
+    doc.paragraph("本定值适用于下列运行方式。运行方式超出范围或设备参数变更时须重新校核。")
+    doc.table(["运行方式", "类型", "电源水平", "停运设备"],
+              [[m["name"], m["kind"], m["source_level"], "、".join(m["out"]) or "无"] for m in model["modes"]])
+    doc.heading("三、整定原则", 1)
+    doc.bullets(["电流Ⅰ段按躲过本线路末端最大三相短路电流整定，校验最小保护范围",
+                 "电流Ⅱ段与相邻线路Ⅰ段配合，灵敏度不足时改与相邻Ⅱ段配合并延长时限",
+                 "电流Ⅲ段按躲过最大负荷电流整定，校验近、远后备灵敏度，时限按阶梯原则",
+                 "零序电流保护按接地故障 3I0 整定，最末段不大于规程上限",
+                 "距离保护Ⅰ段按线路阻抗的可靠系数整定，Ⅱ段计及最小分支系数，Ⅲ段躲最小负荷阻抗",
+                 "变压器纵差按躲不平衡电流整定，复压过流作为后备"])
+    doc.heading("四、整定系数及来源", 1)
+    doc.table(["名称", "取值", "范围内", "来源", "依据"],
+              [[c["name"], _f(c["value"]), "是" if c["within_range"] else "否",
+                "用户指定" if c["origin"] == "user" else "默认", c["basis"]] for c in setting["coefficients"]])
+    doc.heading("五、计算假设", 1)
+    doc.bullets(model["assumptions"] + setting.get("assumptions_extra", []) or ["无"])
+    doc.heading("六、定值汇总", 1)
+    doc.table(["保护", "元件", "类型", "段别", "一次定值", "二次定值", "时间 s"],
+              [[r["protection"], r["location"], r["kind"], r["stage"], f"{_f(r['primary'])} {r['unit']}",
+                f"{_f(r['secondary'])} {r['sec_unit']}", _f(r["t_s"], 2)] for r in setting_rows(setting)])
+    doc.heading("七、注意事项", 1)
+    doc.paragraph(setting["notice"])
+    return doc.save(path)
+
+
+def verification_report(model, hand, comparison, path):
+    doc = Document(f"{model['name']} 计算复核报告")
+    doc.heading("一、复核方法", 1)
+    doc.bullets(["对称分量法与节点阻抗矩阵独立计算短路电流",
+                 "辐射网络沿电源至故障点串联阻抗手算，与矩阵结果互校",
+                 "PSASP 原生结果按映射导入后与独立计算逐项比较，两侧结果分开保存"])
+    doc.heading("二、典型故障点手算过程", 1)
+    for h in hand:
+        doc.heading(f"{h['mode']}，母线 {h['bus']}", 2)
+        for step in h["steps"]:
+            doc.paragraph(step)
+    doc.heading("三、与 PSASP 原生结果对比", 1)
+    if comparison:
+        doc.paragraph(f"允许偏差 {comparison['tolerance'] * 100:.1f}%，通过 {comparison['passed']} 项，"
+                      f"未通过 {comparison['failed']} 项，最大相对偏差 {comparison['max_rel_error'] * 100:.2f}%。")
+        doc.table(["运行方式", "故障位置", "类型", "量", "独立计算", "PSASP", "相对偏差", "结论"],
+                  [[r["mode"], r["location"], r["type"], r["quantity"], _f(r["theory"], 4), _f(r["native"], 4),
+                    f"{r['rel_error'] * 100:.2f}%", _f(r["ok"])] for r in comparison["rows"]])
+        if comparison.get("hints"):
+            doc.paragraph("偏差可能来源：")
+            doc.bullets(comparison["hints"])
+    else:
+        doc.paragraph("未提供 PSASP 原生短路结果，本报告只包含独立计算和手算互校。")
+    return doc.save(path)

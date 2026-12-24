@@ -20,8 +20,8 @@ PUBLIC = re.compile(
     r"\.github/workflows/[\w-]+\.ya?ml|docs/[\w-]+\.md|"
     r"docs/media/ieee14-(?:vl4|s1-s3)\.(?:json|svg)|tests/test_[\w]+\.py|tools/[\w-]+\.py|"
     r"skills/psasp-powerflow/(?:SKILL\.md|agents/openai\.yaml|references/[\w-]+\.md|"
-    r"scripts/capture\.ps1|scripts/(?:pfkit/)?[\w-]+\.py|assets/(?:icon\.svg|native-profile\.json|"
-    r"psasp-741-schema\.json|options/(?:audit(?:-csv)?|prepare|menu|reference)\.json)))", re.ASCII)
+    r"scripts/capture\.ps1|scripts/(?:pfkit/(?:[a-z_]+/)?)?[\w-]+\.py|assets/(?:icon\.svg|native-profile\.json|"
+    r"psasp-741-schema\.json|options/(?:audit(?:-csv)?|prepare|menu|reference|grid-example|sc-mapping)\.json)))", re.ASCII)
 PRIVATE = re.compile(
     rb"(?:-----BEGIN (?:OPENSSH |RSA |EC |DSA |ENCRYPTED )?PRIVATE KEY-----|"
     rb"gh[pousr]_[A-Za-z0-9]{32,}|github_pat_[A-Za-z0-9_]{40,}|"

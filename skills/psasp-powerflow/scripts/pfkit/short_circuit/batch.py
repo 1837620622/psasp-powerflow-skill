@@ -1,0 +1,145 @@
+"""Independent short-circuit study over operating modes, locations and fault types."""
+from __future__ import annotations
+
+import re
+
+from ..common import check, number
+from . import fault as F
+from .sequence import Network, split_line
+
+_LOC = re.compile(r"^(?P<line>.+?)@(?P<pct>\d+(?:\.\d+)?)%$")
+
+
+def parse_location(model, value):
+    """Bus id, 'L1@50%' or {'line': 'L1', 'position': 0.5}. Returns (bus or None, line, fraction)."""
+    buses = {b["id"] for b in model["buses"]}
+    lines = {x["id"]: x for x in model["lines"]}
+    if isinstance(value, dict):
+        lid = str(value.get("line", ""))
+        check(lid in lines, f"未知线路 {lid}")
+        frac = number(value.get("position", 0.5))
+        frac = frac / 100 if frac > 1 else frac
+        return _endpoint(lines[lid], lid, frac)
+    text = str(value).strip()
+    if text in buses:
+        return text, None, None
+    m = _LOC.match(text)
+    check(m and m.group("line") in lines, f"无法识别的故障位置 {value!r}，用母线编号或 线路@百分比")
+    return _endpoint(lines[m.group("line")], m.group("line"), float(m.group("pct")) / 100)
+
+
+def _endpoint(line, lid, frac):
+    check(0 <= frac <= 1, "线路故障位置须在 0% 至 100%")
+    if frac <= 1e-9:
+        return line["from"], lid, 0.0
+    if frac >= 1 - 1e-9:
+        return line["to"], lid, 1.0
+    return None, lid, frac
+
+
+class Study:
+    """Memoized sequence networks for one model."""
+
+    def __init__(self, model, *, prefault_v=1.0, include_charging=False):
+        self.model = model
+        self.prefault_v = prefault_v
+        self.include_charging = include_charging
+        self.modes = {m["name"]: m for m in model["modes"]}
+        self._nets = {}
+
+    def mode(self, name):
+        check(name in self.modes, f"未知运行方式 {name}")
+        return self.modes[name]
+
+    def network(self, mode_name, line=None, frac=None):
+        key = (mode_name, line, round(frac, 6) if frac else None)
+        if key not in self._nets:
+            model, node = self.model, None
+            if line is not None and frac is not None:
+                check(line not in set(self.mode(mode_name)["out"]), f"线路 {line} 在 {mode_name} 停运")
+                model, node = split_line(self.model, line, frac)
+            self._nets[key] = (Network(model, self.mode(mode_name), include_charging=self.include_charging), node)
+        return self._nets[key]
+
+    def fault(self, mode_name, location, ftype, *, zf_ohm=0.0, observe=None, keep_complex=False):
+        bus, line, frac = parse_location(self.model, location)
+        if bus is None:
+            net, node = self.network(mode_name, line, frac)
+            bus = node
+        else:
+            net, _ = self.network(mode_name)
+        result = F.solve(net, bus, ftype, zf_ohm=zf_ohm, prefault_v=self.prefault_v, observe=observe,
+                         keep_complex=keep_complex)
+        result.update(mode=mode_name, location=str(location) if not isinstance(location, dict)
+                      else f"{line}@{frac * 100:g}%", line=line, position=frac)
+        return result
+
+    def energized(self, mode_name, bus):
+        net, _ = self.network(mode_name)
+        return bus in net.index
+
+
+def run(model, options):
+    opt = dict(options or {})
+    allowed = {"modes", "types", "buses", "lines", "positions", "zf_ohm", "prefault_v", "include_charging",
+               "voltages"}
+    check(set(opt) <= allowed, f"短路计算选项只接受 {sorted(allowed)}")
+    study = Study(model, prefault_v=number(opt.get("prefault_v", 1.0)),
+                  include_charging=bool(opt.get("include_charging", False)))
+    modes = opt.get("modes") or [m["name"] for m in model["modes"]]
+    for m in modes:
+        study.mode(m)
+    types = [F.kind(t) for t in (opt.get("types") or list(F.TYPES))]
+    buses = opt.get("buses", "all")
+    buses = [b["id"] for b in model["buses"]] if buses == "all" else list(buses)
+    positions = [number(p) for p in opt.get("positions", [])]
+    lines = opt.get("lines") or {}
+    check(isinstance(lines, dict), "lines 须为 {线路编号: [位置...]}")
+    locations = list(buses)
+    for x in model["lines"]:
+        for p in [number(v) for v in lines.get(x["id"], [])] + positions:
+            frac = p / 100 if p > 1 else p
+            if 0 < frac < 1:
+                locations.append(f"{x['id']}@{frac * 100:g}%")
+    zfs = opt.get("zf_ohm", 0.0)
+    zfs = [number(z) for z in (zfs if isinstance(zfs, list) else [zfs])]
+    check(len(modes) * len(locations) * len(types) * len(zfs) <= 20000, "单次短路批量不超过 20000 项")
+    faults, branches, voltages, skipped = [], [], [], []
+    for mode in modes:
+        for loc in locations:
+            bus, line, _ = parse_location(model, loc)
+            if bus is not None and not study.energized(mode, bus):
+                skipped.append(dict(mode=mode, location=loc, reason="母线在该方式下不带电"))
+                continue
+            if line is not None and line in study.mode(mode)["out"]:
+                skipped.append(dict(mode=mode, location=loc, reason="线路停运"))
+                continue
+            for ftype in types:
+                for zf in zfs:
+                    r = study.fault(mode, loc, ftype, zf_ohm=zf)
+                    r.pop("_complex", None)
+                    key = f"{mode}|{loc}|{ftype}|{zf:g}"
+                    faults.append(dict(key=key, mode=mode, location=loc, type=ftype, type_name=r["type_name"],
+                                       zf_ohm=zf, kv_base=r["kv_base"], fault_ka=r["fault_ka"],
+                                       ia_ka=r["ia_ka"], ib_ka=r["ib_ka"], ic_ka=r["ic_ka"],
+                                       i1_ka=r["i1_ka"], i2_ka=r["i2_ka"], i0_ka=r["i0_ka"], i3i0_ka=r["i3i0_ka"],
+                                       sk_mva=r["sk_mva"], z1_pu=r["z1_pu"]["mag"],
+                                       z0_pu=r["z0_pu"]["mag"] if r["z0_pu"] else None))
+                    for br in r["branches"]:
+                        branches.append(dict(key=key, mode=mode, location=loc, type=ftype, branch=br["id"],
+                                             i=br["i"], j=br["j"], imax_ka=br["imax_ka"], ia_ka=br["ia_ka"],
+                                             ib_ka=br["ib_ka"], ic_ka=br["ic_ka"], i1_ka=br["i1_ka"],
+                                             i2_ka=br["i2_ka"], i3i0_ka=br["i3i0_ka"],
+                                             i_to_j=br["direction_i_to_j"]))
+                    if opt.get("voltages", True):
+                        for name, v in r["voltages"].items():
+                            voltages.append(dict(key=key, bus=name, va=v["va"], vb=v["vb"], vc=v["vc"],
+                                                 v1=v["v1"], v2=v["v2"], v0=v["v0"]))
+    return dict(source="theory-python", method="对称分量法 + 节点阻抗矩阵", modes=modes, types=types,
+                prefault_v=study.prefault_v, faults=faults, branch_currents=branches,
+                bus_voltages=voltages, skipped=skipped,
+                assumptions=model["assumptions"] + [
+                    "故障前各节点电压取同一标幺值，忽略负荷电流和线路充电（可选计入）",
+                    "各电压等级取平均额定电压为基准，变压器变比取基准电压比",
+                    "未计平行线路零序互感",
+                ])

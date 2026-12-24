@@ -17,10 +17,13 @@ def _measure(folder, identity):
     while pending:
         path = pending.pop()
         info = _physical(path)
-        check(info and info.st_dev == identity.st_dev, "临时路径发生变化")
+        check(info, "临时路径发生变化")
         if path == folder:
             check(os.path.samestat(identity, info), "临时目录已被替换")
         if stat.S_ISDIR(info.st_mode):
+            # overlayfs (Docker and similar containers) reports a different st_dev for
+            # regular files than for their directory, so only directories are compared.
+            check(info.st_dev == identity.st_dev, "临时路径发生变化")
             check(not os.path.ismount(path), "拒绝跨挂载点清理")
             pending.extend(path.iterdir())
         else:

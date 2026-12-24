@@ -1,0 +1,147 @@
+"""Setting calculation workbook with live formulas, and the protection setting sheet."""
+from __future__ import annotations
+
+from .excel import finish, new_book
+
+COEF = "整定系数"
+
+
+def _ref(rows, key):
+    return f"'{COEF}'!$C${rows[key]}"
+
+
+def _stages(entry, kind):
+    return [s for s in (entry.get(kind) or {}).get("stages", []) if not s.get("skipped")]
+
+
+def calculation_book(setting, path):
+    book = new_book()
+    ws = book.create_sheet(COEF)
+    ws.append(["代号", "名称", "取值", "常用范围", "来源", "依据"])
+    crow = {}
+    for n, c in enumerate(setting["coefficients"], 2):
+        ws.append([c["key"], c["name"], c["value"], f"{c['low']:g}～{c['high']:g}",
+                   "用户指定" if c["origin"] == "user" else "默认", c["basis"]])
+        crow[c["key"]] = n
+    finish(ws)
+    entries = setting["settings"]
+
+    # Current and zero-sequence share one layout.
+    for kind, title, keys in (("overcurrent", "电流保护", ("I1", "I2", "I3")),
+                              ("zero_sequence", "零序保护", ("I01", "I02", "I03"))):
+        ws = book.create_sheet(title)
+        ws.append(["保护", "线路", "段别", "系数", "输入量 kA", "输入说明", "一次定值 kA", "程序计算 kA", "相对偏差",
+                   "CT 变比", "二次定值 A", "动作时间 s", "依据"])
+        rowmap, n = {}, 2
+        for e in entries:
+            for s in _stages(e, kind):
+                rowmap[(e["id"], s["key"])] = n
+                n += 1
+        for e in entries:
+            for s in _stages(e, kind):
+                r = rowmap[(e["id"], s["key"])]
+                ratio = s["iset_a"] / s["iset_sec_a"] if s.get("iset_sec_a") else None
+                basis = s.get("basis") or s.get("formula", "")
+                if s["key"] == keys[0]:
+                    k = "krel_i1" if kind == "overcurrent" else "krel_0_1"
+                    first = s["values"].get("Ik_max_ka", s["values"].get("I0_max_ka"))
+                    d, ein, note = f"={_ref(crow, k)}", first, "末端最大短路电流"
+                elif s["key"] == keys[1] and s.get("partner") and (s["partner"], keys[1 if "Ⅱ段配合" in basis else 0]) in rowmap:
+                    k = "krel_i2" if kind == "overcurrent" else "krel_0_2"
+                    target = rowmap[(s["partner"], keys[1 if "Ⅱ段配合" in basis else 0])]
+                    d, ein, note = f"={_ref(crow, k)}", f"=G{target}", f"下级 {s['partner']} 定值"
+                elif s["key"] == keys[2] and kind == "overcurrent":
+                    d = f"={_ref(crow, 'krel_i3')}*{_ref(crow, 'kss')}/{_ref(crow, 'kre')}"
+                    ein, note = s["values"]["IL_max_a"] / 1000, "最大负荷电流"
+                else:
+                    d, ein, note = 1, s["iset_ka"], "按依据直接取值"
+                ws.append([e["id"], e.get("line"), s["stage"], d, ein, note, f"=D{r}*E{r}", s["iset_ka"],
+                           f"=ABS(G{r}-H{r})/MAX(ABS(H{r}),1E-9)", ratio, f"=G{r}*1000/J{r}" if ratio else None,
+                           s["t_s"], basis])
+        finish(ws, {13: 46})
+
+    ws = book.create_sheet("距离保护")
+    ws.append(["保护", "线路", "段别", "系数", "线路阻抗 Ω", "分支系数", "配合阻抗 Ω", "一次定值 Ω", "程序计算 Ω",
+               "相对偏差", "二次定值 Ω", "动作时间 s", "依据"])
+    rowmap, n = {}, 2
+    for e in entries:
+        for s in _stages(e, "distance"):
+            rowmap[(e["id"], s["key"])] = n
+            n += 1
+    for e in entries:
+        for s in _stages(e, "distance"):
+            r = rowmap[(e["id"], s["key"])]
+            zl_line = e["distance"]["stages"][0]["values"]["ZL_ohm"]
+            basis = s.get("basis") or s.get("formula", "")
+            if s["key"] == "Z1":
+                row = [f"={_ref(crow, 'krel_z1')}", zl_line, None, None, f"=D{r}*E{r}"]
+            elif s["key"] == "Z2" and s.get("partner") and s["values"].get("Kb_min") is not None \
+                    and (s["partner"], "Z1") in rowmap and "Ⅱ段配合" not in basis:
+                row = [f"={_ref(crow, 'krel_z2')}", zl_line, s["values"]["Kb_min"], f"=H{rowmap[(s['partner'], 'Z1')]}",
+                       f"=D{r}*(E{r}+F{r}*G{r})"]
+            elif s["key"] == "Z3":
+                v = s["values"]
+                row = [f"={_ref(crow, 'krel_z3')}*{_ref(crow, 'kss')}/{_ref(crow, 'kre')}", v["Zload_min_ohm"],
+                       f"=MAX(COS(RADIANS({v['phi_line']}-{_ref(crow, 'phi_load_deg')})),0.2)", None,
+                       f"=E{r}/(D{r}*F{r})"]
+            else:
+                row = [1, zl_line, None, s["zset_ohm"], f"=D{r}*G{r}"]
+            sec = s.get("zset_sec_ohm")
+            ws.append([e["id"], e.get("line"), s["stage"], *row, s["zset_ohm"],
+                       f"=ABS(H{r}-I{r})/MAX(ABS(I{r}),1E-9)",
+                       f"=H{r}*{sec / s['zset_ohm']:.9g}" if sec else None, s["t_s"], basis])
+    finish(ws, {13: 46})
+
+    ws = book.create_sheet("变压器保护")
+    ws.append(["保护", "变压器", "保护项", "系数", "额定电流 kA", "一次定值 kA", "程序计算 kA", "相对偏差", "动作时间 s",
+               "依据"])
+    r = 2
+    for e in entries:
+        for s in _stages(e, "transformer"):
+            ie = e["transformer"]["stages"][0]["values"]["Ie_hv_a"] / 1000
+            if s["key"] == "DIFF":
+                d = f"={_ref(crow, 'idiff_min_ie')}"
+            elif s["key"] == "TBAK":
+                d = f"={_ref(crow, 'krel_tbak')}/{_ref(crow, 'kre')}"
+            else:
+                d, ie = 1, s["iset_ka"]
+            ws.append([e["id"], e.get("transformer_id"), s["stage"], d, ie, f"=D{r}*E{r}", s["iset_ka"],
+                       f"=ABS(F{r}-G{r})/MAX(ABS(G{r}),1E-9)", s.get("t_s"), s.get("basis") or s.get("formula")])
+            r += 1
+    finish(ws, {10: 46})
+    book.save(path)
+
+
+def setting_rows(setting):
+    rows = []
+    for e in setting["settings"]:
+        where = e.get("line") or e.get("transformer_id") or e.get("bus")
+        for kind in ("overcurrent", "zero_sequence", "distance", "transformer", "bus_differential",
+                     "pilot_differential", "recloser"):
+            block = e.get(kind)
+            for s in (block or {}).get("stages", []):
+                if s.get("skipped"):
+                    continue
+                if "zset_ohm" in s:
+                    pri, unit, sec, sunit = s["zset_ohm"], "Ω", s.get("zset_sec_ohm"), "Ω"
+                elif "iset_a" in s:
+                    pri, unit, sec, sunit = s["iset_a"], "A", s.get("iset_sec_a"), "A"
+                else:
+                    pri, unit, sec, sunit = None, "", None, ""
+                rows.append(dict(protection=e["id"], location=where, at=e.get("at"), kind=block["name"],
+                                 stage=s["stage"], primary=None if pri is None else round(pri, 3), unit=unit,
+                                 secondary=sec, sec_unit=sunit, t_s=None if s.get("t_s") is None else round(s["t_s"], 2),
+                                 ct=e.get("ct"), note=s.get("basis") or ""))
+    return rows
+
+
+def setting_sheet(setting, path, title="保护定值单"):
+    book = new_book()
+    ws = book.create_sheet(title)
+    ws.append(["保护", "被保护元件", "安装位置", "保护类型", "段别", "一次定值", "单位", "二次定值", "单位",
+               "动作时间 s", "CT 变比", "备注"])
+    for r in setting_rows(setting):
+        ws.append([r["protection"], r["location"], r["at"], r["kind"], r["stage"], r["primary"], r["unit"],
+                   r["secondary"], r["sec_unit"], r["t_s"], r["ct"], r["note"]])
+    finish(ws, {12: 46})
+    book.save(path)
