@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..standards.references import DLT584, GBT14285, GBT15544
+from .review import direction_rows, finding_rows
 from .setting_sheet import setting_rows
 from .word import Document
 
@@ -101,25 +102,40 @@ def setting_book(model, setting, path, sc_summary=None):
                 doc.paragraph(f"建议：{tip}")
     doc.heading("六、配合校验", 1)
     doc.table(["上级", "下级", "类型", "校验项", "结论", "说明"],
-              [[r["upstream"], r["downstream"] or "—", r["kind"], r["item"], _f(r["ok"]), r["detail"]]
+              [[r["upstream"], r["downstream"] or "—", r["kind"], r["item"], "未校验" if r["item"] == "不配合点" else _f(r["ok"]), r["detail"]]
                for r in setting["coordination"]])
     if setting.get("sequential"):
         doc.paragraph("下列校验在部分运行方式下本侧无故障电流（本侧无电源），按 DL/T 584-2017 7.1.6 "
                       "对侧断路器先跳后的相继动作方式校核：")
         doc.table(["校验项", "运行方式", "故障位置", "类型"],
-                  [[x["item"], x["mode"], x["location"], x["type"]] for x in setting["sequential"][:60]])
+                  [[x["item"], x["mode"], x["location"], x["type"]] for x in setting["sequential"]])
     doc.heading("七、结论", 1)
     # Reference values and recorded non-coordination points are informational.
     checked = sum(c["required"] != "参考" for c in setting.get("checks", []))
     checked += sum(r["item"] != "不配合点" for r in setting["coordination"])
     if setting["failed"]:
-        doc.paragraph(f"共有 {len(setting['failed'])} 项校验未通过，已保留不通过结论，处理建议见各保护说明。")
+        count = setting.get("finding_count", len(setting["failed"]))
+        doc.paragraph(f"共有 {len(setting['failed'])} 项校验未通过，合并重复提示后为 {count} 项。"
+                      "最小保护范围按线路全长的比例表示。零范围的电流取自距保护端 0.1% 处。")
+        if setting.get("findings"):
+            doc.table(["保护", "段别", "校验项", "计算值", "要求", "原记录"],
+                      [[r["protection"], r.get("stage", r["kind"]), r["check"], _f(r["actual"], 6),
+                        r.get("required", "见配合表"), "、".join(map(str, r["records"]))] for r in finding_rows(setting)])
     elif checked:
         doc.paragraph(f"已完成的 {checked} 项校验通过。")
     else:
         doc.paragraph("本次无可判定的校验结果。")
     if skipped:
         doc.paragraph(f"本次跳过 {skipped} 项保护或段别，未计入通过项，原因见各保护说明。")
+    if setting.get("cut_points"):
+        doc.paragraph(f"本次设有 {len(setting['cut_points'])} 个不配合点，未计入通过项，须核实实际配合关系。")
+    directions = list(direction_rows(setting))
+    if directions:
+        doc.heading("零序方向复核", 2)
+        doc.paragraph("按模型的方向判据作对照，未核实现场接线与闭锁逻辑。假设值仅用于查因。")
+        doc.table(["保护", "控制方向", "原Ⅰ段 / kA", "仅正向 / kA", "原Ⅱ段 / kA", "判断"],
+                  [[r["id"], r["direction"], _f(r["original_iset_ka"], 5), _f(r["forward_only_iset_ka"], 5),
+                    _f(r["second_iset_ka"], 5), r["conclusion"]] for r in directions])
     doc.paragraph(setting["notice"])
     return doc.save(path)
 

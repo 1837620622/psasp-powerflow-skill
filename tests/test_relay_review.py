@@ -169,3 +169,30 @@ class FailureEvidence(unittest.TestCase):
         rows = check(self.mutual, values)
         self.assertTrue(rows["P1B", "I2"]["where"]["sequential"])
         self.assertEqual(rows["P2B", "I02"]["where"]["type"], "2phg")
+
+    def test_review_delivery_separates_assumptions_from_results(self):
+        import tempfile
+        import zipfile
+        from openpyxl import load_workbook
+        from pfkit.reporting import calculation_book, excel
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "check.xlsx"
+            excel.checks_book(self.mutual, report)
+            book = load_workbook(report)
+            findings = book["异常定位"]
+            self.assertEqual(findings.max_row, 12)
+            self.assertTrue(findings.auto_filter.ref)
+            self.assertEqual(book["方向复核"].max_row, 5)
+            labels = list(book["方向复核"].values)
+            row = dict(zip(labels[0], next(r for r in labels if r[0] == "P1B"), strict=True))
+            self.assertEqual(row["控制方向"], "反向")
+            self.assertAlmostEqual(row["原Ⅰ段 / kA"], 2.0628236102, places=6)
+            self.assertIn("倒置", row["判断"])
+            book.close()
+            path = Path(tmp) / "notes.docx"
+            calculation_book.setting_book(normalize(example("grid-mutual-3w-example")), self.mutual, path)
+            with zipfile.ZipFile(path) as doc:
+                xml = doc.read("word/document.xml").decode()
+            self.assertIn("合并重复提示后为 11 项", xml)
+            self.assertIn("不配合点，未计入通过项", xml)
+            self.assertIn("反向", xml)
