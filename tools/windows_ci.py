@@ -61,7 +61,14 @@ def main():
             return entries
 
         launch("02-test.cmd", expected=3)
-        launch("01-install.cmd")
+        # Exercise the exact user package, without fetching a previous release.
+        bundle = base / "发行 ZIP"
+        subprocess.run([sys.executable, "tools/package.py", "--output", str(bundle)],
+                       cwd=ROOT, check=True, timeout=100)
+        subprocess.run([sys.executable, "-I", "-X", "utf8", str(src / "tools/auto_install.py"),
+                        "--from-dir", str(bundle)], env=env, cwd=base, check=True, timeout=300,
+                       stdin=subprocess.DEVNULL)
+        check(len(list((app / "releases").glob("*/02-test.cmd"))) == 1, "missing release launcher")
         check(all(row["registration"] == "manual" for row in installed_check().values()),
               "unexpected registration in installation report")
         check(target.read_bytes() == original, "default installation changed the MCP configuration")
