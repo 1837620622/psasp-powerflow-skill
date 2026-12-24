@@ -143,6 +143,43 @@ class ExportChecks(unittest.TestCase):
         self.assertTrue(self.compare("id,to\nL1,.5", table="branches",
                                      columns={"pj": "to"}, scale={"pj": -100})["ok"])
 
+    def test_decimal_scale_and_absolute_boundary(self):
+        self.r["buses"][0]["pd"] = .3
+        scaled = self.compare("id,pd\n1,3\n2,500\n", columns={"pd": "pd"},
+                              scale={"pd": .1}, atol=0)
+        self.assertTrue(scaled["ok"], scaled)
+        scaled = self.compare("id,pd\n1,3D+0\n2,5e2\n", columns={"pd": "pd"},
+                              scale={"pd": .1}, atol=0)
+        self.assertTrue(scaled["ok"], scaled)
+
+    def test_decimal_just_outside_tolerance_must_not_pass(self):
+        for x, atol, decimals in (("1.00500000000000000001", 0, {}),
+                                  ("1.0050000000000002", 1e-17, {}),
+                                  ("1.0100000000000000001", 0, {"vm": 2})):
+            with self.subTest(value=x):
+                result = self.compare(f"id,vm\n1,{x}\n2,.981\n",
+                                      columns={"vm": "vm"}, atol=atol, decimals=decimals)
+                self.assertFalse(result["ok"], result)
+                self.assertEqual(result["issues"][0]["code"], "DIFFERENCE")
+
+    def test_export_zero_outside_exact_threshold(self):
+        self.r["buses"][0]["qd"] = 0.00010000000000000002
+        result = self.compare("id,qd\n1,0\n2,0\n", columns={"qd": "qd"}, atol=.0001)
+        self.assertEqual(result["status"], "ALL_ZERO")
+        self.r["buses"][0]["qd"] = .0001
+        self.assertTrue(self.compare("id,qd\n1,0\n2,0\n", columns={"qd": "qd"}, atol=.0001)["ok"])
+        self.r["buses"][0]["qd"] = 0
+        invalid = self.compare("id,qd\n1,1e-900\n2,0\n", columns={"qd": "qd"}, atol=0)
+        self.assertEqual(invalid["status"], "MISMATCH")
+
+    def test_diff_large_integer_units_not_lost_to_float_conversion(self):
+        self.r["buses"][0]["qd"] = 2**53
+        other = copy.deepcopy(self.r)
+        other["buses"][0]["qd"] += 1
+        report = audit.diff(self.r, other)
+        self.assertEqual(report["changed"], 1)
+        self.assertEqual(report["differences"][0]["delta"], 1)
+
     def test_bad_settings(self):
         for options in (dict(atol=-1), dict(scale={"vm": 0}), dict(decimals={"vm": 2.5}),
                         dict(decimals={"vm": -1}), dict(scale={"kV": 100}), dict(sheet="xyz"),
