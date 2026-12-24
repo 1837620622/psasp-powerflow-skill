@@ -71,7 +71,7 @@ class ReleaseInstaller(unittest.TestCase):
         assets = {base + p.name: p.read_bytes() for p in (self.sums, self.archive)}
         urls = []
 
-        def fetch(url, **kwargs):
+        def fetch(url):
             urls.append(url)
             return BytesIO(assets[url])
 
@@ -83,7 +83,7 @@ class ReleaseInstaller(unittest.TestCase):
 
     def test_redirects_stay_on_https_release_assets(self):
         handler = bootstrap._GitHubRedirect()
-        req = Request(bootstrap.BASE + bootstrap.ARCHIVE)
+        req = Request(f"{bootstrap.RELEASES}/download/v{bootstrap.VERSION}/{self.archive.name}")
         for url in ("http://github.com/example", "https://example.org/file",
                     "https://github.com.example.org/file"):
             with self.subTest(url=url), self.assertRaises(ValueError):

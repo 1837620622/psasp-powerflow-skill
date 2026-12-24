@@ -19,11 +19,8 @@ from zipfile import BadZipFile, ZipFile, ZIP_STORED, ZIP_DEFLATED
 from zlib import error as ZipDataError
 
 VERSION = "2.1.0"
-FOLDER = f"psasp-powerflow-skill-v{VERSION}"
-ARCHIVE = FOLDER + ".zip"
 RELEASES = "https://github.com/1837620622/psasp-powerflow-skill/releases"
 LATEST = "https://api.github.com/repos/1837620622/psasp-powerflow-skill/releases/latest"
-BASE = f"{RELEASES}/download/v{VERSION}/"
 MAX_ARCHIVE = 16_000_000
 MAX_EXPANDED = 32_000_000
 VERSION_FILE = "skills/psasp-powerflow/scripts/pfkit/__init__.py"
