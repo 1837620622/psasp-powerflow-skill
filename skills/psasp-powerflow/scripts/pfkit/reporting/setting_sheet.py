@@ -17,7 +17,7 @@ def _stages(entry, kind):
 
 def _ct_ratio(entry):
     # Settings retain the configured CT as text. Secondary currents are already rounded.
-    ct = entry.get("ct")
+    ct = (entry.get("transformer") or {}).get("ct_hv") or entry.get("ct")
     if isinstance(ct, dict):
         return ct.get("ratio")
     if ct is None:
@@ -175,22 +175,35 @@ def calculation_book(setting, path):
     finish(ws, {13: 46}, formula_columns=("D", "E", "F", "G", "H", "J", "K"))
 
     ws = book.create_sheet("变压器保护")
-    ws.append(["保护", "变压器", "保护项", "系数", "额定电流 kA", "一次定值 kA", "程序计算 kA", "相对偏差", "动作时间 s",
-               "依据"])
+    ws.append(["保护", "变压器", "保护项", "系数", "输入电流 kA", "一次定值 kA", "程序计算 kA", "相对偏差", "动作时间 s",
+               "依据", "高压侧 CT 变比", "二次定值 A", "第二时限 s", "低电压 kV", "负序电压 kV", "开口三角电压 V"])
     r = 2
     for e in entries:
-        for s in _stages(e, "transformer"):
-            ie = e["transformer"]["stages"][0]["values"]["Ie_hv_a"] / 1000
+        stages = _stages(e, "transformer")
+        rated = next((s["values"]["Ie_hv_a"] / 1000 for s in stages if s["key"] == "DIFF"), None)
+        for s in stages:
+            ratio = _ct_ratio(e)
+            basis = s.get("basis") or s.get("formula") or ""
+            v = s.get("values", {})
             if s["key"] == "DIFF":
-                d = f"={_ref(crow, 'idiff_min_ie')}"
-            elif s["key"] == "TBAK":
-                d = f"={_ref(crow, 'krel_tbak')}/{_ref(crow, 'kre')}"
+                d, ie = f"={_ref(crow, 'idiff_min_ie')}", rated
+            elif s["key"] == "TBAK" and rated is not None:
+                d, ie = f"={_ref(crow, 'krel_tbak')}/{_ref(crow, 'kre')}", rated
+            elif s["key"] == "T0" and v.get("I02_max_ka") is not None:
+                d, ie = f"={_ref(crow, 'krel_0_2')}", v["I02_max_ka"]
+            elif s["key"] == "GAP":
+                d, ie = 1, 0.1
+                basis += "（间隙一次电流固定取 100 A）"
             else:
-                d, ie = 1, s["iset_ka"]
-            ws.append([e["id"], e.get("transformer_id"), s["stage"], d, ie, f"=D{r}*E{r}", s["iset_ka"],
-                       f"=ABS(F{r}-G{r})/MAX(ABS(G{r}),1E-9)", s.get("t_s"), s.get("basis") or s.get("formula")])
+                d, ie = None, None
+                basis += "（缺少输入，未复算）"
+            primary = f"=D{r}*E{r}" if d is not None else s["iset_ka"]
+            error = f"=ABS(F{r}-G{r})/MAX(ABS(G{r}),1E-9)" if d is not None else None
+            ws.append([e["id"], e.get("transformer_id"), s["stage"], d, ie, primary, s["iset_ka"],
+                       error, s.get("t_s"), basis, ratio, f"=F{r}*1000/K{r}" if ratio else s.get("iset_sec_a"),
+                       s.get("t2_s"), s.get("u_low_kv"), s.get("u2_kv"), s.get("u0_v")])
             r += 1
-    finish(ws, {10: 46}, formula_columns=("D", "F", "H"))
+    finish(ws, {10: 46}, formula_columns=("D", "F", "H", "L"))
     book.save(path)
 
 

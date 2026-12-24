@@ -94,3 +94,30 @@ class DistanceFormulas(unittest.TestCase):
         self.assertAlmostEqual(cell(ws.title, "H3"), 0.9 * 110000 / (3**0.5 * 200) / (1.2 * 1.5 / 0.85))
         ws["N2"] = 240
         self.assertAlmostEqual(_evaluate(book)(ws.title, "K2"), 0.0001 * 0.85 * 240 / 1100, places=10)
+
+
+def transformer_entry():
+    diff = current("DIFF", values=dict(Ie_hv_a=250))
+    backup = current("TBAK", t2_s=0.645, u_low_kv=77, u2_kv=4.44)
+    backup["t_s"] = 0.345
+    stages = [diff, backup, current("T0", values=dict(I02_max_ka=0.8)), current("GAP", u0_v=180)]
+    for s in stages:
+        s.update(iset_a=99000, iset_sec_a=825)
+    return dict(id="T", transformer_id="T1", transformer=dict(name="变压器保护", ct_hv="600/5", stages=stages))
+
+
+class TransformerFormulas(unittest.TestCase):
+    def test_transformer_ct_second_delay_and_neutral_settings(self):
+        entry = transformer_entry()
+        book = workbook(entry)
+        ws = book["变压器保护"]
+        cell = _evaluate(book)
+        self.assertAlmostEqual(cell(ws.title, "F4"), 1.1 * 0.8)
+        self.assertAlmostEqual(cell(ws.title, "F5"), 0.1)
+        self.assertEqual(ws["K2"].value, 120)
+        self.assertAlmostEqual(cell(ws.title, "L2"), 0.4 * 250 / 120)
+        self.assertEqual(ws["M3"].value, 0.645)
+        entry["transformer"]["stages"][2].pop("values")
+        legacy = workbook(entry)["变压器保护"]
+        self.assertIsNone(legacy["H4"].value)
+        self.assertIn("未复算", legacy["J4"].value)
