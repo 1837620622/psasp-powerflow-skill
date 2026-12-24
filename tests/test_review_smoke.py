@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 from tempfile import TemporaryDirectory
@@ -36,6 +37,32 @@ class ProtectionSmokeTests(unittest.TestCase):
             selfcheck.run(args, report)
         return report
 
+    def check_study_table(self, service, report):
+        doc = Path(__file__).resolve().parents[1] / "docs/paired-studies.md"
+        lines = doc.read_text(encoding="utf-8").splitlines()
+        for prefix, key in (("辐射", "setting"), ("双回", "setting_mutual_3w")):
+            old = service.page(report[key], "findings", limit=100)["rows"]
+            values = []
+            offset = 0
+            while offset is not None:
+                page = service.page(report[key + "_pass"], "checks", offset, 100)
+                values.extend(page["rows"])
+                offset = page["next_offset"]
+            cases = [row for row in lines if row.startswith("| " + prefix + " ")]
+            self.assertTrue(cases)
+            for row, finding in zip(cases, old, strict=True):
+                number, relay, before, after, limit = (s.strip() for s in row.split("|")[1:-1])
+                self.assertEqual([int(v) for v in re.findall(r"\d+", number)], finding["records"])
+                self.assertEqual(relay.split()[0], finding["protection"])
+                current = next(r for r in values if all(r[k] == finding[k] for k in ("protection", "key", "check")))
+                percent = finding.get("quantity") == "range_fraction"
+                if percent:
+                    self.assertEqual((before, after, limit), ("0%", f"{100 * current['actual']:.4f}%",
+                                                            f"{100 * current['threshold']:g}%"))
+                else:
+                    self.assertEqual((before, after, limit), (f"{finding['actual']:.6f}", f"{current['actual']:.6f}",
+                                                            f"{current['threshold']:g}"))
+
     def test_old_examples_are_ignored_and_only_sealed_runs_remain(self):
         self.legacy.mkdir()
         for name in EXAMPLES:
@@ -56,6 +83,7 @@ class ProtectionSmokeTests(unittest.TestCase):
         with patch.object(service, "call", side_effect=inspect):
             report = self.run_examples(service)
         self.assertTrue(report["ok"])
+        self.check_study_table(service, report)
         self.assertEqual([(r["setting_ok"], r["failed"], r["findings"]) for r in report["protection_review"]],
                          [(False, 6, 4), (False, 12, 11), (True, 0, 0), (True, 0, 0)])
         self.assertEqual([r["operating_failures"] for r in report["protection_review"]], [0, 8, 0, 0])
