@@ -80,6 +80,62 @@ class RelayArt(unittest.TestCase):
         self.assertNotEqual(root.find(".//*[@data-load='LD1']").get("points"),
                             root.find(".//*[@data-load='LD2']").get("points"))
 
+    def test_common_feeder_and_split_receiving_bus_do_not_merge(self):
+        m = network()
+        m["buses"] = [dict(id=a, name=a, kv=115) for a in ("X", "A", "B", "B2", "C", "D")]
+        m["lines"] = [dict(id=lid, length_km=14, **{"from": a, "to": b}) for lid, a, b in
+                      (("TX", "X", "A"), ("L1", "A", "B"), ("L2", "B2", "A"),
+                       ("L3", "B", "C"), ("L4", "B2", "D"))]
+        m["sources"] = [dict(id="S" + a, bus=a) for a in ("X", "B", "B2")]
+        m["transformers"] = m["transformers3"] = m["generators"] = []
+        m["protections"] = [dict(id=pid, line=line, at=at) for pid, line, at in
+                            (("P1", "L1", "A"), ("P1B", "L1", "B"), ("P2", "L2", "A"), ("P2B", "L2", "B2"))]
+        m["loads"] = [dict(id="LD" + b, bus=b, p_mw=16, q_mvar=5) for b in ("C", "D")]
+        diagrams.protection_map(m, self.path, ["L2@25%"])
+        root = self.read()
+        bars = {e.get("data-bus"): e for e in root.findall(".//*[@data-bus]")}
+        self.assertEqual(set(bars), {"X", "A", "B", "B2", "C", "D"})
+        self.assertEqual(bars["B"].get("x1"), bars["B2"].get("x1"))
+        self.assertLess(float(bars["B"].get("y2")), float(bars["B2"].get("y1")))
+        self.assertEqual(bars["C"].get("x1"), bars["D"].get("x1"))
+        wires = {e.get("data-branch"): e for e in root.findall(".//*[@data-branch]")}
+        self.assertEqual(wires["L1"].get("y1"), wires["L3"].get("y1"))
+        self.assertEqual(wires["L2"].get("y1"), wires["L4"].get("y1"))
+        self.assertNotEqual(wires["L1"].get("y1"), wires["L2"].get("y1"))
+        for line in m["lines"]:
+            wire = wires[line["id"]]
+            for k, end in (("1", "from"), ("2", "to")):
+                bus = bars[line[end]]
+                self.assertEqual(bus.get("x1"), wire.get("x" + k))
+                self.assertLess(float(bus.get("y1")), float(wire.get("y" + k)))
+                self.assertGreater(float(bus.get("y2")), float(wire.get("y" + k)))
+        for p in m["protections"]:
+            box = root.find(f".//*[@data-protection='{p['id']}']")
+            self.assertEqual(float(box.get("y")) + 6, float(wires[p["line"]].get("y1")))
+            self.assertLess(abs(float(box.get("x")) + 6 - float(bars[p["at"]].get("x1"))), 50)
+        mark = root.find(".//*[@data-location='L2@25%']")
+        self.assertAlmostEqual(float(mark.get("cx")), .75 * float(bars["B2"].get("x1")) +
+                               .25 * float(bars["A"].get("x1")))
+
+    def test_star_equivalent_transformer_tag_is_on_the_hv_branch(self):
+        diagrams.protection_map(network(), self.path)
+        root = self.read()
+        self.assertIn("星形等值", "".join(root.itertext()))
+        rect = root.find(".//*[@data-star-winding='T-H']")
+        tag = root.find(".//*[@data-protection='PT']")
+        self.assertAlmostEqual(float(rect.get("x")) + 17, float(tag.get("x")) + float(tag.get("width")) / 2)
+        self.assertGreater(float(tag.get("y")), float(rect.get("y")) + float(rect.get("height")))
+
+    def test_last_fault_caption_is_above_the_legend_rule_without_loads(self):
+        m = network()
+        m.update(buses=m["buses"][:2], lines=m["lines"][:1], protections=m["protections"][:2],
+                 transformers=[], transformers3=[])
+        diagrams.protection_map(m, self.path, ["L1@50%"])
+        root = self.read()
+        caption = next(e for e in root.findall(".//{*}text") if e.text == "L1@50%")
+        rule = root.findall(".//{*}line")[-1]
+        self.assertGreaterEqual(float(rule.get("y1")) - float(caption.get("y")), 15)
+
     def test_parallel_reversed_faults_and_all_protection_sites(self):
         diagrams.protection_map(network(), self.path, ["L1@25%", "L2@25%", "B", "B"])
         root = self.read()
