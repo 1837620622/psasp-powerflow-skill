@@ -31,13 +31,13 @@ def _walk(ctx, chosen):
             found.append(path[path.index(pid):] + [pid])
             return
         path = path + [pid]
-        for q in ctx.downstream(ctx.prot[pid]):
+        for q in sorted(ctx.downstream(ctx.prot[pid]), key=lambda item: item["id"]):
             visit(q["id"], path)
             if found:
                 return
         done.add(pid)
         order.append(pid)
-    for pid in chosen:
+    for pid in sorted(chosen):
         visit(pid, [])
         if found:
             return order, found[0]
@@ -50,15 +50,24 @@ def _order(ctx, chosen):
     DL/T 584-2017 5.3.2 c) and e) allow internal coordination of a double-circuit line, and preset
     non-coordination points in a ring. The opened link prefers one between parallel circuits.
     """
+    # A cut is a modelling assumption. Keep the weak end dependent on the
+    # source end, even when the caller requests the weak end alone.
+    source_buses = {s["bus"] for s in ctx.model["sources"]}
+
+    def priority(link):
+        upstream = ctx.prot[link[0]]
+        return not _parallel(ctx, *link), upstream.get("at") not in source_buses, link
+
     while True:
         order, cycle = _walk(ctx, chosen)
         if cycle is None:
             return order
         links = list(zip(cycle, cycle[1:], strict=False))
-        pick = next((lk for lk in links if _parallel(ctx, *lk)), links[-1])
+        pick = min(links, key=priority)
         check(pick not in ctx.cut, f"保护上下级关系存在无法打开的环路 {cycle}")
         ctx.cut.add(pick)
         ctx.cut_notes.append(dict(upstream=pick[0], downstream=pick[1], loop=cycle,
+                                  selection="优先平行回路，再按模型电源所在端、保护编号确定，需核实实际配合点",
                                   reason=("平行双回线内部按一回线故障两侧纵续动作考虑" if _parallel(ctx, *pick)
                                           else "环网中设置不配合点"),
                                   basis="DL/T 584-2017 5.3.2 c)、e)"))
