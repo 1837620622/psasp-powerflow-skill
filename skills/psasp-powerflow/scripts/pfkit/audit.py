@@ -96,11 +96,7 @@ def _bounded_rows(rows):
     return result
 
 
-def sheet_rows(path, sheet=None):
-    return _read_rows(path, sheet, {})
-
-
-def _read_rows(path, sheet, metadata, encoding=None):
+def sheet_rows(path, sheet=None, *, encoding=None, metadata=None):
     """Read literal values only. Never treat an Excel formula cache as evidence."""
     check(path.is_file() and not path.is_symlink() and path.stat().st_size < 32_000_000,
           "拒绝链接或超过 32 MB 的导出表")
@@ -135,7 +131,8 @@ def _read_rows(path, sheet, metadata, encoding=None):
     check(path.suffix.lower() in (".csv", ".tsv", ".txt"), "输入须为 CSV / TSV / XLSX")
     blob = path.read_bytes()
     text, _ = textcodec.decode(blob, encoding)
-    metadata.update(textcodec.describe(blob, encoding))
+    if metadata is not None:
+        metadata.update(textcodec.describe(blob, encoding))
     check("\x00" not in text, "文本编码或格式不支持")
     # Ignore delimiters within quoted text, particularly names containing commas.
     sample = list(islice(io.StringIO(text, newline=""), 80))
@@ -258,7 +255,7 @@ def audit_export(path, result, mapping):
           "拒绝链接或超过 32 MB 的导出表")
     initial = digest(path)
     metadata = {}
-    rows = _read_rows(path, mapping.get("sheet"), metadata, mapping.get("encoding"))
+    rows = sheet_rows(path, mapping.get("sheet"), metadata=metadata, encoding=mapping.get("encoding"))
     check(digest(path) == initial, "导出文件在读取过程中发生变化")
     if any(not _blank(v) for row in rows for v in row):
         check(head <= len(rows), "表头行无效")
