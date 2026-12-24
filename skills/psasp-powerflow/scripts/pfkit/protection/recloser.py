@@ -6,13 +6,13 @@ from ..verification.sensitivity import judge
 
 
 def _double_fed(ctx, p):
+    """Both ends stay energized with the line open: a source feeds each side."""
+    line = ctx.lines[p["line"]]
     for mode in ctx.mode_names:
         m = dict(ctx.study.mode(mode))
-        m = dict(m, out=list(m["out"]) + [p["line"]])
-        line = ctx.lines[p["line"]]
-        parts = islands(ctx.model, m)
-        ends = [g for g in parts if line["from"] in g["buses"] or line["to"] in g["buses"]]
-        if len(ends) == 2 and all(g["energized"] for g in ends):
+        m["out"] = list(m["out"]) + [p["line"]]
+        live = {b for g in islands(ctx.model, m) if g["energized"] for b in g["buses"]}
+        if line["from"] in live and line["to"] in live:
             return True
     return False
 
