@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 import sys
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from pfkit import consent
 from pfkit.common import check, load, unique
 from pfkit.service import Service

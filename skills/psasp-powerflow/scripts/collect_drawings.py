@@ -11,6 +11,9 @@ import sys
 import threading
 from uuid import uuid4
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from pfkit.common import Problem, check, workspace_root
 from pfkit.service import Service
 
