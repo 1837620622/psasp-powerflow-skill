@@ -224,12 +224,20 @@ def _topology(data, info):
 
 def _iterations(log):
     trace = []
-    for line in log.splitlines():
-        fields = [s.strip() for s in line.rstrip(" ,\t").split(",")]
-        if (len(fields) == 3 and fields[0].isdecimal() and fields[1]
-                and _NUMBER.fullmatch(fields[2])):
-            trace.append(dict(iteration=int(fields[0]), bus=fields[1].strip("'\""),
+    for index, line in enumerate(log.splitlines(), 1):
+        sequence, comma, _ = line.partition(",")
+        if not comma or not sequence.strip().isdecimal():
+            continue
+        # A bus label may contain a quoted comma. Never silently treat the
+        # previous row as final when the new mismatch is unreadable.
+        try:
+            fields = _row(line)
+            check(len(fields) >= 3 and not any(fields[3:]) and fields[1]
+                  and _NUMBER.fullmatch(fields[2]), "失配行需要序号、母线和有限数值")
+            trace.append(dict(iteration=int(fields[0]), bus=fields[1],
                               mismatch_pu=abs(number(fields[2]))))
+        except ValueError as exc:
+            raise Problem(f"LFCAL.LIS 第 {index} 行无法核验失配记录") from exc
     return trace
 
 
@@ -310,7 +318,11 @@ def _diagnose(data, files, max_age_h=168, *, age_as_warning=False):
         if _FAIL.search(log) or any(_NOT_CONVERGED.fullmatch(line.strip()) for line in log.splitlines()):
             problems.append(f"{k} 声明计算失败或未收敛")
         if k == "LFCAL.LIS":
-            trace = output["trace"] = _iterations(log)
+            try:
+                trace = output["trace"] = _iterations(log)
+            except Problem as exc:
+                problems.append(str(exc))
+                continue
             if trace:
                 output["recurring_buses"] = dict(Counter(r["bus"] for r in trace).most_common(5))
                 if case and trace[-1]["mismatch_pu"] > case["tolerance_pu"]:

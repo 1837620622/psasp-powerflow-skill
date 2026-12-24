@@ -85,3 +85,29 @@ class ArchiveTest(unittest.TestCase):
                 self.assertFalse(result["stale"])
                 with self.assertRaises(Problem):
                     svc.call(command, ".", options={"max_age_hour": 240})
+
+    def test_quoted_bus_with_comma_is_included_in_final_mismatch(self):
+        cards = _cards()
+        cards["LFCAL.LIS"] += "3,'北站,甲',2D-2,\n"
+        self.archive(cards)
+        state = native.inspect_temp(self.src, max_age_hours=240)
+        self.assertFalse(state["ok"])
+        self.assertEqual(state["trace"][-1]["bus"], "北站,甲")
+        self.assertEqual(state["trace"][-1]["iteration"], 3)
+        self.assertIn("末次失配", " ".join(state["issues"]))
+        with self.assertRaisesRegex(Problem, "末次失配"):
+            native.read_result(self.src, dict(power="pu", voltage="pu", angle="deg",
+                                              base_mva=100, j_end="injection", max_age_hours=240))
+
+    def test_corrupt_final_trace_cannot_reuse_prior_small_mismatch(self):
+        for last in ("3,南站,NaN", "3,南站,****", "3,南站,", "3,南站", "3,,1D-6"):
+            with self.subTest(line=last):
+                cards = _cards()
+                cards["LFCAL.LIS"] += last + "\n"
+                self.archive(cards)
+                result = operations.diagnose(self.src, max_age_hours=240)
+                self.assertFalse(result["ok"])
+                self.assertIn("SOLVER", {issue["code"] for issue in result["issues"]})
+                with self.assertRaisesRegex(Problem, "LFCAL.LIS"):
+                    native.read_result(self.src, dict(power="pu", voltage="pu", angle="deg",
+                        base_mva=100, j_end="injection", require_trace=False, max_age_hours=240))
