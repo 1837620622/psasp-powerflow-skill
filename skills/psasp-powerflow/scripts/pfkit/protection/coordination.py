@@ -4,7 +4,7 @@ from __future__ import annotations
 from ..common import check, number
 from ..standards.coefficients import Coefficients
 from ..verification import selectivity, sensitivity
-from . import advanced, distance, overcurrent, recloser, transformer, zero_sequence
+from . import advanced, direction, distance, overcurrent, recloser, transformer, zero_sequence
 from .context import Context
 
 _FLAGS = ("adaptive", "directional", "reclose_all")
@@ -121,6 +121,11 @@ def run(model, options=None):
         results[pid] = entry
     for pid in list(results):
         p = ctx.prot[pid]
+        if pid in chosen and "zero_sequence" in results[pid]:
+            block = results[pid]["zero_sequence"]
+            review = direction.review(ctx, p, block)
+            if review:
+                block["direction_review"] = review
         if p.get("line") and ("recloser" in p["types"] or opt.get("reclose_all")):
             results[pid]["recloser"] = recloser.setting(ctx, p, results)
         if p.get("line") and ("directional" in p["types"] or opt.get("directional")):
