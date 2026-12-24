@@ -1,19 +1,18 @@
-## PSASP Powerflow v2.1.0
+## PSASP Powerflow v2.2.0
 
-[自动安装与自检](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.1.0/docs/install.md) · [客户端接入](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.1.0/docs/clients.md) · [现场验收](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.1.0/docs/verification.md)
+[安装与更新](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.2.0/docs/install.md) · [变更记录](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.2.0/CHANGELOG.md) · [Windows 现场验收](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.2.0/docs/verification.md)
 
-### 直接交代任务
+### 运行目录与临时文件
 
-“导出后功率全是零，保留现场，不要重算。” 将原话交给 `psasp_route` 或 `route --request`，工具返回匹配的工程、检查信息和后续动作。多份作业有冲突时先选作业。启动真实求解前需要核对本轮输入和引擎。窗口写入保持默认关闭。
+新任务目录以用途开头，不加日期。按工具返回的 `run` 找到本次结果，时间查 `manifest.json` 中的 `utc`。自行编写的脚本若按旧格式搜索目录，请改为直接使用返回的路径。既有目录无需改名。
 
-### 已获授权用户安装或更新
+原生求解和实机取图子进程使用独立临时目录。退出或超时后尝试清理，只处理本次创建的缓存。保留工程 `Temp`、`native-temp`、图纸、计算结果、日志和备份。PSASP 的 `native-run.json` 会记录清理状态。
 
-- 下载 `psasp-powerflow-skill-v2.1.0.zip`，用 `SHA256SUMS.txt` 核对后完整解压。Windows 运行 `01-install.cmd`，Linux 运行 `sh 01-install.sh`。自检会读取部署副本并保存 `install-check.json`。
-- 以后用 `04-update.cmd --check` 或 `sh 04-update.sh --check` 查询正式版，去掉 `--check` 即可更新并自检。安装后按次调用，若需在手动安装过程中自动注册 MCP，请设置 `PSASP_REGISTER_MCP=1`。
-- CC Switch 可添加仓库 `1837620622/psasp-powerflow-skill`，选择 `main` 分支的 `psasp-powerflow`。由 CC Switch 更新技能，安装器使用 `--runtime-only`。在分发后的技能目录内用 `python -B scripts/cc_switch.py` 检查运行环境和技能版本是否一致。
+### 修复与升级
 
-### 修复
+- 启动新一轮本机确认时撤销同一请求尚未使用的旧凭据。取消确认后，示例命令停止执行。
+- MCP 按运行类型读取截图或原生 PNG，避免混用。CLI 和本机确认使用同一套参数检查。大表核对复用已解码的文本。
+- v2.1 用户可运行 `04-update.cmd` 或 `sh 04-update.sh`。CC Switch 用户先更新仓库里的技能，再同步本机运行环境。
+- 已获授权用户也可下载 `psasp-powerflow-skill-v2.2.0.zip`，核对 `SHA256SUMS.txt` 后解压。手动安装时可选 `PSASP_REGISTER_MCP=1`。默认按需运行。
 
-改进十进制容差边界、支路身份核对、分支功率全零诊断及末次迭代读取。批量遇到未知异常保留已完成工况和未执行清单。强化实机输入和窗口身份复核，拒绝类型错误的 MCP 请求。详见[版本记录](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.1.0/CHANGELOG.md)。
-
-自动检查使用合成数据，不启动任何厂商程序。PSASP 7.4.1 的真实潮流、窗口截图及原图仍需现场验收。
+自动检查覆盖合成数据、安装、自检、CLI、MCP、目录命名和清理边界。未启动厂商软件。PSASP 7.4.1 的真实求解、窗口截图和图纸仍需现场验收。
