@@ -376,12 +376,20 @@ def _deployment_doctor(script, action, python, scratch, version):
         raise ValueError(f"Unexpected {script.name} {action} receipt for version {version}")
 
 
+def _runtime_only(args):
+    return getattr(args, "runtime_only", False) or os.environ.get("PSASP_RUNTIME_ONLY") == "1"
+
+
 def install_and_verify(args):
     """Check each deployed copy, without opening a user project or retaining a server."""
     import re
     path = _receipt_path(args.workspace)
+    runtime = _runtime_only(args)
     report = dict(ok=False, native_tested=False, python=os.path.abspath(sys.executable),
+                  mode="runtime-only" if runtime else "installed",
                   version=None, clients=[], error="installation in progress")
+    if runtime:
+        report["runtime"] = {"cli": False, "mcp": False}
     _write_receipt(path, report)
     step = "source"
     try:
@@ -393,7 +401,7 @@ def install_and_verify(args):
         report["version"] = versions[0]
         original = _contents(SOURCE)
         step = "install"
-        records = install(args)
+        records = [] if runtime else install(args)
         for item in records:
             if not item.get("skill"):
                 continue
@@ -405,14 +413,16 @@ def install_and_verify(args):
             if _linked_destination(skill) or _contents(skill) != original:
                 raise ValueError(f"Deployed files do not match distribution for {row['client']}")
             row["files"] = True
-        if not report["clients"]:
+        if not runtime and not report["clients"]:
             raise ValueError("No deployed skill to check")
+        checks = [("runtime", SOURCE, report["runtime"])] if runtime else [
+            (row["client"], Path(row["skill"]), row) for row in report["clients"]]
         with tempfile.TemporaryDirectory(dir=path.parent, prefix="check-") as scratch:
-            for row in report["clients"]:
-                scripts = Path(row["skill"]) / "scripts"
+            for client, root, row in checks:
+                scripts = root / "scripts"
                 for key, name, action in (("cli", "pf.py", "doctor"),
                                           ("mcp", "mcp_once.py", "psasp_doctor")):
-                    step = row["client"] + "/" + key
+                    step = client + "/" + key
                     _deployment_doctor(scripts / name, action, report["python"], scratch, report["version"])
                     row[key] = True
     except Exception as exc:
@@ -431,6 +441,8 @@ def main():
     parser.add_argument("--client", choices=["codex", "claude", "both", "antigravity", "all"], required=True)
     parser.add_argument("--workspace", type=Path, default=Path.home() / "PSASP-Work")
     parser.add_argument("--upgrade", action="store_true", help="back up and replace a changed copy")
+    parser.add_argument("--runtime-only", action="store_true",
+                        help="verify the runtime only, leaving all skills and MCP settings to CC Switch")
     parser.add_argument("--verify-installed", action="store_true",
                         help="verify deployed files, CLI and one-shot MCP and save install-check.json")
     flags = parser.add_mutually_exclusive_group()
@@ -438,7 +450,7 @@ def main():
     flags.add_argument("--auto-register", action="store_true", help="register where a client is available")
     try:
         args = parser.parse_args()
-        if args.verify_installed:
+        if args.verify_installed or _runtime_only(args):
             install_and_verify(args)
         else:
             install(args)

@@ -50,7 +50,10 @@ fi
 "$py" -I -m pip check
 "$py" "$src/selfcheck.py" --root "$work"
 set -- "$src/install.py" --workspace "$work" --client all --upgrade --verify-installed
-if [ "${PSASP_REGISTER_MCP:-0}" = 1 ]; then
+if [ "${PSASP_RUNTIME_ONLY:-0}" = 1 ]; then
+    set -- "$@" --runtime-only
+    echo 'Runtime only. Manage skill updates and registration through CC Switch.'
+elif [ "${PSASP_REGISTER_MCP:-0}" = 1 ]; then
     set -- "$@" --auto-register
 else
     echo 'MCP client settings unchanged. Set PSASP_REGISTER_MCP=1 to register.'

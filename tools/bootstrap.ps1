@@ -195,16 +195,25 @@ try {
     $installArgs = @(
         (Join-Path $source 'install.py'), '--client', 'all', '--upgrade', '--workspace', $work, '--verify-installed'
     )
-    if ($env:PSASP_REGISTER_MCP -eq '1') {
+    $runtimeOnly = $env:PSASP_RUNTIME_ONLY -eq '1'
+    if ($runtimeOnly) {
+        $installArgs += '--runtime-only'
+        Write-InstallLog '只配置运行环境。技能安装、更新和客户端设置由 CC Switch 管理。'
+    } elseif ($env:PSASP_REGISTER_MCP -eq '1') {
         $installArgs += '--auto-register'
     } else {
         Write-InstallLog '保留客户端现有 MCP 配置。需要注册时可设置 PSASP_REGISTER_MCP=1 再运行安装。'
     }
-    Invoke-InstallStep '安装客户端技能并生成配置模板' $python $installArgs
+    $step = if ($runtimeOnly) { '复核运行环境' } else { '安装客户端技能并生成配置模板' }
+    Invoke-InstallStep $step $python $installArgs
     $report = Join-Path $base 'install-check.json'
     if (-not (Test-Path -LiteralPath $report -PathType Leaf)) { throw '未生成安装后自检记录。' }
-    Write-InstallLog "已复核安装目录、CLI 和单次 MCP。自检记录 $report"
-    Write-InstallLog '安装完成。请重新打开已安装的客户端，查看 PSASP Powerflow。'
+    if ($runtimeOnly) {
+        Write-InstallLog "运行环境检查完成，未修改技能或客户端配置。自检记录 $report"
+    } else {
+        Write-InstallLog "已复核安装目录、CLI 和单次 MCP。自检记录 $report"
+        Write-InstallLog '安装完成。请重新打开已安装的客户端，查看 PSASP Powerflow。'
+    }
     $exitStatus = 0
 } catch {
     $reason = $_.Exception.Message
