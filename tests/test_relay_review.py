@@ -225,3 +225,29 @@ class RelayTiming(unittest.TestCase):
         result = settings(example(), coefficients={"t_arc_min": 1.004})
         stage = result["P1"]["recloser"]["stages"][0]
         self.assertEqual(stage["t_s"], 1.004)
+
+
+class SequentialModes(unittest.TestCase):
+    def test_one_strong_infeed_does_not_mask_a_weaker_sequential_case(self):
+        from pfkit.protection.context import Context
+        from pfkit.standards.coefficients import Coefficients
+        raw = example("grid-mutual-3w-example")
+        raw["sources"].append(dict(id="Bfeed", bus="B", sk_max_mva=8000, sk_min_mva=8000, x0_x1=1))
+        raw["modes"][1]["out"] = ["Bfeed"]
+        ctx = Context(normalize(raw), Coefficients(), modes=["最大运行方式", "最小运行方式"])
+        p = ctx.prot["P1B"]
+        current, condition = ctx.end_min(p, lambda f: ctx.through(p, f), ["2ph"], "弱馈混合方式")
+        self.assertAlmostEqual(current, 1.8158344436, places=7)
+        self.assertTrue(condition["sequential"])
+        self.assertIn("最小运行方式", condition["mode"])
+        self.assertEqual(len(ctx.sequential), 1)
+
+    def test_single_source_disconnected_after_trip_is_explicitly_out_of_scope(self):
+        from pfkit.protection.context import Context
+        from pfkit.standards.coefficients import Coefficients
+        ctx = Context(normalize(example("grid-mutual-3w-example")), Coefficients())
+        p = ctx.prot["P1B"]
+        current, _ = ctx.end_min(p, lambda f: ctx.through(p, f), ["2ph"], "检修")
+        self.assertAlmostEqual(current, 1.8158344436, places=7)
+        self.assertEqual([x["status"] for x in ctx.sequential], ["EVALUATED", "EVALUATED", "DEENERGIZED"])
+        self.assertNotIn("current_ka", ctx.sequential[-1])
