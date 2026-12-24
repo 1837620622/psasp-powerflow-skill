@@ -32,7 +32,9 @@ _NO_RUN = (
     r"只读|read[ -]only|不(?:重算|运行|求解|仿真|执行)")
 _REVIEW = (r"(?:只|仅)(?:检查|查看|查|看|核对|确认).{0,15}(?:n\s*-\s*1|开断|工况|批量)|"
            r"(?:看|查|核对|确认).{0,20}(?:潮流计算结果|潮流结果|计算报告|计算日志)")
-_NO_CAPTURE = r"(?:不要|别|禁止|无需|不需要|不用).{0,4}(?:截图|截屏)|no screenshots?"
+_NO_CAPTURE = (
+    r"(?:不要|别|禁止|无需|不需要|不用|不许|不想|不).{0,5}(?:截图|截屏|截取.{0,8}画面)|"
+    r"(?:no|without|do\s+not|don['’]t|never)\s+(?:take\s+)?(?:a\s+)?(?:screenshots?|screen capture)")
 _TOOLS = {
     "snapshot": ("inspect", "psasp_snapshot"), "diagnose": ("inspect", "psasp_diagnose"),
     "discover": ("inspect", "psasp_discover"), "encoding": ("inspect", "psasp_encoding"),
@@ -261,7 +263,10 @@ def _choose(root, path, text, result, named):
         if re.search(r"调压|电压调整|voltage adjustment", text):
             needs.append("电压调整需补充目标、可调设备及限值，禁止自动改参数")
         needs.append("本机确认求解器与输入摘要，按本作业核对配置，未校准时只做原始值实机检查")
-        steps = [_step("native" if task == "solve" else "fieldtest", folder=folder)]
+        if task == "fieldtest" and re.search(_NO_CAPTURE, text):
+            steps = [_step("fieldtest", folder=folder, capture=False)]
+        else:
+            steps = [_step("native" if task == "solve" else "fieldtest", folder=folder)]
     else:
         steps = [_step(task, folder=folder)]
     if names and task in ("solve", "batch", "fieldtest"):
