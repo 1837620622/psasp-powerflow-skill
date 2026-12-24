@@ -94,11 +94,12 @@ class EncodingTests(unittest.TestCase):
     def test_newline_preservation_and_unsupported_layouts(self):
         text = "1,1,2,1,.1,.2,0,\r\n\n1,2,3,1,.3,.4,0,"
         raw = codecs.BOM_UTF16_BE + text.encode("utf-16-be")
-        out = native._change(raw, "LF.L2", 2, "in_service", 1, 0)
+        out, previous = native._change_with_original(raw, "LF.L2", 2, "in_service", 1, 0)
+        self.assertEqual(previous, "1")
         self.assertEqual(out, codecs.BOM_UTF16_BE + text.replace("1,2,3", "0,2,3").encode("utf-16-be"))
         for line in ("1,1,2,1,'0.1',.2,0,", "1,1,2,1,０.１,.2,0,", "1,1,2,1,.1,.2,0,\u2028"):
             with self.subTest(line=line), self.assertRaises(Problem):
-                native._change(line.encode(), "LF.L2", 1, "r", .1, .2)
+                native._change_with_original(line.encode(), "LF.L2", 1, "r", .1, .2)
 
     def test_utf16_diagnostics_and_dat_header(self):
         (self.root / "资料.DAT").write_bytes("PSASP6.21 LF\r\n9L\r\n0BMA\r\n".encode("utf-16"))
@@ -115,7 +116,10 @@ class EncodingTests(unittest.TestCase):
         path.write_bytes("名称,电压\r\n漏,1.01\r\n".encode("cp936"))
         result = dict(converged=True, buses=[dict(name="漏", vm=1.01)])
         mapping = dict(key="name", id_column="名称", columns={"vm": "电压"}, encoding="cp936")
+        info = {}
+        self.assertEqual(audit.sheet_rows(path, encoding="cp936", metadata=info)[1], ["漏", "1.01"])
         report = audit.audit_export(path, result, mapping)
+        self.assertEqual(info, report["text_format"])
         self.assertTrue(report["ok"])
         self.assertEqual(report["text_format"]["encoding"], "gbk")
 
