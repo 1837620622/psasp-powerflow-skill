@@ -1,17 +1,19 @@
-## PSASP Powerflow v2.0.0
+## PSASP Powerflow v2.1.0
 
-已获授权的用户请下载 `psasp-powerflow-skill-v2.0.0.zip`，对照 `SHA256SUMS.txt` 核验后完整解压。保留原来的作业副本和旧版封存记录。
+[自动安装与自检](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.1.0/docs/install.md) · [客户端接入](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.1.0/docs/clients.md) · [现场验收](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.1.0/docs/verification.md)
 
-### 升级前请注意
+### 直接交代任务
 
-- 原来的 `psasp_diagnose` 改用 `psasp_temp` 查时效和收敛，原来的 `psasp_inspect_faults` 改用 `psasp_diagnose` 查异常全零、孤岛等问题。
-- `audit` 要求明确列出 `columns`，`unchecked_columns` 提示还没核对的同名数值列。长表用 `psasp_read_page` 分页核验。
-- 批量能识别有明确证据的不收敛和解列，遇到未知故障会停批并列出未执行项。旧归档可继续诊断，按卡片小数精度核对负损耗。
-- 安装时默认不注册 MCP。需要时才启用 `PSASP_REGISTER_MCP=1`。保留已有客户端设置，旧连接需在客户端自行关闭。日常使用 CLI 或 `mcp_once.py`，单次调用结束即退出。
-- 求解器调用须在本机单次确认，180 秒内有效。单独填写 `confirm=true` 不允许执行。[授权操作](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.0.0/skills/psasp-powerflow/references/consent.md)
+“导出后功率全是零，保留现场，不要重算。” 将原话交给 `psasp_route` 或 `route --request`，工具返回匹配的工程、检查信息和后续动作。多份作业有冲突时先选作业。只有启动真实求解才会要求核对本轮输入和引擎。窗口写入保持默认关闭。
 
-Windows 使用 `01-install.cmd`，先执行 `.\02-test.cmd --check-only`，再把作业副本拖给 `02-test.cmd` 并核对本轮摘要。正式图纸用 `03-collect.cmd` 接收软件原生另存。Linux 使用 `sh 01-install.sh`。
+### 已获授权用户安装或更新
 
-本版自动检查只使用合成数据、CLI、MCP、安装与打包流程。未启动厂商程序，尚未通过真实 PSASP 7.4.1 求解、截图和原生导图验收。反馈前请剔除工程、许可和个人信息。
+- 下载 `psasp-powerflow-skill-v2.1.0.zip`，用 `SHA256SUMS.txt` 核对后完整解压。Windows 运行 `01-install.cmd`，Linux 运行 `sh 01-install.sh`。自检会读取部署副本并保存 `install-check.json`。
+- 以后用 `04-update.cmd --check` 或 `sh 04-update.sh --check` 查询正式版，去掉 `--check` 即可更新并自检。安装后按次调用，只有需要手动安装时自动注册 MCP 才设置 `PSASP_REGISTER_MCP=1`。
+- CC Switch 可添加仓库 `1837620622/psasp-powerflow-skill`，选择 `main` 分支的 `psasp-powerflow`。由 CC Switch 更新技能，安装器使用 `--runtime-only`。在分发后的技能目录内用 `python -B scripts/cc_switch.py` 检查运行环境和技能版本是否一致。
 
-[版本记录](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.0.0/CHANGELOG.md) · [实机步骤](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.0.0/docs/verification.md) · [客户端配置](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.0.0/docs/clients.md)
+### 修复
+
+改进十进制容差边界、支路身份核对、分支功率全零诊断及末次迭代读取。批量遇到未知异常保留已完成工况和未执行清单。强化实机输入和窗口身份复核，拒绝类型错误的 MCP 请求。详见[版本记录](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.1.0/CHANGELOG.md)。
+
+自动检查使用合成数据，不启动任何厂商程序。PSASP 7.4.1 的真实潮流、窗口截图及原图仍需现场验收。

@@ -10,7 +10,7 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**v2.0.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.0.0/psasp-powerflow-skill-v2.0.0.zip)　·　[安装接入](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.1.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.1.0/psasp-powerflow-skill-v2.1.0.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
@@ -31,9 +31,34 @@ Windows · Linux　/　CLI · MCP · Python API
 
 > 图例沿用先前由 PowSyBl 原生导出的独立算例。本版只做合成数据和接口验证。PSASP 计算只调用已授权的本机程序。没有可用引擎或本轮有效结果时，程序停止并记录原因。7.4.1 的实际安装、授权和图窗仍需现场验收。
 
+## 把这段发给电脑上的 Codex 或 Claude Code
+
+```text
+按 https://github.com/1837620622/psasp-powerflow-skill/blob/main/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
+```
+
+| 目前怎么使用 | 安装 | 以后怎么更新 |
+| --- | --- | --- |
+| 交给本机助手处理 | 发上面这段话 | 再发同一段，保留本机设置和工程 |
+| Windows CMD | 解压后运行 `01-install.cmd` | `04-update.cmd --check` 只查版本，`04-update.cmd` 升级并自检 |
+| Linux / macOS 终端 | `sh 01-install.sh` | `sh 04-update.sh --check` 只查版本，`sh 04-update.sh` 升级并自检 |
+| CC Switch | 添加 `1837620622/psasp-powerflow-skill`，选择 `main` 下的 `psasp-powerflow`。本机安装器加 `--runtime-only` | 从 CC Switch 检查并更新技能，`04-update` 同步运行环境，`scripts/cc_switch.py` 复核版本 |
+
+[安装校验、CC Switch 导入及升级](docs/install.md) · [手动接入其他客户端](docs/clients.md)。已安装 v2.0 的用户首次升级按上表安装。普通安装完成后查看 `install-check.json`。只用脚本时不会启动常驻服务。
+
+## 直接说要做的事
+
+| 交代任务 | 助手接下来做什么 |
+| --- | --- |
+| 导出全是零，先查一下，别重算 | 定位作业，检查近期结果、迭代与全零信号，提示留存现场和核对所需的导出列 |
+| 用这份工程做线路 N-1，再导出潮流分布图 | 列出工况计划，核对输入后再运行。完成后按图种从原软件收图 |
+| 这台电脑上的 PSASP 是什么版本 | 检查本机程序和版本线索，冲突时列出候选路径 |
+
+助手通过 `psasp_route` 或 `route --request` 读取原话并返回检查信息和后续步骤。识别任务时不执行求解，缺少软件或作业信息时只补齐所需信息。原工程只读，真实计算需要在本机确认当次输入。详见[命令与接口](skills/psasp-powerflow/references/api.md)。
+
 ## 从 v1.1 升级
 
-| 使用场景 | v2.0.0 的变化 |
+| 使用场景 | v2 系列的变化 |
 | --- | --- |
 | 原先用 MCP 查作业状态 | 旧 `psasp_diagnose` 改用 `psasp_temp`。旧 `psasp_inspect_faults` 改用 `psasp_diagnose` |
 | 导出表核对 | 明确指定 `columns`。检查 `unchecked_columns`，避免把电压一致当成功率也一致 |
@@ -45,7 +70,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.0.0/psasp-powerflow-skill-v2.0.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.0.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.1.0/psasp-powerflow-skill-v2.1.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.1.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 

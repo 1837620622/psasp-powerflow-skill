@@ -101,3 +101,13 @@ class ReleaseChecks(unittest.TestCase):
         agent = (SKILL / "agents/openai.yaml").read_text("utf-8")
         self.assertIn("psasp_route", agent)
         self.assertIn("allow_implicit_invocation: true", agent)
+
+    def test_auto_setup_link_is_pinned_and_verified(self):
+        from tools import auto_install
+        guide = (ROOT / "docs/install.md").read_text("utf-8")
+        self.assertEqual(auto_install.VERSION, VERSION)
+        self.assertIn(f"/v{VERSION}/tools/auto_install.py", guide)
+        self.assertIn(hashlib.sha256((ROOT / "tools/auto_install.py").read_bytes()).hexdigest(), guide)
+        for word in ("install-check.json", "01-install.cmd", "01-install.sh", "native_tested", "psasp_route"):
+            self.assertIn(word, guide)
+        self.assertIn("docs/install.md", (ROOT / "README.md").read_text("utf-8"))
