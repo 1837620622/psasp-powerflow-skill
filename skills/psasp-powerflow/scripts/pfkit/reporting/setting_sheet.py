@@ -26,6 +26,58 @@ def _ct_ratio(entry):
         return _ratio(ct, entry["id"])["ratio"]
 
 
+def _partner_stage(stage, first, second):
+    if "partner_stage" in stage:
+        return stage["partner_stage"]
+    # Older summaries used a fixed sentence ending. Ignore stage-like text inside a relay ID.
+    if stage.get("partner"):
+        return second if (stage.get("basis") or "").endswith("Ⅱ段配合") else first
+    return None
+
+
+def _minimum(left, right):
+    # min(a,b) = -max(-a,-b), using the same functions as the offline workbook checker.
+    return f"=-MAX(-{left},-{right})"
+
+
+def _current_row(pid, s, keys, rowmap, crow):
+    first, second, third = keys
+    phase = first == "I1"
+    k1, k2 = ("krel_i1", "krel_i2") if phase else ("krel_0_1", "krel_0_2")
+    key = s["key"]
+    r = rowmap[pid, key]
+    values = s.get("values", {})
+    product = f"=D{r}*E{r}"
+    if key == first:
+        return (f"={_ref(crow, k1)}", values["Ik_max_ka" if phase else "I0_max_ka"],
+                "末端最大三相短路电流" if phase else "区外最大 3I0", product)
+    if key == second:
+        target = _partner_stage(s, first, second)
+        partner = s.get("partner")
+        if target in (first, second) and (partner, target) in rowmap:
+            label = "Ⅰ段" if target == first else "Ⅱ段"
+            return (f"={_ref(crow, k2)}", f"=G{rowmap[partner, target]}", f"下级 {partner} {label}定值", product)
+        if phase and target == "LV" and "Ik_lv_max_ka" in values:
+            return f"={_ref(crow, k1)}", values["Ik_lv_max_ka"], "变压器低压侧故障时本侧最大电流", product
+        if not partner and phase and "Ik_max_ka" in values:
+            return f"={_ref(crow, k2)}*{_ref(crow, k1)}", values["Ik_max_ka"], "按末端三相短路假设下级Ⅰ段", product
+        if not partner and (pid, first) in rowmap:
+            own = rowmap[pid, first]
+            if phase:
+                return f"={_ref(crow, k2)}", f"=G{own}", "以本线Ⅰ段代替假想下级Ⅰ段", product
+            if values.get("Ksen_required") and "I0_min_ka" in values:
+                return (values["Ksen_required"], values["I0_min_ka"], "末端最小 3I0 除以灵敏系数，上限为本线Ⅰ段",
+                        _minimum(f"E{r}/D{r}", f"G{own}"))
+    if key == third:
+        if phase:
+            d = f"={_ref(crow, 'krel_i3')}*{_ref(crow, 'kss')}/{_ref(crow, 'kre')}"
+            return d, values["IL_max_a"] / 1000, "最大负荷电流", product
+        if (pid, second) in rowmap and "i0_last_max_a" in crow:
+            return (0.8, f"=G{rowmap[pid, second]}", "本线零序Ⅱ段乘 0.8，受末段电流上限约束",
+                    _minimum(f"D{r}*E{r}", f"{_ref(crow, 'i0_last_max_a')}/1000"))
+    return None, None, "未复算，缺少输入或配合段", s["iset_ka"]
+
+
 def calculation_book(setting, path):
     book = new_book()
     ws = book.create_sheet(COEF)
@@ -54,21 +106,10 @@ def calculation_book(setting, path):
             for s in _stages(e, kind):
                 r = rowmap[(e["id"], s["key"])]
                 basis = s.get("basis") or s.get("formula", "")
-                if s["key"] == keys[0]:
-                    k = "krel_i1" if kind == "overcurrent" else "krel_0_1"
-                    first = s["values"].get("Ik_max_ka", s["values"].get("I0_max_ka"))
-                    d, ein, note = f"={_ref(crow, k)}", first, "末端最大短路电流"
-                elif s["key"] == keys[1] and s.get("partner") and (s["partner"], keys[1 if "Ⅱ段配合" in basis else 0]) in rowmap:
-                    k = "krel_i2" if kind == "overcurrent" else "krel_0_2"
-                    target = rowmap[(s["partner"], keys[1 if "Ⅱ段配合" in basis else 0])]
-                    d, ein, note = f"={_ref(crow, k)}", f"=G{target}", f"下级 {s['partner']} 定值"
-                elif s["key"] == keys[2] and kind == "overcurrent":
-                    d = f"={_ref(crow, 'krel_i3')}*{_ref(crow, 'kss')}/{_ref(crow, 'kre')}"
-                    ein, note = s["values"]["IL_max_a"] / 1000, "最大负荷电流"
-                else:
-                    d, ein, note = 1, s["iset_ka"], "按依据直接取值"
-                ws.append([e["id"], e.get("line"), s["stage"], d, ein, note, f"=D{r}*E{r}", s["iset_ka"],
-                           f"=ABS(G{r}-H{r})/MAX(ABS(H{r}),1E-9)", ratio, f"=G{r}*1000/J{r}" if ratio else None,
+                d, ein, note, primary = _current_row(e["id"], s, keys, rowmap, crow)
+                error = f"=ABS(G{r}-H{r})/MAX(ABS(H{r}),1E-9)" if d is not None else None
+                ws.append([e["id"], e.get("line"), s["stage"], d, ein, note, primary, s["iset_ka"],
+                           error, ratio, f"=G{r}*1000/J{r}" if ratio else None,
                            s["t_s"], basis])
         finish(ws, {13: 46}, formula_columns=("D", "E", "G", "I", "K"))
 
