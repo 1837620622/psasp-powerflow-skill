@@ -55,7 +55,7 @@ def scnative(req):
     from .short_circuit import native_sc
     check(set(req.opt) <= {"inputs", "timeout"}, "scnative 只接受 inputs、timeout")
     check(req.src.is_dir(), "请指定作业 Temp 目录")
-    return native_sc.run(req.src, req.dest, req.opt, req.opt.get("timeout", 180))
+    return native_sc.run(req.src, req.dest, req.opt, req.opt.get("timeout", 180), approval=req.approval)
 
 
 def scimport(req):

@@ -95,8 +95,8 @@ def _request(service, command, path=None, *, options=None, profile=None, other=N
         from .short_circuit import native_sc
         check(profile is None and src.is_dir(), "短路原生计算需要作业目录，不接受 profile")
         opt.setdefault("timeout", 180)
-        plan = native_sc.plan(src, opt)
         inventory = native_sc._inventory(src)
+        plan = native_sc.plan(src, opt, inventory=inventory)
         return dict(req, job=str(src), engine="PSASP-SC", inputs={n: inventory[n]["sha256"] for n in plan["inputs"]},
                     installation=_binary(native_sc._executable(), root))
     opt.setdefault("timeout", 120)
