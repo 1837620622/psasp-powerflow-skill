@@ -711,7 +711,8 @@ def _execute(folder, dest, profile, timeout, expected_hash):
     except subprocess.TimeoutExpired as exc:
         log["error"] = "timeout"
         raise Problem(f"本次原生进程超过 {timeout} 秒，保留隔离现场，未采信结果") from exc
-    except (OSError, ValueError) as exc:
+    except Exception as exc:
+        log["error_type"] = type(exc).__name__
         log["error"] = str(exc)
         raise
     finally:
