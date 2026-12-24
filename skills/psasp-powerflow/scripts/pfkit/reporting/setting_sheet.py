@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..modeling.network import _ratio
-from .excel import finish, new_book
+from .excel import finish, new_book, sheet
 
 COEF = "整定系数"
 
@@ -204,7 +204,28 @@ def calculation_book(setting, path):
                        s.get("t2_s"), s.get("u_low_kv"), s.get("u2_kv"), s.get("u0_v")])
             r += 1
     finish(ws, {10: 46}, formula_columns=("D", "F", "H", "L"))
+    _skipped(book, setting)
     book.save(path)
+
+
+def _skipped(book, setting):
+    missing = setting.get("skipped", []) + setting.get("skipped_stages", [])
+    if missing:
+        sheet(book, "未整定", [("保护", "id"), ("类型", "kind"), ("段别", "stage"), ("原因", "reason")], missing)
+
+
+def _note(block, stage):
+    parts = [stage.get("basis") or stage.get("formula") or ""]
+    if block.get("pt_assumed"):
+        parts.append("PT 按额定电压与 0.1 kV 假定")
+    if "swing_block" in stage:
+        parts.append("经振荡闭锁" if stage["swing_block"] else "不经振荡闭锁")
+    for key, label, unit in (("u_low_kv", "低电压", "kV"), ("u2_kv", "负序电压", "kV"),
+                             ("u0_v", "开口三角电压", "V"), ("fast_ie", "差动速断", "Ie"),
+                             ("slope", "比率制动系数", ""), ("inrush_2nd", "二次谐波制动比", "")):
+        if stage.get(key) is not None:
+            parts.append(f"{label} {stage[key]:.8g} {unit}".strip())
+    return "，".join(p for p in parts if p)
 
 
 def setting_rows(setting):
@@ -223,10 +244,15 @@ def setting_rows(setting):
                     pri, unit, sec, sunit = s["iset_a"], "A", s.get("iset_sec_a"), "A"
                 else:
                     pri, unit, sec, sunit = None, "", None, ""
+                ct = block.get("ct_hv") or e.get("ct")
+                if isinstance(ct, dict):
+                    ct = ct.get("text") or ct.get("ratio")
+                failed = [c["name"] for c in s.get("checks", []) if c.get("ok") is False]
                 rows.append(dict(protection=e["id"], location=where, at=e.get("at"), kind=block["name"],
-                                 stage=s["stage"], primary=None if pri is None else round(pri, 3), unit=unit,
-                                 secondary=sec, sec_unit=sunit, t_s=None if s.get("t_s") is None else round(s["t_s"], 2),
-                                 ct=e.get("ct"), note=s.get("basis") or ""))
+                                 stage=s["stage"], primary=pri, unit=unit, secondary=sec, sec_unit=sunit,
+                                 t_s=s.get("t_s"), ct=ct, note=_note(block, s), t2_s=s.get("t2_s"),
+                                 pt_ratio=block.get("pt_ratio"), t_accel_s=s.get("t_accel_s"),
+                                 failed_checks="、".join(failed)))
     return rows
 
 
@@ -234,9 +260,12 @@ def setting_sheet(setting, path, title="保护定值单"):
     book = new_book()
     ws = book.create_sheet(title)
     ws.append(["保护", "被保护元件", "安装位置", "保护类型", "段别", "一次定值", "单位", "二次定值", "单位",
-               "动作时间 s", "CT 变比", "备注"])
+               "动作时间 s", "CT 变比", "备注", "第二时限 s", "PT 变比", "后加速时间 s", "本段未通过项（另见配合校验）"])
     for r in setting_rows(setting):
         ws.append([r["protection"], r["location"], r["at"], r["kind"], r["stage"], r["primary"], r["unit"],
-                   r["secondary"], r["sec_unit"], r["t_s"], r["ct"], r["note"]])
-    finish(ws, {12: 46})
+                   r["secondary"], r["sec_unit"], r["t_s"], r["ct"], r["note"], r["t2_s"], r["pt_ratio"],
+                   r["t_accel_s"], r["failed_checks"]])
+    finish(ws, {12: 46, 16: 32})
+    ws.auto_filter.ref = ws.dimensions
+    _skipped(book, setting)
     book.save(path)
