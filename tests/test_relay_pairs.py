@@ -88,3 +88,19 @@ class ReferenceNetworks(unittest.TestCase):
         self.assertFalse(bad["ok"])
         self.assertTrue(all(e["isolated"] and not e["selective"] and e["tripped"] == ["L1", "L2"]
                             for e in bad["events"]))
+
+
+class SweepCoverage(unittest.TestCase):
+    def test_sweep_includes_both_terminal_neighbourhoods_and_all_live_modes(self):
+        sys.path.insert(0, str(SKILL.parents[1] / "tools"))
+        self.addCleanup(sys.path.pop, 0)
+        from check_selectivity import iter_cases
+        for name, count in (("grid-pass", 7272), ("grid-mutual-3w-pass", 8888)):
+            model = normalize(load(ASSETS / f"{name}.json"))
+            events = list(iter_cases(model, dense=True))
+            self.assertEqual(len({tuple(e.items()) for e in events}), count)
+            self.assertEqual(len(events), count)
+            self.assertEqual({e["type"] for e in events}, {"1ph", "2ph", "2phg", "3ph"})
+            self.assertIn(dict(mode="最小运行方式", location="L1@0.1%", type="2ph", permanent=False), events)
+            self.assertIn(dict(mode="最大运行方式", location="L1@99.9%", type="1ph", permanent=True), events)
+            self.assertFalse(any(e["mode"] == "Ⅱ线检修两端接地" and e["location"].startswith("L2@") for e in events))
