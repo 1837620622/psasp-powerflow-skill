@@ -67,6 +67,13 @@ def _review(svc, name, result, *, expected):
     check(not result["skipped"] and not result["hand_problems"], f"{name} 有未整定保护或手算复核问题")
     check(all(c["origin"] == "default" for c in svc.page(result["run"], "coefficients", limit=100)["rows"]),
           f"{name} 使用了非默认系数")
+    remote_count = svc.page(result["run"], "remote_checks", limit=1)["total"]
+    replay_count = svc.page(result["run"], "trip_checks", limit=1)["total"]
+    operations = remote_count, replay_count, result["operating_failed_count"]
+    required = {"grid-example": (18, 0, 0), "grid-pass": (18, 0, 0),
+                "grid-mutual-3w-example": (26, 80, 8), "grid-mutual-3w-pass": (32, 80, 0)}
+    check(operations == required[name] and result["operating_ok"] is (operations[-1] == 0),
+          f"{name} 对端接地、动作抽查或异常数目偏离基准 {operations}")
     warning = []
     offset = 0
     while offset is not None:
@@ -75,6 +82,7 @@ def _review(svc, name, result, *, expected):
         offset = page["next_offset"]
     return dict(example=name, setting_ok=result["ok"], checked=values[0], failed=values[1], findings=values[2],
                 duplicates=result["duplicate_count"], skipped_stages=values[3], cut_points=values[4],
+                remote_count=remote_count, replay_count=replay_count, operating_failures=operations[-1],
                 zero_margin=warning, skipped_locations=result["sc_skipped"])
 
 

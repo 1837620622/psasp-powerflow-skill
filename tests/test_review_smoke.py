@@ -58,6 +58,9 @@ class ProtectionSmokeTests(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual([(r["setting_ok"], r["failed"], r["findings"]) for r in report["protection_review"]],
                          [(False, 6, 4), (False, 12, 11), (True, 0, 0), (True, 0, 0)])
+        self.assertEqual([r["operating_failures"] for r in report["protection_review"]], [0, 8, 0, 0])
+        self.assertEqual([r["remote_count"] for r in report["protection_review"]], [18, 26, 18, 32])
+        self.assertEqual([r["replay_count"] for r in report["protection_review"]], [0, 80, 0, 80])
         self.assertEqual([r["checked"] for r in report["protection_review"]], [74, 113, 74, 138])
         self.assertEqual([r["zero_margin"] for r in report["protection_review"][2:]],
                          [["P2/I02", "P3/I02"], ["P3/I02", "P4/I02"]])
