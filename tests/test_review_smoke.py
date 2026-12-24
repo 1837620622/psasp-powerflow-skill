@@ -1,4 +1,4 @@
-"""Use generated workspaces and the two packaged protection examples only."""
+"""Use generated workspaces and the four packaged protection examples only."""
 import json
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import selfcheck
 from pfkit.common import Problem, verify
 
-EXAMPLES = ("grid-example.json", "grid-mutual-3w-example.json")
+EXAMPLES = ("grid-example.json", "grid-mutual-3w-example.json", "grid-pass.json", "grid-mutual-3w-pass.json")
 
 
 class ProtectionSmokeTests(unittest.TestCase):
@@ -57,14 +57,19 @@ class ProtectionSmokeTests(unittest.TestCase):
             report = self.run_examples(service)
         self.assertTrue(report["ok"])
         self.assertEqual([(r["setting_ok"], r["failed"], r["findings"]) for r in report["protection_review"]],
-                         [(False, 6, 4), (False, 12, 11)])
-        self.assertEqual([p.name for p in inputs], [EXAMPLES[0]] * 4 + [EXAMPLES[1]] * 3)
-        self.assertEqual(len(set(inputs)), 2)
+                         [(False, 6, 4), (False, 12, 11), (True, 0, 0), (True, 0, 0)])
+        self.assertEqual([r["checked"] for r in report["protection_review"]], [74, 113, 74, 138])
+        self.assertEqual([r["zero_margin"] for r in report["protection_review"][2:]],
+                         [["P2/I02", "P3/I02"], ["P3/I02", "P4/I02"]])
+        self.assertEqual([p.name for p in inputs], [EXAMPLES[0]] * 4 + [EXAMPLES[1]] * 3
+                         + [EXAMPLES[2]] * 3 + [EXAMPLES[3]] * 3)
+        self.assertEqual(len(set(inputs)), 4)
         self.assertEqual(set(self.root.iterdir()), {self.legacy, self.root / "runs"})
         for name in EXAMPLES:
             self.assertEqual((self.legacy / name).read_bytes(), b'{"name": "unrelated fixture"}')
         for key in ("model", "shortcircuit", "setting", "simulate", "model_mutual_3w",
-                    "setting_mutual_3w", "simulate_mutual_3w"):
+                    "setting_mutual_3w", "simulate_mutual_3w", "model_pass", "setting_pass",
+                    "simulate_pass", "model_mutual_3w_pass", "setting_mutual_3w_pass", "simulate_mutual_3w_pass"):
             self.assertTrue(verify(service.resolve(report[key]))["ok"])
 
     def test_linked_legacy_folder_is_untouched_even_on_failure(self):
