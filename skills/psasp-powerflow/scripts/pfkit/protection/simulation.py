@@ -17,14 +17,20 @@ from ..short_circuit.batch import parse_location
 from ..short_circuit.sequence import Network, split_line
 
 
+# A relay that carries less than this (kA) does not start, so a relay with no source behind it,
+# whose impedance would read near zero for a bus fault, does not trip.
+PICKUP_KA = 0.01
+
+
 def _mho(zm, zset, phi):
-    if zset <= 0 or zm is None:
+    """Any measured loop inside the mho circle through the origin along the line angle."""
+    if zset <= 0 or not zm:
         return False
     centre = cmath.rect(zset / 2, math.radians(phi))
-    return abs(zm - centre) <= zset / 2
+    return any(abs(z - centre) <= zset / 2 for z in zm)
 
 
-def _measure(net, result, prot, k0, ftype):
+def _measure(net, result, prot, k0, ftype, phi=75.0):
     """Phase current, 3I0, forward flag and loop impedance (ohm) at the relay."""
     cx = result["_complex"]
     entry = None
@@ -40,15 +46,43 @@ def _measure(net, result, prot, k0, ftype):
     ia, ib, ic = F.phases(c0, c1, c2)
     zb = z_base(net.buses[prot["at"]]["kv"], net.base)
     base = entry["base_ka"]
-    if ftype in ("1ph", "2phg"):
-        denom = c0 + c1 + c2 + k0 * 3 * c0
-        zm = (v0 + v1 + v2) / denom * zb if abs(denom) > 1e-9 else None
+    va, vb, vc = F.phases(v0, v1, v2)
+    comp = k0 * 3 * c0
+
+    def loop(v, c):
+        return v / c * zb if abs(c) > 1e-9 else None
+    # Loop impedances a distance relay measures for this fault type (faulted loops only).
+    if ftype == "1ph":
+        zm = [loop(va, ia + comp)]
+    elif ftype == "2ph":
+        zm = [loop(v1 - v2, c1 - c2)]
+    elif ftype == "2phg":
+        zm = [loop(v1 - v2, c1 - c2), loop(vb, ib + comp), loop(vc, ic + comp)]
     else:
-        zm = (v1 - v2) / (c1 - c2) * zb if abs(c1 - c2) > 1e-9 else (v1 / c1 * zb if abs(c1) > 1e-9 else None)
-    if ftype == "3ph" and abs(c1) > 1e-9:
-        zm = v1 / c1 * zb
-    forward = (c1 * net_rot(net, prot["at"], result["bus"]).conjugate()).real > 0
-    return dict(i_ka=max(abs(ia), abs(ib), abs(ic)) * base, i0_ka=3 * abs(c0) * base, zm=zm, forward=forward)
+        zm = [loop(v1, c1)]
+    zm = [z for z in zm if z is not None] or None
+    # Direction from the sequence quantities at the relay: for a forward fault -V/I lies near the
+    # impedance angle behind the relay. Balanced faults use I1 against the pre-fault voltage.
+    turn = cmath.exp(-1j * math.radians(phi))
+
+    def ahead(v, c):
+        return ((-v / c) * turn).real > 0 if abs(c) > 1e-9 else None
+    zero_forward = ahead(v0, c0)
+    if ftype == "3ph":
+        forward = (c1 * net_rot(net, prot["at"], result["bus"]).conjugate() / turn).real > 0
+    elif abs(c2) >= abs(c0):
+        forward = ahead(v2, c2)
+    else:
+        forward = zero_forward
+    return dict(i_ka=max(abs(ia), abs(ib), abs(ic)) * base, i0_ka=3 * abs(c0) * base, zm=zm,
+                forward=bool(forward), zero_forward=bool(zero_forward))
+
+
+def _incident(model, bus):
+    out = {x["id"] for x in model["lines"] if bus in (x["from"], x["to"])}
+    out |= {x["id"] for x in model["transformers"] if not x.get("parent") and bus in (x["hv"], x["lv"])}
+    out |= {t["id"] for t in model.get("transformers3", []) if bus in (t["hv"], t["mv"], t["lv"])}
+    return out
 
 
 def net_rot(net, bus, fault_bus):
@@ -73,7 +107,7 @@ def _operate(entry, m, k0_phi, ftype, directional):
             if directional and not m["forward"]:
                 hit = False
         elif kind == "zero_sequence":
-            hit = ftype in ("1ph", "2phg") and m["i0_ka"] >= s["iset_ka"] and m["forward"]
+            hit = ftype in ("1ph", "2phg") and m["i0_ka"] >= s["iset_ka"] and m["zero_forward"]
         else:
             hit = m["forward"] and _mho(m["zm"], s["zset_ohm"], k0_phi)
         if hit and (best is None or s["t_s"] < best[1]["t_s"]):
@@ -86,6 +120,7 @@ def simulate(model, setting_result, events, coeffs):
     entries = {e["id"]: e for e in setting_result["settings"]}
     prots = {p["id"]: p for p in model["protections"]}
     modes = {m["name"]: m for m in model["modes"]}
+    three = {t["id"]: t for t in model.get("transformers3", [])}
     tb = coeffs["t_breaker"]
     out = []
     for n, ev in enumerate(events, 1):
@@ -105,6 +140,10 @@ def simulate(model, setting_result, events, coeffs):
             r = None
             if node in net.index:
                 r = F.solve(net, node, ftype, zf_ohm=zf, prefault_v=coeffs["prefault_v"], keep_complex=True)
+            if r is not None and r["fault_ka"] < 1e-4 and not seq:
+                seq.append(dict(t_s=0.0, event="故障电流近似为零（无零序通路的单相接地等），保护不动作，按绝缘监察告警处理"))
+                cleared = 0.0
+                break
             if r is None or r["fault_ka"] < 1e-4:
                 if cleared is None:
                     cleared = t_now
@@ -126,8 +165,8 @@ def simulate(model, setting_result, events, coeffs):
                     continue
                 dist = entry.get("distance") or {}
                 k0 = cmath.rect(dist.get("k0", {}).get("mag", 0.0), math.radians(dist.get("k0", {}).get("deg", 0.0)))
-                m = _measure(net, r, p, k0, ftype)
-                if m is None:
+                m = _measure(net, r, p, k0, ftype, dist.get("line_angle_deg", 75.0))
+                if m is None or m["i_ka"] < PICKUP_KA:
                     continue
                 directional = bool(entry.get("directional") and any(d["needs_direction"] for d in entry["directional"]))
                 hit = _operate(entry, m, dist.get("line_angle_deg", 75.0), ftype, directional)
@@ -138,7 +177,9 @@ def simulate(model, setting_result, events, coeffs):
             for pid, entry in entries.items():
                 p = prots[pid]
                 if p.get("transformer") and entry.get("transformer") and p["transformer"] not in state["out"]:
-                    i_hv = next((b["imax_ka"] for b in r["branches"] if b["id"] == p["transformer"]), 0.0)
+                    branch_id = three[p["transformer"]]["windings"]["H"] if p["transformer"] in three \
+                        else p["transformer"]
+                    i_hv = next((b["imax_ka"] for b in r["branches"] if b["id"] == branch_id), 0.0)
                     bak = next((s for s in entry["transformer"]["stages"] if s["key"] == "TBAK"), None)
                     if bak and i_hv >= bak["iset_ka"]:
                         candidates.append((bak["t_s"], pid, ("transformer", bak), dict(i_ka=i_hv)))
@@ -162,9 +203,14 @@ def simulate(model, setting_result, events, coeffs):
                 cleared = t_now
         faulted = line
         tripped = sorted({s.get("element") for s in seq if s.get("event") == "跳闸"})
-        selective = faulted is None or tripped == [faulted] or set(tripped) <= {faulted}
+        if faulted is not None:
+            selective = set(tripped) <= {faulted}
+        else:
+            # A bus fault is isolated selectively when only elements connected to that bus trip.
+            selective = set(tripped) <= _incident(model, bus)
         out.append(dict(event=n, mode=mode["name"], location=str(ev.get("location")), type=ftype, zf_ohm=zf,
                         permanent=permanent, sequence=seq, cleared_s=round(cleared, 3) if cleared is not None else
                         (seq[-1]["t_s"] if seq else None), tripped=tripped, selective=bool(selective),
+                        isolated=not any(s["event"].startswith("无保护动作") for s in seq),
                         note="准稳态动作时序，不含电磁暂态、CT 饱和和断路器失灵"))
-    return dict(source="simulation-python", events=out, ok=all(e["selective"] for e in out))
+    return dict(source="simulation-python", events=out, ok=all(e["selective"] and e["isolated"] for e in out))

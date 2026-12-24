@@ -29,9 +29,31 @@ def invert(matrix):
 
 
 def split_line(model, line_id, fraction):
-    """Copy the model with a temporary node at fraction (0..1) along the line, from its 'from' end."""
+    """Copy the model with a temporary node at fraction (0..1) along the line, from its 'from' end.
+
+    A line with a zero-sequence mutual is split together with its partner at the same place, so
+    each half keeps its share of the coupling.
+    """
     check(0 < fraction < 1, "线路故障位置须在 0 与 1 之间，端点请用母线故障")
     new = copy.deepcopy(model)
+    node = _split(new, line_id, fraction)
+    for mu in new.get("mutuals", []):
+        if line_id not in mu["pair"]:
+            continue
+        other = mu["pair"][1] if mu["pair"][0] == line_id else mu["pair"][0]
+        f_other = fraction if mu["same_direction"] else 1 - fraction
+        _split(new, other, f_other)
+        first = {line_id: line_id + "#1", other: other + ("#1" if mu["same_direction"] else "#2")}
+        second = {line_id: line_id + "#2", other: other + ("#2" if mu["same_direction"] else "#1")}
+        new["mutuals"].remove(mu)
+        for names, share, tag in ((first, fraction, "#1"), (second, 1 - fraction, "#2")):
+            new["mutuals"].append(dict(mu, id=mu["id"] + tag, pair=[names[p] for p in mu["pair"]],
+                                       r0m_ohm=mu["r0m_ohm"] * share, x0m_ohm=mu["x0m_ohm"] * share))
+        break
+    return new, node
+
+
+def _split(new, line_id, fraction):
     line = next((x for x in new["lines"] if x["id"] == line_id), None)
     check(line is not None, f"未知线路 {line_id}")
     node = f"{line_id}@{fraction * 100:g}%"
@@ -46,7 +68,12 @@ def split_line(model, line_id, fraction):
     line["to"] = node
     line["id"] = line_id + "#1"
     new["lines"].append(second)
-    return new, node
+    return node
+
+
+def mu_bus(ends):
+    """A bus of the first energized line of a coupled pair, for the per-unit base."""
+    return next(e[1] for e in ends if e[1] is not None)
 
 
 class Network:
@@ -110,9 +137,10 @@ class Network:
             check(abs(z) > EPS, "电源或接地支路阻抗为零")
             y[seq][self.index[a]][self.index[a]] += 1 / z
 
+        coupled = self._mutual_pairs(model, mode, on)
         for x in on["lines"]:
             z = equipment.line(x, self.buses, base)
-            for seq, zz in ((1, z["z1"]), (2, z["z1"]), (0, z["z0"])):
+            for seq, zz in ((1, z["z1"]), (2, z["z1"])) + (() if x["id"] in coupled else ((0, z["z0"]),)):
                 series(seq, x["from"], x["to"], zz)
             if include_charging and z["b1"]:
                 for seq in (1, 2):
@@ -146,6 +174,8 @@ class Network:
                                       z2=z["z1"], z0=z0 + 3 * zn_h + 3 * zn_l if zero == "series" else None,
                                       zero_path=zero, z0_shunt=(z0 + 3 * (zn_h if zero == "hv-shunt" else zn_l))
                                       if zero in ("hv-shunt", "lv-shunt") else None))
+        for pair in self._pairs:
+            self._stamp_pair(y[0], pair)
         self.injectors = []
         level = mode.get("source_level", "max") if mode else "max"
         for x in on["sources"]:
@@ -164,6 +194,61 @@ class Network:
         self.shift = self._shifts(on)
         self.z = {1: invert(y[1]), 2: invert(y[2])}
         self.z[0] = self._zero_inverse(y[0])
+
+    def _mutual_pairs(self, model, mode, on):
+        """Coupled zero-sequence pairs in this mode; a grounded line out of service keeps its loop."""
+        self._pairs = []
+        live = {x["id"]: x for x in on["lines"]}
+        everything = {x["id"]: x for x in model["lines"]}
+        grounded = set((mode or {}).get("grounded_out", []))
+        coupled = set()
+        for mu in model.get("mutuals", []):
+            ends = []
+            for lid in mu["pair"]:
+                if lid in live:
+                    x = live[lid]
+                    ends.append((lid, x["from"], x["to"], x))
+                elif lid.split("#")[0] in grounded and lid in everything:
+                    ends.append((lid, None, None, everything[lid]))
+                else:
+                    ends.append(None)
+            if None in ends or all(e[1] is None for e in ends):
+                continue
+            if any(e[1] is not None and (e[1] not in self.index or e[2] not in self.index) for e in ends):
+                continue
+            zs = [equipment.line(e[3], self.buses, self.base)["z0"] for e in ends]
+            kv = self.buses[mu_bus(ends)]["kv"]
+            zm = complex(mu["r0m_ohm"], mu["x0m_ohm"]) / (kv * kv / self.base)
+            if not mu["same_direction"]:
+                zm = -zm
+            det = zs[0] * zs[1] - zm * zm
+            check(abs(det) > EPS, f"零序互感 {mu['id']} 使耦合阻抗矩阵奇异")
+            yb = [[zs[1] / det, -zm / det], [-zm / det, zs[0] / det]]
+            self._pairs.append(dict(id=mu["id"], ends=[(e[0], e[1], e[2]) for e in ends], y=yb))
+            coupled.update(e[0] for e in ends if e[1] is not None)
+        return coupled
+
+    def _stamp_pair(self, y0, pair):
+        rows = []
+        for _lid, a, b in pair["ends"]:
+            rows.append({} if a is None else {self.index[a]: 1, self.index[b]: -1})
+        for p, rp in enumerate(rows):
+            for q, rq in enumerate(rows):
+                for i, si in rp.items():
+                    for j, sj in rq.items():
+                        y0[i][j] += si * sj * pair["y"][p][q]
+
+    def zero_current(self, branch_id, v0):
+        """Zero-sequence series current of a line, counting its mutual partner. v0: bus -> V0."""
+        for pair in self._pairs:
+            for k, (lid, _a, _b) in enumerate(pair["ends"]):
+                if lid == branch_id:
+                    total = 0j
+                    for m, (_other, a, b) in enumerate(pair["ends"]):
+                        if a is not None:
+                            total += pair["y"][k][m] * (v0(a) - v0(b))
+                    return total
+        return None
 
     def _shifts(self, on):
         """Positive-sequence angle of each bus relative to the first, from transformer clock numbers."""

@@ -17,12 +17,18 @@ class Context:
         self.study = Study(model, prefault_v=coeffs["prefault_v"])
         self.mode_names = modes or [m["name"] for m in model["modes"]]
         self.lines = {x["id"]: x for x in model["lines"]}
-        self.transformers = {x["id"]: x for x in model["transformers"]}
+        self.transformers = {x["id"]: x for x in model["transformers"] if not x.get("parent")}
+        for t in model.get("transformers3", []):
+            # A three-winding unit is seen from its high-voltage side through the H winding branch.
+            self.transformers[t["id"]] = dict(t, branch_hv=t["windings"]["H"], far=[t["mv"], t["lv"]],
+                                              uk_pct=min(t["uk_hm_pct"], t["uk_hl_pct"]))
         self.buses = {b["id"]: b for b in model["buses"]}
         self.prot = {p["id"]: p for p in model["protections"]}
         self.scan_step = scan_step
         self._cache = {}
         self.trace = []
+        self.cut, self.cut_notes = set(), []
+        self.sequential = []
 
     # ---- locations -------------------------------------------------------------
     def along(self, p, frac):
@@ -59,7 +65,7 @@ class Context:
     def tr_side(self, tr, result, side="hv"):
         """Maximum phase current through a transformer on its hv or lv side."""
         for b in result["branches"]:
-            if b["id"] == tr["id"]:
+            if b["id"] == tr.get("branch_hv", tr["id"]):
                 return b["imax_ka"] if side == "hv" else b.get("j_imax_ka", 0.0)
         return 0.0
 
@@ -79,14 +85,54 @@ class Context:
                     value = measure(self.fault(mode, loc, t))
                     if value is None:
                         continue
+                    if mode_kind == "min" and value < 1e-6:
+                        # No current at all: no source behind the relay in this mode. DL/T 584-2017
+                        # 7.1.6 lets such a case be checked as sequential tripping after the far end opens.
+                        self.sequential.append(dict(item=label, mode=mode, location=str(loc), type=t))
+                        continue
                     if best is None or (value > best[0] if mode_kind == "max" else value < best[0]):
                         best = (value, dict(mode=mode, location=str(loc), type=t))
         check(best is not None, f"{label} 没有可用的运行方式或故障点")
         self.trace.append(dict(item=label, value=_fmt(best[0], 4), **best[1], kind=mode_kind))
         return best
 
+    def end_min(self, p, measure, types, label):
+        """Minimum at the far end of the protected line; falls back to sequential tripping.
+
+        When the relay sees no current in every mode (no source behind it), DL/T 584-2017 7.1.6
+        lets the check assume the far-end breaker has opened first: the fault then sits at the open
+        line end and the relay is the only path left.
+        """
+        try:
+            return self.extreme(measure, [self.along(p, 1.0)], types, mode_kind="min", elements=[p["line"]],
+                                label=label)
+        except ValueError:
+            pass
+        far, spot = p["far"], self.along(p, 0.999)
+        names = []
+        for base in self.modes_with([p["line"]]):
+            name = f"{base}｜{p['line']} {far} 侧先跳"
+            if name not in self.study.modes:
+                self.study.modes[name] = dict(self.study.mode(base), name=name, open_ends=[[p["line"], far]])
+            names.append(name)
+        best = None
+        for name in names:
+            for t in types:
+                try:
+                    value = measure(self.fault(name, spot, t))
+                except ValueError:
+                    break  # the fault point is dead with the far end open in this mode
+                if value is not None and value > 1e-6 and (best is None or value < best[0]):
+                    best = (value, dict(mode=name, location=spot, type=t, sequential=True))
+        check(best is not None, f"{label} 在各运行方式及相继动作下都没有故障电流")
+        self.trace.append(dict(item=label + "（相继动作）", value=_fmt(best[0], 4), **best[1], kind="min"))
+        return best
+
     # ---- structure -------------------------------------------------------------
     def downstream(self, p):
+        return [q for q in self._downstream(p) if (p["id"], q["id"]) not in self.cut]
+
+    def _downstream(self, p):
         if p.get("downstream"):
             out = []
             for pid in p["downstream"]:
@@ -100,9 +146,40 @@ class Context:
                     and self.transformers[q["transformer"]]["hv"] == far]
             return out
         if "transformer" in p:
-            lv = self.transformers[p["transformer"]]["lv"]
-            return [q for q in self.model["protections"] if q.get("line") and q["at"] == lv]
+            far = set(self.far_buses(self.transformers[p["transformer"]]))
+            return [q for q in self.model["protections"] if q.get("line") and q["at"] in far]
         return []
+
+    def far_buses(self, tr):
+        """Buses beyond a transformer seen from its high-voltage side."""
+        return list(tr.get("far") or [tr["lv"]])
+
+    def partner(self, line_id):
+        """The zero-sequence coupled partner line and its mutual, if any."""
+        for mu in self.model.get("mutuals", []):
+            if line_id in mu["pair"]:
+                return (mu["pair"][1] if mu["pair"][0] == line_id else mu["pair"][0]), mu
+        return None, None
+
+    def open_end_modes(self, line_id):
+        """Synthetic modes with the partner line open at one end, and the fault spot at that open end.
+
+        DL/T 584-2017 7.2.1.4 a): for parallel lines with zero-sequence mutual, the out-of-zone fault
+        for zero-sequence stage I may lie at the open breaker of the other line.
+        """
+        other, _ = self.partner(line_id)
+        if other is None:
+            return []
+        line = self.lines[other]
+        out = []
+        for base in self.modes_with([line_id, other]):
+            for end, spot in ((line["to"], f"{other}@99.9%"), (line["from"], f"{other}@0.1%")):
+                name = f"{base}｜{other} {end} 侧断开"
+                if name not in self.study.modes:
+                    self.study.modes[name] = dict(self.study.mode(base), name=name,
+                                                  open_ends=[[other, end]])
+                out.append((name, spot))
+        return out
 
     def line_ohm(self, line_id):
         x = self.lines[line_id]

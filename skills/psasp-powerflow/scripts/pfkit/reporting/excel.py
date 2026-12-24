@@ -65,12 +65,21 @@ def model_book(model, path):
     sheet(book, "变压器", [("编号", "id"), ("高压侧", "hv"), ("低压侧", "lv"), ("容量 MVA", "sn_mva"), ("Uk %", "uk_pct"),
                         ("Pk kW", "pk_kw"), ("接线组别", "vector_group"), ("高压中性点", "hv_neutral"),
                         ("低压中性点", "lv_neutral"), ("X0/X1", "x0_x1"), ("投运", "in_service")], model["transformers"])
+    if model.get("transformers3"):
+        sheet(book, "三绕组变压器", [("编号", "id"), ("高压侧", "hv"), ("中压侧", "mv"), ("低压侧", "lv"),
+                                 ("容量 MVA", "sn_mva"), ("Uk高中 %", "uk_hm_pct"), ("Uk高低 %", "uk_hl_pct"),
+                                 ("Uk中低 %", "uk_ml_pct"), ("星形等值 %", "star_uk_pct"), ("接线组别", "vector_group"),
+                                 ("星形点", "star")], model["transformers3"])
+    if model.get("mutuals"):
+        sheet(book, "零序互感", [("编号", "id"), ("线路", "pair"), ("R0m Ω", "r0m_ohm"), ("X0m Ω", "x0m_ohm"),
+                             ("同向", "same_direction")], model["mutuals"])
     sheet(book, "系统电源", [("编号", "id"), ("母线", "bus"), ("最大短路容量 MVA", "sk_max_mva"),
                          ("最小短路容量 MVA", "sk_min_mva"), ("X0/X1", "x0_x1"), ("接地", "grounded")], model["sources"])
     sheet(book, "发电机", [("编号", "id"), ("母线", "bus"), ("容量 MVA", "sn_mva"), ("Xd''", "xd2"), ("X2", "x2"),
                         ("X0", "x0"), ("接地", "grounded")], model["generators"])
     sheet(book, "负荷", [("编号", "id"), ("母线", "bus"), ("P MW", "p_mw"), ("Q Mvar", "q_mvar")], model["loads"])
-    sheet(book, "运行方式", [("名称", "name"), ("类型", "kind"), ("电源水平", "source_level"), ("停运设备", "out")],
+    sheet(book, "运行方式", [("名称", "name"), ("类型", "kind"), ("电源水平", "source_level"), ("停运设备", "out"),
+                         ("检修两端接地", "grounded_out")],
           model["modes"])
     sheet(book, "保护配置", [("编号", "id"), ("线路", "line"), ("变压器", "transformer"), ("母线", "bus"),
                          ("安装母线", "at"), ("类型", "types"), ("CT", "ct"), ("最大负荷 A", "max_load_a")],

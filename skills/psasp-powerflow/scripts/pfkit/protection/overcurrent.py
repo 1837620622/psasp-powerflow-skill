@@ -8,6 +8,10 @@ def _a(ka):
     return ka * 1000.0
 
 
+# Below this current (kA) a relay is treated as seeing no fault current at all.
+WEAK_KA = 1e-3
+
+
 def scan_reach(ctx, p, iset_ka, ftype, kind, quantity="imax_ka"):
     """Fraction of the line where the measured current still exceeds iset (min or max over modes)."""
     step = ctx.scan_step
@@ -42,6 +46,10 @@ def stage1(ctx, p):
     far = ctx.along(p, 1.0)
     ik, where = ctx.extreme(lambda r: ctx.through(p, r), [far], ["3ph"], mode_kind="max",
                             elements=[p["line"]], label=f"{p['id']} 末端三相短路最大电流")
+    if ik < WEAK_KA:
+        return dict(stage="Ⅰ段", key="I1", skipped=True, checks=[], where=where,
+                    reason="本侧无电源（弱馈侧），末端短路时本保护几乎无电流，电流Ⅰ段无法按躲末端短路整定，宜退出，"
+                           "由距离保护或纵联保护承担")
     iset = k["krel_i1"] * ik
     lmin, mode_min = scan_reach(ctx, p, iset, "2ph", "min")
     lmax, mode_max = scan_reach(ctx, p, iset, "3ph", "max")
@@ -63,12 +71,12 @@ def stage2(ctx, p, down):
         res = down.get(q["id"])
         if not res:
             continue
-        if q.get("line") and "overcurrent" in res:
+        if q.get("line") and "overcurrent" in res and not res["overcurrent"]["stages"][0].get("skipped"):
             i1 = res["overcurrent"]["stages"][0]["iset_ka"]
             candidates.append((k["krel_i2"] * i1, f"与下级 {q['id']} 电流Ⅰ段配合", q["id"], "I1", 0.0))
         if q.get("transformer"):
             tr = ctx.transformers[q["transformer"]]
-            iv, _ = ctx.extreme(lambda r: ctx.through(p, r), [tr["lv"]], ["3ph"], mode_kind="max",
+            iv, _ = ctx.extreme(lambda r: ctx.through(p, r), ctx.far_buses(tr), ["3ph"], mode_kind="max",
                                 elements=[p["line"], tr["id"]], label=f"{p['id']} 躲变压器 {tr['id']} 低压侧三相短路")
             candidates.append((k["krel_i1"] * iv, f"躲过变压器 {tr['id']} 低压侧母线短路", q["id"], "LV", 0.0))
     if not candidates:
@@ -77,8 +85,7 @@ def stage2(ctx, p, down):
         candidates.append((k["krel_i2"] * k["krel_i1"] * ik, "无下级保护，按与假想下级Ⅰ段配合", None, "I1", 0.0))
     iset, basis, partner, _, _ = max(candidates, key=lambda c: c[0])
     t = k["t_i1"] + k["dt"]
-    ikmin, where = ctx.extreme(lambda r: ctx.through(p, r), [ctx.along(p, 1.0)], ["2ph"], mode_kind="min",
-                               elements=[p["line"]], label=f"{p['id']} 末端两相短路最小电流")
+    ikmin, where = ctx.end_min(p, lambda r: ctx.through(p, r), ["2ph"], f"{p['id']} 末端两相短路最小电流")
     need = k.required("ksen_i2", ctx.length(p))
     ksen = ikmin / iset
     stage = dict(stage="Ⅱ段", key="I2", iset_ka=iset, iset_a=_a(iset), iset_sec_a=_sec(ctx, p, iset), t_s=t,
@@ -122,8 +129,7 @@ def stage3(ctx, p, down):
                 t_down.append(max(s.get("t2_s", s.get("t_s", 0.0)) for s in res[key]["stages"]
                                   if not s.get("skipped")))
     t = (max(t_down) if t_down else 0.0) + k["dt"]
-    near, w_near = ctx.extreme(lambda r: ctx.through(p, r), [ctx.along(p, 1.0)], ["2ph"], mode_kind="min",
-                               elements=[p["line"]], label=f"{p['id']} Ⅲ段近后备")
+    near, w_near = ctx.end_min(p, lambda r: ctx.through(p, r), ["2ph"], f"{p['id']} Ⅲ段近后备")
     checks = [judge("近后备灵敏系数", near / iset, k.required("ksen_i3_near"), basis="本线末端最小两相短路")]
     for q in ctx.downstream(p):
         if q.get("line"):
@@ -131,11 +137,12 @@ def stage3(ctx, p, down):
             label = f"下级 {q['id']} 末端"
             elements = [p["line"], q["line"]]
         else:
-            loc = ctx.transformers[q["transformer"]]["lv"]
+            loc = ctx.far_buses(ctx.transformers[q["transformer"]])
             label = f"变压器 {q['transformer']} 低压侧"
             elements = [p["line"], q["transformer"]]
         try:
-            remote, _ = ctx.extreme(lambda r: ctx.through(p, r), [loc], ["2ph"], mode_kind="min",
+            remote, _ = ctx.extreme(lambda r: ctx.through(p, r), loc if isinstance(loc, list) else [loc], ["2ph"],
+                                    mode_kind="min",
                                     elements=elements, label=f"{p['id']} Ⅲ段远后备 {label}")
         except ValueError:
             continue
@@ -154,7 +161,9 @@ def setting(ctx, p, down):
     stages = [s1, s2, s3]
     revisions = [r for r in (r2, r3) if r]
     suggestions = []
-    if s1["checks"][0]["ok"] is False:
+    if s1.get("skipped"):
+        suggestions.append(s1["reason"])
+    elif s1["checks"][0]["ok"] is False:
         suggestions.append("Ⅰ段最小保护范围不足，可改用距离Ⅰ段，或线路-变压器组按躲低压侧短路整定")
     if not s2["checks"][0]["ok"]:
         suggestions.append("Ⅱ段灵敏度仍不足，可改用距离Ⅱ段或加装电压闭锁，保留不通过结论")

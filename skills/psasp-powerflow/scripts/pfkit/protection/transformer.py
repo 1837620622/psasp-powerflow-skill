@@ -1,4 +1,4 @@
-"""Two-winding transformer protection: differential, composite-voltage overcurrent, neutral protection."""
+"""Two- and three-winding transformer protection: differential, composite-voltage overcurrent, neutral."""
 from __future__ import annotations
 
 from ..verification.sensitivity import judge
@@ -13,9 +13,10 @@ def setting(ctx, p, down):
     sec_hv = ie_hv * 1000 / ct_hv if ct_hv else None
     sec_lv = ie_lv * 1000 / ct_lv if ct_lv else None
     balance = round(sec_hv / sec_lv, 4) if sec_hv and sec_lv else None
-    ik2_lv, w = ctx.extreme(lambda r: ctx.tr_side(tr, r, "hv"), [tr["lv"]], ["2ph"], mode_kind="min",
+    far = ctx.far_buses(tr)
+    ik2_lv, w = ctx.extreme(lambda r: ctx.tr_side(tr, r, "hv"), far, ["2ph"], mode_kind="min",
                             elements=[tr["id"]], label=f"{p['id']} 低压侧两相短路最小电流（高压侧）")
-    ik3_lv, _ = ctx.extreme(lambda r: ctx.tr_side(tr, r, "hv"), [tr["lv"]], ["3ph"], mode_kind="max",
+    ik3_lv, _ = ctx.extreme(lambda r: ctx.tr_side(tr, r, "hv"), far, ["3ph"], mode_kind="max",
                             elements=[tr["id"]], label=f"{p['id']} 低压侧三相短路最大电流（高压侧）")
     iop = k["idiff_min_ie"] * ie_hv
     diff = dict(stage="纵差保护", key="DIFF", iset_ka=iop, iset_ie=k["idiff_min_ie"], t_s=0.0,
@@ -71,7 +72,11 @@ def setting(ctx, p, down):
         s["iset_a"] = s["iset_ka"] * 1000
         s["iset_sec_a"] = round(s["iset_a"] / ct_hv, 3) if ct_hv else None
     ok = all(c["ok"] for s in stages for c in s["checks"])
+    notes = [f"高压侧额定电流 {ie_hv * 1000:.1f} A，低压侧 {ie_lv * 1000:.1f} A",
+             "差动比率制动、二次谐波制动按装置说明书核对，CT 接线由装置软件补偿"]
+    if tr.get("mv"):
+        notes.insert(1, f"三绕组变压器：中压侧额定电流 {ctx.i_rated(tr, 'mv') * 1000:.1f} A；"
+                        f"差动灵敏度和后备灵敏度取中、低压两侧母线故障中的较小值")
     return dict(type="transformer", name="变压器保护", stages=stages, revisions=[], ok=ok,
-                notes=[f"高压侧额定电流 {ie_hv * 1000:.1f} A，低压侧 {ie_lv * 1000:.1f} A",
-                       "差动比率制动、二次谐波制动按装置说明书核对，CT 接线由装置软件补偿"],
+                notes=notes,
                 suggestions=[] if ok else ["变压器后备灵敏度不足，可降低复压过流定值或增设低压侧后备，保留不通过结论"])

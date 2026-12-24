@@ -10,23 +10,57 @@ from .context import Context
 OPTIONS = {"coefficients", "criteria", "modes", "scan_step", "protections", "adaptive", "directional"}
 
 
-def _order(ctx, chosen):
-    seen, done, order = set(), set(), []
+def _parallel(ctx, a, b):
+    """Two line protections on parallel circuits between the same buses."""
+    pa, pb = ctx.prot[a], ctx.prot[b]
+    if not (pa.get("line") and pb.get("line")):
+        return False
+    la, lb = ctx.lines[pa["line"]], ctx.lines[pb["line"]]
+    return {la["from"], la["to"]} == {lb["from"], lb["to"]}
+
+
+def _walk(ctx, chosen):
+    """Depth-first order, or the first loop met."""
+    done, order, found = set(), [], []
 
     def visit(pid, path):
-        check(pid not in path, f"保护上下级关系存在环路 {path + [pid]}")
-        if pid in done:
+        if found or pid in done:
+            return
+        if pid in path:
+            found.append(path[path.index(pid):] + [pid])
             return
         path = path + [pid]
         for q in ctx.downstream(ctx.prot[pid]):
             visit(q["id"], path)
+            if found:
+                return
         done.add(pid)
         order.append(pid)
     for pid in chosen:
-        if pid not in seen:
-            seen.add(pid)
-            visit(pid, [])
-    return order
+        visit(pid, [])
+        if found:
+            return order, found[0]
+    return order, None
+
+
+def _order(ctx, chosen):
+    """Dependency order, downstream first. Loops in a ring are opened at a non-coordination point.
+
+    DL/T 584-2017 5.3.2 c) and e) allow internal coordination of a double-circuit line, and preset
+    non-coordination points in a ring. The opened link prefers one between parallel circuits.
+    """
+    while True:
+        order, cycle = _walk(ctx, chosen)
+        if cycle is None:
+            return order
+        links = list(zip(cycle, cycle[1:], strict=False))
+        pick = next((lk for lk in links if _parallel(ctx, *lk)), links[-1])
+        check(pick not in ctx.cut, f"保护上下级关系存在无法打开的环路 {cycle}")
+        ctx.cut.add(pick)
+        ctx.cut_notes.append(dict(upstream=pick[0], downstream=pick[1], loop=cycle,
+                                  reason=("平行双回线内部按一回线故障两侧纵续动作考虑" if _parallel(ctx, *pick)
+                                          else "环网中设置不配合点"),
+                                  basis="DL/T 584-2017 5.3.2 c)、e)"))
 
 
 def run(model, options=None):
@@ -79,6 +113,10 @@ def run(model, options=None):
     ordered = [results[pid] for pid in chosen]
     checks = sensitivity.summarize(ordered)
     coord = selectivity.check(ctx, {pid: results[pid] for pid in chosen})
+    for note in ctx.cut_notes:
+        coord.append(dict(upstream=note["upstream"], downstream=note["downstream"], kind="上下级关系",
+                          item="不配合点", ok=True,
+                          detail=f"{note['reason']}，环路 {'→'.join(note['loop'])}（{note['basis']}）"))
     revisions = [dict(protection=r["id"], kind=b["name"], **rev) for r in ordered
                  for b in (r.get(k) for k in ("overcurrent", "zero_sequence", "distance")) if b
                  for rev in b.get("revisions", [])]
@@ -86,5 +124,6 @@ def run(model, options=None):
     return dict(source="setting-python", settings=ordered, checks=checks, coordination=coord,
                 curves=selectivity.curves(ctx, {pid: results[pid] for pid in chosen}),
                 revisions=revisions, failed=failed, ok=not failed, coefficients=coeffs.table(),
-                notice=coeffs.notice, trace=ctx.trace, modes=ctx.mode_names,
+                notice=coeffs.notice, trace=ctx.trace, modes=ctx.mode_names, cut_points=ctx.cut_notes,
+                sequential=ctx.sequential,
                 assumptions=model["assumptions"])
