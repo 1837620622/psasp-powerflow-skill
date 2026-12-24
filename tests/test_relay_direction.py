@@ -35,6 +35,11 @@ class DirectionReviewTests(unittest.TestCase):
         json.dumps(review, allow_nan=False)
         return review
 
+    def test_integrated_review_retains_selected_pickup(self):
+        block = self.settings["P1B"]["zero_sequence"]
+        self.assertEqual(block["direction_review"], self.review("P1B"))
+        self.assertAlmostEqual(block["stages"][0]["iset_ka"], 2.0628236102)
+
     def test_p1b_reversed_companion_and_continuous_return(self):
         data = self.review("P1B")
         self.assertIs(data["controlling_forward"], False)
