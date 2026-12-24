@@ -17,6 +17,7 @@ class OfflineWorkflow(unittest.TestCase):
             self.assertNotIn(marker, workflow)
         self.assertIn('PSASP_LIVE_TESTS: "0"', workflow)
         self.assertIn("ruff check --select F,B,E9 .", workflow)
+        self.assertIn("ruff check --select ARG,ERA,PLW0108 --exclude tests .", workflow)
         checks, package = workflow.split("\n  package:\n")
         package, release = package.split("\n  release:\n")
         self.assertIn("python -m unittest discover -s tests", checks)
