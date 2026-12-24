@@ -71,7 +71,8 @@ def check_model(model):
             warnings.append(f"母线 {b['id']} 没有连接任何支路")
     by_mode = []
     for mode in model["modes"]:
-        parts = islands(model, mode)
+        # A disconnected three-winding star point alone is not a physical island.
+        parts = [g for g in islands(model, mode) if any(not buses[b].get("internal") for b in g["buses"])]
         dead = [g["buses"] for g in parts if not g["energized"]]
         if dead and mode["kind"] == "maintenance":
             warnings.append(f"检修方式 {mode['name']} 下 {dead} 失电，短路计算跳过这些母线")

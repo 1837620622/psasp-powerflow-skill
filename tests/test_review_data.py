@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "psasp-powerflow" / "scripts"))
 
 from pfkit.common import Problem
+from pfkit.modeling import topology
 from pfkit.modeling.network import normalize
 from pfkit.short_circuit import batch, fault
 from pfkit.short_circuit.sequence import Network
@@ -193,3 +194,48 @@ class EquipmentParameters(unittest.TestCase):
         model = normalize(raw)
         self.assertEqual(model["lines"][0]["ct"]["ratio"], 120)
         self.assertEqual(model["buses"][0]["pt"]["ratio"], 1100)
+
+
+def three_winding():
+    raw = with_transformer()
+    raw["buses"].append({"id": "D", "kv": 10.5})
+    raw["transformers"] = [{"id": "T", "hv": "B", "mv": "C", "lv": "D", "sn_mva": 50,
+                            "uk_hm_pct": 10, "uk_hl_pct": 15, "uk_ml_pct": 8}]
+    return raw
+
+
+class ThreeWindingIslands(unittest.TestCase):
+    def test_inactive_star_alone_is_not_an_unfed_island(self):
+        for disabled in ("model", "mode", "windings"):
+            raw = three_winding()
+            raw["sources"] += [{"id": "S2", "bus": "C", "sk_max_mva": 300},
+                               {"id": "S3", "bus": "D", "sk_max_mva": 100}]
+            if disabled == "model":
+                raw["transformers"][0]["in_service"] = False
+            else:
+                raw["modes"][0]["out"] = ["T"] if disabled == "mode" else ["T-H", "T-M", "T-L"]
+            report = topology.check_model(normalize(raw))
+            with self.subTest(disabled=disabled):
+                self.assertTrue(report["ok"], report["errors"])
+                self.assertEqual(report["modes"][0]["islands"], 3)
+                self.assertEqual(report["modes"][0]["unenergized"], [])
+
+    def test_outage_retains_real_unfed_buses_and_maintenance_warning(self):
+        raw = three_winding()
+        raw["modes"] = [{"name": "out", "out": ["T"]},
+                        {"name": "service", "kind": "maintenance", "out": ["T"]}]
+        report = topology.check_model(normalize(raw))
+        self.assertFalse(report["ok"])
+        self.assertEqual(len(report["errors"]), 1)
+        self.assertTrue(any("失电" in w and "service" in w for w in report["warnings"]))
+        for mode in report["modes"]:
+            self.assertEqual(mode["unenergized"], [["C"], ["D"]])
+
+    def test_partially_connected_star_keeps_downstream_island(self):
+        raw = three_winding()
+        raw["modes"] = [{"name": "base"}, {"name": "open H", "out": ["T-H"]}]
+        report = topology.check_model(normalize(raw))
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["modes"][0]["islands"], 1)
+        self.assertEqual(report["modes"][1]["islands"], 2)
+        self.assertEqual(report["modes"][1]["unenergized"], [["C", "D", "T.N"]])
