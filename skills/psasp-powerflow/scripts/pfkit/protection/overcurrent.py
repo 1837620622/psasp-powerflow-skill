@@ -116,6 +116,9 @@ def _phase_constraints(ctx, p, down):
     if not initial:
         ik, loc = ctx.extreme(lambda r: ctx.through(p, r), [ctx.along(p, 1.0)], ["3ph"], mode_kind="max",
                               elements=[p["line"]], label=f"{p['id']} 无下级保护时按末端短路")
+        if ik < WEAK_KA:
+            raise NoAvailableFault(f"{p['id']} 电流Ⅱ段无有效下级配合依据，弱馈侧末端最大三相短路电流"
+                                   f" {ik:.6g} kA 小于 {WEAK_KA:g} kA，不能据此假设下级Ⅰ段")
         initial.append(dict(iset_ka=k["krel_i2"] * k["krel_i1"] * ik, partner=None, partner_stage=None,
                             t_s=k["t_i1"], reference_where=loc, basis="无下级保护，按与假想下级Ⅰ段配合",
                             formula="Iset2 = Krel2 × Krel1 × Ik.max(末端三相)",

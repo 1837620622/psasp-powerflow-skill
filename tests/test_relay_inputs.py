@@ -82,3 +82,22 @@ class WorkbookInputs(unittest.TestCase):
             self.assertIn("C35", stage["basis"])
             self.assertEqual(stage["reference_where"]["location"], "C35")
         self.assertEqual(data["PT1"]["transformer"]["ct_hv"], "300/5")
+
+
+class WeakHypotheticalRelay(unittest.TestCase):
+    def test_no_reference_from_tiny_or_zero_end_current(self):
+        from pfkit.protection.context import NoAvailableFault
+        ctx, p, _ = feeders()
+        for current in (0, 4.69e-15, 0.000999):
+            with self.subTest(current=current), patch.object(ctx, "extreme", return_value=(current, {})), \
+                    self.assertRaisesRegex(NoAvailableFault, "P1.*Ⅱ段.*弱馈"):
+                overcurrent.stage2(ctx, p, {})
+
+    def test_non_weak_hypothetical_reference_keeps_location(self):
+        ctx, p, _ = feeders()
+        loc = dict(location="B", type="3ph")
+        with patch.object(ctx, "extreme", return_value=(0.001, loc)):
+            stage = overcurrent.stage2(ctx, p, {})[0]
+        self.assertIsNone(stage["partner_stage"])
+        self.assertEqual(stage["reference_where"], loc)
+        self.assertAlmostEqual(stage["iset_ka"], 0.001 * 1.3 * 1.1)
