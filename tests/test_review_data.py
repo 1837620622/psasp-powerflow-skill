@@ -1,13 +1,16 @@
 """Short-circuit input and result checks on synthetic networks only."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "psasp-powerflow" / "scripts"))
 
 from pfkit.common import Problem
 from pfkit.modeling import topology
-from pfkit.modeling.network import normalize
+from pfkit.modeling.network import load_model, normalize, read_source
 from pfkit.short_circuit import batch, fault
 from pfkit.short_circuit.sequence import Network
 
@@ -239,3 +242,59 @@ class ThreeWindingIslands(unittest.TestCase):
         self.assertEqual(report["modes"][0]["islands"], 1)
         self.assertEqual(report["modes"][1]["islands"], 2)
         self.assertEqual(report["modes"][1]["unenergized"], [["C", "D", "T.N"]])
+
+
+class ModelFilePaths(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.parent = Path(tmp.name)
+        self.folder = self.parent / "参数"
+        self.folder.mkdir()
+        (self.folder / "母线.csv").write_text("编号,基准电压\nA,115\n", encoding="utf-8")
+        self.inputs = {"sources.csv": "id,bus,sk_max_mva\nS,A,1000\n", "network.json": '{"base_mva":50}'}
+
+    def test_normal_csv_and_optional_metadata(self):
+        for name, text in self.inputs.items():
+            (self.folder / name).write_text(text, encoding="utf-8")
+        model = load_model(self.folder)
+        self.assertEqual(model["base_mva"], 50)
+        self.assertEqual(model["sources"][0]["bus"], "A")
+
+    def test_csv_and_metadata_hardlinks(self):
+        for name, text in self.inputs.items():
+            source, link = self.parent / name, self.folder / name
+            source.write_text(text, encoding="utf-8")
+            try:
+                link.hardlink_to(source)
+            except OSError:
+                self.skipTest("Hard links unavailable")
+            with self.subTest(name=name), self.assertRaisesRegex(Problem, "链接"):
+                read_source(self.folder)
+            link.unlink()
+
+    def test_dangling_metadata_symlink(self):
+        try:
+            (self.folder / "network.json").symlink_to(self.parent / "missing")
+        except OSError:
+            self.skipTest("Symlink privileges unavailable")
+        with self.assertRaisesRegex(Problem, "链接"):
+            read_source(self.folder)
+
+    def test_csv_and_metadata_reparse_points(self):
+        original = Path.lstat
+        for name, text in self.inputs.items():
+            item = self.folder / name
+            item.write_text(text, encoding="utf-8")
+
+            expected = item.resolve()
+
+            def lstat(path, target=expected):
+                info = original(path)
+                if path == target:
+                    return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=0x400)
+                return info
+
+            with self.subTest(name=name), patch.object(Path, "lstat", lstat), self.assertRaisesRegex(Problem, "重解析点"):
+                read_source(self.folder)
+            item.unlink()
