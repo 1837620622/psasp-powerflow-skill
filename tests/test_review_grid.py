@@ -109,3 +109,13 @@ class GridWorkflows(unittest.TestCase):
             with self.subTest(opts=opts), self.assertRaises(Problem):
                 self.service.call("model", "grid.json", options=opts)
         self.assertEqual(list(self.root.rglob("psasp-cards")), [])
+
+    def test_empty_and_duplicate_fault_jobs_are_not_success(self):
+        for option in ({"types": []}, {"modes": []}, {"modes": "最大运行方式"}, {"zf_ohm": []},
+                       {"types": ["3ph", "三相"]}, {"buses": ["A", "A"]}, {"zf_ohm": [1, 1.0]}):
+            with self.subTest(option=option), self.assertRaises(Problem):
+                self.service.call("shortcircuit", "grid.json", options=option)
+        out = self.service.call("shortcircuit", "grid.json", options={"modes": ["丁站检修"], "buses": ["D10"]})
+        self.assertFalse(out["ok"])
+        self.assertEqual(len(out["skipped"]), 1)
+        self.assertEqual(out["fault_count"], 0)
