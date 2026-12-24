@@ -115,3 +115,35 @@ class ReleaseChecks(unittest.TestCase):
     def test_ci_checks_cc_switch_from_a_deployed_directory(self):
         for path in (ROOT / "tools/windows_ci.py", ROOT / ".github/workflows/verify.yml"):
             self.assertIn(".agents/skills/psasp-powerflow/scripts/cc_switch.py", path.read_text("utf-8"))
+
+    def test_versioned_links_checksums_and_changelog_follow_the_build(self):
+        release = (ROOT / "CHANGELOG.md").read_text("utf-8")
+        versions = re.findall(r"^## (\d+\.\d+\.\d+)$", release, re.M)
+        self.assertEqual(versions[0], VERSION)
+        self.assertEqual(len(versions), len(set(versions)))
+        for rel in ("README.md", "docs/install.md", "docs/release.md"):
+            doc = (ROOT / rel).read_text("utf-8")
+            self.assertIn(f"psasp-powerflow-skill-v{VERSION}.zip", doc)
+            for ref in re.findall(r"(?:/v|skill-v)(\d+\.\d+\.\d+)", doc):
+                self.assertEqual(ref, VERSION, rel)
+        installer = (ROOT / "docs/install.md").read_text("utf-8")
+        expected = hashlib.sha256((ROOT / "tools/auto_install.py").read_bytes()).hexdigest()
+        hashes = re.findall(r"\b[0-9a-f]{64}\b", installer)
+        self.assertGreaterEqual(len(hashes), 3)
+        self.assertEqual(set(hashes), {expected})
+
+    def test_install_examples_cover_the_runtime_only_and_verified_paths(self):
+        guide = (ROOT / "docs/clients.md").read_text("utf-8")
+        commands = [line for line in guide.splitlines() if "install.py --client" in line]
+        self.assertEqual(len(commands), 2)
+        for command in commands:
+            self.assertIn("--verify-installed", command)
+        readme = (ROOT / "README.md").read_text("utf-8")
+        self.assertIn("PSASP_RUNTIME_ONLY=1", readme)
+        self.assertNotIn("发布检查按元件编号", readme)
+
+    def test_workflow_documents_ownership_and_directory_rules(self):
+        for path in (SKILL / "SKILL.md", ROOT / "README.md"):
+            doc = path.read_text("utf-8")
+            for term in ("scratch-", "native-temp", "manifest.json", "不加日期"):
+                self.assertIn(term, doc, path)

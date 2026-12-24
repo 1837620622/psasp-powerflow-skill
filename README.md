@@ -42,7 +42,7 @@ Windows · Linux　/　CLI · MCP · Python API
 | 交给本机助手处理 | 发上面这段话 | 再发同一段，保留本机设置和工程 |
 | Windows CMD | 解压后运行 `01-install.cmd` | `04-update.cmd --check` 只查版本，`04-update.cmd` 升级并自检 |
 | Linux / macOS 终端 | `sh 01-install.sh` | `sh 04-update.sh --check` 只查版本，`sh 04-update.sh` 升级并自检 |
-| CC Switch | 添加 `1837620622/psasp-powerflow-skill`，选择 `main` 下的 `psasp-powerflow`。本机安装器加 `--runtime-only` | 从 CC Switch 检查并更新技能，`04-update` 同步运行环境，`scripts/cc_switch.py` 复核版本 |
+| CC Switch | 添加 `1837620622/psasp-powerflow-skill`，选择 `main` 下的 `psasp-powerflow`。自动安装用 `--runtime-only`，手动运行 `01-install` 前设 `PSASP_RUNTIME_ONLY=1` | 从 CC Switch 检查并更新技能，`04-update` 同步运行环境，`scripts/cc_switch.py` 复核版本 |
 
 [安装校验、CC Switch 导入及升级](docs/install.md) · [手动接入其他客户端](docs/clients.md)。已安装 v2.0 的用户首次升级按上表安装。普通安装完成后查看 `install-check.json`。只用脚本时不会启动常驻服务。
 
@@ -76,7 +76,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 | 顺序 | 入口 | 在电脑上要做什么 |
 | --- | --- | --- |
-| 安装 | `01-install.cmd` | 双击，等待创建用户虚拟环境、检查依赖、短暂自检并生成客户端配置。升级时使用新版目录里的同一个脚本 |
+| 安装 | `01-install.cmd` | 双击，等待创建用户虚拟环境、检查依赖、短暂自检并生成客户端配置。以后可用 `04-update.cmd` 升级 |
 | 实机测试 | `02-test.cmd` | 在 PSASP 打开已知作业，把对应的 Temp 副本拖到脚本上，也可以双击后选择。核对程序和工况，手动输入本轮确认串，按提示切回目标图窗 |
 | 正式出图 | `03-collect.cmd` | 选择电气接线图、地理接线图、潮流分布图或多选。等程序给出保存路径，在原软件选择实际支持的格式逐张另存 |
 
@@ -86,11 +86,24 @@ Windows · Linux　/　CLI · MCP · Python API
 - 截图记录当前窗口，隔离重算不会刷新原工程。正式图纸保留另存文件的原始字节、摘要及收图清单。作业对应关系、箭头、图层和数字需要对照软件核实。
 - Linux 用 `sh 01-install.sh`，默认工作区为 `$HOME/PSASP-Work`。可处理文件、运行 MCP 及独立原生引擎。PSASP 桌面和本机潮流入口需要授权的 Windows 环境。详见[路径、参数与实机排错](skills/psasp-powerflow/references/field.md)。
 
+## 工作目录和自动清理
+
+工作目录以用途开头，不加日期，也不用数字给目录排序。每次运行生成独立短标识，按返回的 `run` 找结果，按 `manifest.json` 里的 `utc` 查时间。旧目录可以按原路径核验，无需重命名。
+
+| 路径示例 | 保留什么 |
+| --- | --- |
+| `runs/diagnose-a1b2c3d4e5f6` | 诊断结果、问题清单和校验记录 |
+| `runs/fieldtest-b4f8c73a19de` | 原始卡片、计算日志、截图和排错包 |
+| `runs/batch-c61a425d73fe/case-001` | 本次批量里的一个工况和它的计算依据 |
+| `收图-d7a19b84ce35` | 原软件另存的图纸及核验副本 |
+
+PSASP 求解、外部子进程计算和实机窗口取证各自使用新建的 `scratch-` 临时目录，进程结束或超时后尝试清理。遇到文件占用、链接或目录被换掉时会提示。PSASP 的 `native-run.json` 记录本轮清理状态和已清理的文件字节数。工程 `Temp`、`native-temp`、结果、图纸、备份和历史任务均保留。不会扫描或清空系统临时目录，也不会终止用户打开的软件。
+
 ## 接到 Codex 和其他客户端
 
 安装器支持 Codex、Claude Code 和 Antigravity。Cursor、Devin CLI / Local、Pi、OpenCode、DeepSeek Harness（DSH）、VS Code 及其他兼容客户端可从工作区 `client-configs` 选取相应配置。云端会话无法直接看到本机桌面。安装和升级见[客户端配置](docs/clients.md)与[分客户端操作](docs/other-clients.md)。
 
-默认不注册后台服务。脚本执行完即退出。需要自动注册时才在安装前设置 `PSASP_REGISTER_MCP=1`。已有客户端配置会保留，旧版常驻连接需在原客户端中停用并关闭。客户端托管的 stdio 连接会随会话保持，分组主要缩短工具清单。
+默认不注册后台服务。脚本执行完即退出。需要自动注册时，在手动运行 `01-install.cmd` 或 `sh 01-install.sh` 前设置 `PSASP_REGISTER_MCP=1`。自动安装器和更新器均关闭自动注册。已有客户端配置会保留，旧版常驻连接需在原客户端中停用并关闭。客户端托管的 stdio 连接会随会话保持，分组主要缩短工具清单。
 
 | 入口 | 适合的操作 |
 | --- | --- |
@@ -98,11 +111,11 @@ Windows · Linux　/　CLI · MCP · Python API
 | `mcp_once.py` | 在一个进程内调用一个 FastMCP 工具，成功或出错后退出 |
 | `mcp_server.py` | 由客户端托管 stdio。用 `PSASP_MCP_PROFILE` 选择 `inspect`、`audit`、`solve`、`draw` 或 `all`。全组默认 30 项，另有 3 项窗口操作需要显式启用 |
 
-在完整解压目录用安装好的 Python 执行一次诊断，不需要打开 PSASP。
+在完整解压目录用安装好的 Python 执行一次诊断，不需要打开 PSASP。默认采用 `PSASP_WORKSPACE`，未设置时使用当前用户目录下的 `PSASP-Work`。
 
 ```powershell
 $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
-& $py .\skills\psasp-powerflow\scripts\mcp_once.py psasp_doctor --root "$HOME/PSASP-Work"
+& $py .\skills\psasp-powerflow\scripts\mcp_once.py psasp_doctor
 ```
 
 例如可以这样交代任务，“先查 PSASP 的版本和当前作业。保留窗口与 Temp，查清导出的有功和无功为什么全是零，先别改工程。”
@@ -143,7 +156,7 @@ $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 
 ## PowSyBl 原生潮流和出图
 
-需要这个接口时，在安装前设置环境变量 `PSASP_WITH_POWSYBL=1`。下面使用 PowSyBl 自带的 IEEE 14 节点网络跑一次交流潮流，核对母线功率平衡、支路潮流和端点，导出页首三站合图、VL4 和 VL5 单线图、全网区域图及原生图元数据。沿用上面 PowerShell 中的 `$work`、`$py` 和 `$pf`。
+需要这个接口时，在手动运行 `01-install.cmd` 或 `sh 01-install.sh` 前设置 `PSASP_WITH_POWSYBL=1`。自动安装器和更新器只处理基础依赖。下面使用 PowSyBl 自带的 IEEE 14 节点网络跑一次交流潮流，核对母线功率平衡、支路潮流和端点，导出页首三站合图、VL4 和 VL5 单线图、全网区域图及原生图元数据。沿用上面 PowerShell 中的 `$work`、`$py` 和 `$pf`。
 
 ```powershell
 @'
@@ -168,7 +181,7 @@ if ($LASTEXITCODE -ne 0) { throw '未获得本次计算许可' }
 
 在左侧原图上，无功显示为 <code>−0</code>。对应的原始结果是 <strong>−0.428 Mvar</strong>。图面取整后保留了流入方向。判断导出清零前，先核实显示精度和软件内的原始数值。
 
-发布检查按元件编号与端点，核对这张图中的 12 处功率读数和页首三站图中的 26 处读数，同时检查箭头方向、测量类型和图元编号。
+这张图有 12 处功率读数，页首三站图有 26 处。单独运行 <code>tools/check_powsybl.py</code> 可用本机引擎逐项复核读数、箭头方向和图元编号。本版发布流程没有重跑该算例。
 
 [原始摘要](docs/media/ieee14-vl4.json) · [验证流程](docs/verification.md)
 

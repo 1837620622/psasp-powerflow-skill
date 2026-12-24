@@ -131,3 +131,14 @@ class Contract(unittest.TestCase):
                         self.assertEqual(entry(["native", "Job", "--root", tmp, *args]), 1)
             grant.assert_not_called()
             handler.assert_not_called()
+
+    def test_readme_lists_real_handlers_and_group_sizes(self):
+        from pfkit.service import ACTIONS
+        readme = (SKILL.parents[1] / "README.md").read_text("utf-8")
+        commands = readme.split("## 按任务查入口", 1)[1].split("## ", 1)[0]
+        self.assertCountEqual(re.findall(r"`([a-z]+)`", commands), ACTIONS)
+        self.assertIn(f"{len(ACTIONS)} 条 CLI 命令", readme)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", PSASP_ALLOW_UI="0"):
+            for profile, pattern in (("inspect", "默认只加载 {} 个"), ("all", "全组默认 {} 项")):
+                app = server(tmp, profile=profile)
+                self.assertIn(pattern.format(len(asyncio.run(app.list_tools()))), readme)
