@@ -12,6 +12,7 @@ import math
 
 from ..common import check, number
 from ..modeling.equipment import z_base
+from ..modeling.topology import active
 from ..short_circuit import fault as F
 from ..short_circuit.batch import parse_location
 from ..short_circuit.sequence import Network, split_line
@@ -20,6 +21,7 @@ from ..short_circuit.sequence import Network, split_line
 # A relay that carries less than this (kA) does not start, so a relay with no source behind it,
 # whose impedance would read near zero for a bus fault, does not trip.
 PICKUP_KA = 0.01
+MAX_ACTIONS = 12
 
 
 def _mho(zm, zset, phi):
@@ -135,20 +137,29 @@ def simulate(model, setting_result, events, coeffs):
         state = dict(mode, open_ends=[], out=list(mode["out"]))
         seq, t_now, cleared, opened_by = [], 0.0, None, []
         reclosed = False
-        for _ in range(12):
+        # One final network check is needed even after the last permitted operation.
+        for step in range(MAX_ACTIONS + 1):
+            if step == 0 and line is not None and not any(
+                    x["id"] == line for x in active(model, mode)["lines"]):
+                seq.append(dict(t_s=0.0, event=f"线路 {line} 已停运，未模拟该故障"))
+                break
             net = Network(work, state)
             r = None
             if node in net.index:
                 r = F.solve(net, node, ftype, zf_ohm=zf, prefault_v=coeffs["prefault_v"], keep_complex=True)
-            if r is not None and r["fault_ka"] < 1e-4 and not seq:
-                seq.append(dict(t_s=0.0, event="故障电流近似为零（无零序通路的单相接地等），保护不动作，按绝缘监察告警处理"))
-                cleared = 0.0
-                break
             if r is None or r["fault_ka"] < 1e-4:
-                if cleared is None:
-                    cleared = t_now
+                if step == 0:
+                    message = ("故障点不带电，未模拟该故障" if r is None else
+                               "故障电流近似为零（无零序通路的单相接地等），保护不动作，按绝缘监察告警处理")
+                    seq.append(dict(t_s=0.0, event=message))
+                    break
+                cleared = t_now
                 arc = [entries[pid]["recloser"] for pid in opened_by if entries[pid].get("recloser")]
                 if not arc or reclosed:
+                    break
+                if step == MAX_ACTIONS:
+                    cleared = None
+                    seq.append(dict(t_s=round(t_now, 3), event="达到动作步数上限，重合闸尚未验证"))
                     break
                 t_now += max(a["stages"][0]["t_s"] for a in arc)
                 reclosed = True
@@ -157,7 +168,12 @@ def simulate(model, setting_result, events, coeffs):
                 if not permanent:
                     seq.append(dict(t_s=round(t_now, 3), event="瞬时故障已消失，重合成功"))
                     break
+                cleared = None
                 continue
+            if step == MAX_ACTIONS:
+                seq.append(dict(t_s=round(t_now, 3), event="达到动作步数上限，故障未切除",
+                                fault_ka=round(r["fault_ka"], 4)))
+                break
             candidates = []
             for pid, entry in entries.items():
                 p = prots[pid]
@@ -199,8 +215,6 @@ def simulate(model, setting_result, events, coeffs):
                 else:
                     state["out"].append(p["transformer"])
             t_now += t_op + tb
-            if reclosed:
-                cleared = t_now
         faulted = line
         tripped = sorted({s.get("element") for s in seq if s.get("event") == "跳闸"})
         if faulted is not None:
@@ -209,8 +223,7 @@ def simulate(model, setting_result, events, coeffs):
             # A bus fault is isolated selectively when only elements connected to that bus trip.
             selective = set(tripped) <= _incident(model, bus)
         out.append(dict(event=n, mode=mode["name"], location=str(ev.get("location")), type=ftype, zf_ohm=zf,
-                        permanent=permanent, sequence=seq, cleared_s=round(cleared, 3) if cleared is not None else
-                        (seq[-1]["t_s"] if seq else None), tripped=tripped, selective=bool(selective),
-                        isolated=not any(s["event"].startswith("无保护动作") for s in seq),
+                        permanent=permanent, sequence=seq, cleared_s=round(cleared, 3) if cleared is not None else None,
+                        tripped=tripped, selective=cleared is not None and selective, isolated=cleared is not None,
                         note="准稳态动作时序，不含电磁暂态、CT 饱和和断路器失灵"))
     return dict(source="simulation-python", events=out, ok=all(e["selective"] and e["isolated"] for e in out))
