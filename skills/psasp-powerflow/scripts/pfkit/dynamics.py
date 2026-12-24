@@ -4,7 +4,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import math
-import os
 import re
 import stat
 import time
@@ -123,7 +122,7 @@ def _transient(rows):
     previous = {}
     for line, row in enumerate(rows, 1):
         check(len(row) == 9, f"STANA.DAT 第 {line} 条应为 9 列")
-        record = dict(zip(_ST_FIELDS, row))
+        record = dict(zip(_ST_FIELDS, row, strict=True))
         for key in ("time_raw", "angle_raw", "vmin_raw", "wmin_raw"):
             record[key] = _numeric(record[key])
         group = record["group"] = _int(row[1])

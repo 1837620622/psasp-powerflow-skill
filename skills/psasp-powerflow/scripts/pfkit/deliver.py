@@ -51,7 +51,7 @@ def _prepare(root, files, dest):
             key and key not in (".", "..") and not re.search(r'[<>:"/\\|?*]', key)
             and part == part.rstrip(" .")
             and not re.fullmatch(r"(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", key)
-            for key, part in zip(keys, parts)), "另存路径包含保留名称、非法字符或越界部分")
+            for key, part in zip(keys, parts, strict=True)), "另存路径包含保留名称、非法字符或越界部分")
         check(keys not in seen, f"文件路径重复或近似同名 {name}")
         seen.add(keys)
         path = root.joinpath(*parts)

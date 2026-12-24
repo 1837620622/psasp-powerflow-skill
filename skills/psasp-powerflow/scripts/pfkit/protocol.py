@@ -183,7 +183,7 @@ def _match(options, nodes, voltages, lines, base):
         observed = dict(vm_pu=u if voltage == "pu" else u / nodes[n][1],
                         angle_deg=a if angle == "deg" else math.degrees(a))
         observed.update({k: x * scale * (sign if i >= 2 else 1)
-                         for i, (k, x) in enumerate(zip(_FIELDS, matches[0]))})
+                         for i, (k, x) in enumerate(zip(_FIELDS, matches[0], strict=True))})
         errors = {k: abs(observed[k] - ref[k]) for k in ref}
         if all(errors[k] <= limit for k, limit in _LIMITS.items()):
             hits.append((dict(voltage=voltage, angle=angle, power=power, j_end=j_end), errors))

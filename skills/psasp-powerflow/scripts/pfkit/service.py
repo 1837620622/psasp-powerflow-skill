@@ -6,11 +6,11 @@ import importlib.util
 import os
 import platform
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
-from . import VERSION, audit, binding, bridges, computer, deliver, discovery, dynamics, field, native, operations, protocol, route, textcodec
+from . import VERSION, audit, binding, bridges, native, operations, protocol, route
 from .common import check, digest, fingerprint, inside, load, new_run, save, seal, table, verify, workspace_root
-from .desktop import desktop
 from .probe import probe
 
 ACTIONS = ("doctor", "route", "detect", "scan", "temp", "diagnose", "snapshot", "calibrate",
@@ -22,6 +22,8 @@ FALLBACK = ("no_native_interface", "dialog_only", "manual_recovery")
 
 
 def guard_ui(command, opt, confirm):
+    if command not in ("desktop", "act", "invoke"):
+        return False
     from .desktop import READ
     write = command in ("act", "invoke") or (command == "desktop" and opt.get("action") not in READ)
     if write:
@@ -115,6 +117,236 @@ def ensure_native(src, profile, root):
         check(not engine.is_relative_to(root), "计算引擎必须位于工程工作区之外")
 
 
+
+@dataclass
+class Request:
+    service: Service
+    path: str | Path | None
+    opt: dict
+    profile: str | Path | None
+    engine: str | None
+    confirm: bool
+    src: Path | None = None
+    dest: Path | None = None
+    second: Path | None = None
+    target: Path | None = None
+    calibration: dict | None = None
+
+
+def _doctor(req):
+    return dict(doctor(), binding=req.service.binding_status,
+                interface_priority=["native", "batch", "file_export", "manual_fallback"])
+
+
+def _discover(req):
+    from . import discovery
+    return discovery.discover()
+
+
+def _encoding(req):
+    from . import textcodec
+    check(req.path and set(req.opt) <= {"encoding"}, "encoding 需要文件名，可选编码名称")
+    target = req.service.resolve(req.path)
+    check(target.is_file() and target.stat().st_size <= native.MAX_FILE, "请选择本地纯文本文件")
+    return textcodec.describe(target.read_bytes(), req.opt.get("encoding"))
+
+
+def _fieldtest(req):
+    from . import field
+    return field.run(req.service, req.path, req.profile, req.opt)
+
+
+def _verify(req):
+    return verify(req.src)
+
+
+def _route(req):
+    return route.plan(req.src, req.opt.get("task", "inspect"))
+
+
+def _detect(req):
+    return summarize(protocol.detect(req.src, req.opt))
+
+
+def _temp(req):
+    return summarize(native.inspect_temp(req.src, **req.opt))
+
+
+def _scan(req):
+    return summarize(audit.inventory(req.src))
+
+
+def _collect(req):
+    from . import deliver
+    return deliver.collect(req.service.root, req.dest, req.opt)
+
+
+def _observe(req):
+    from . import computer
+    return computer.observe(req.dest, req.opt)
+
+
+def _act(req):
+    from . import computer
+    sealed(req.src, "observe")
+    return computer.act(req.src, req.dest, req.opt)
+
+
+def _snapshot(req):
+    return operations.snapshot(req.src, req.dest)
+
+
+def _diagnose(req):
+    return operations.diagnose(req.src, **req.opt)
+
+
+def _calibrate(req):
+    payload = protocol.calibrate(req.src, req.opt)
+    save(req.dest / "profile.json", payload["profile"])
+    return payload
+
+
+def _import(req):
+    return operations.write_result(req.dest, native.read_result(req.src, req.calibration))
+
+
+def _native(req):
+    result = native.run_native(req.src, req.dest, req.calibration, req.opt.get("timeout", 120))
+    return operations.write_result(req.dest, result)
+
+
+def _prepare(req):
+    return operations.batch(req.src, req.dest, req.opt)
+
+
+def _batch(req):
+    sealed(req.second, "prepare")
+    plan = load(inside(req.second, "plan.json"))
+    options = dict(plan=plan, plan_hash=req.opt.get("plan_hash"), timeout=req.opt.get("timeout", 120))
+    return operations.batch(req.src, req.dest, options, req.calibration)
+
+
+def _desktop(req):
+    from .desktop import desktop
+    params = dict(req.opt, confirm=req.confirm)
+    return desktop(params.pop("action"), params, req.dest)
+
+
+def _capture(req):
+    from .desktop import desktop
+    params = dict(req.opt)
+    view = params.pop("view", True)
+    check(type(view) is bool, "view 必须为布尔值")
+    return desktop("capture_view" if view else "screenshot", params, req.dest)
+
+
+def _menu(req):
+    from . import navigation
+    return navigation.plan(req.opt, req.dest)
+
+
+def _invoke(req):
+    from . import navigation
+    sealed(req.src, "menu")
+    frozen = load(inside(req.src, "summary.json"))["plan"]
+    check(frozen, "菜单计划未定位到唯一动作")
+    return navigation.invoke(dict(plan=frozen, confirm=req.confirm), req.dest)
+
+
+def _export(req):
+    check(set(req.opt) <= {"timeout"}, "导出监听只接受 timeout")
+    return route.capture_export(req.target, req.dest, time.time_ns(), req.opt.get("timeout", 90))
+
+
+def _dynamics(req):
+    from . import dynamics
+    return dynamics.inspect(req.src, req.dest, req.opt)
+
+
+def _bridge(req):
+    if req.engine == "powsybl":
+        from . import powsybl
+        payload = powsybl.run(req.src, req.dest, req.opt)
+    else:
+        payload = bridges.run(req.engine, req.src, req.dest, req.opt)
+    payload["ok"] = payload.get("converged") is True
+    return payload
+
+
+def _database(req):
+    return audit.database(req.src, req.dest)
+
+
+def _patch(req):
+    return native.stage_patch(req.src, req.dest, req.opt["patches"])
+
+
+def _restore(req):
+    sealed(req.src, "patch", "restore")
+    patch = load(inside(req.src, "patch.json"))
+    payload = native.stage_patch(inside(req.src, "inputs"), req.dest, patch["reverse"])
+    check(payload["before_hash"] == patch["after_hash"], "待恢复输入发生变化")
+    payload["byte_identical"] = payload["after_hash"] == patch["before_hash"]
+    return payload
+
+
+def _diff(req):
+    left = checked_result(req.src)
+    if req.opt and set(req.opt) != {"atol"}:
+        from .crosscheck import compare
+        right = sealed(req.second, "bridge")
+        check(right["source"] == "powsybl-native", "有映射时右侧应为 PowSyBl 交流运行目录")
+        payload = compare(left, req.second, req.opt, req.dest)
+    else:
+        payload = audit.diff(left, checked_result(req.second), atol=req.opt.get("atol"))
+    return payload
+
+
+def _audit(req):
+    return audit.audit_export(req.second, checked_result(req.src), req.opt)
+
+
+HANDLERS = {
+    "doctor": _doctor,
+    "route": _route,
+    "detect": _detect,
+    "scan": _scan,
+    "temp": _temp,
+    "diagnose": _diagnose,
+    "snapshot": _snapshot,
+    "calibrate": _calibrate,
+    "import": _import,
+    "native": _native,
+    "batch": _batch,
+    "prepare": _prepare,
+    "patch": _patch,
+    "restore": _restore,
+    "audit": _audit,
+    "diff": _diff,
+    "verify": _verify,
+    "desktop": _desktop,
+    "capture": _capture,
+    "menu": _menu,
+    "invoke": _invoke,
+    "export": _export,
+    "database": _database,
+    "dynamics": _dynamics,
+    "bridge": _bridge,
+    "discover": _discover,
+    "encoding": _encoding,
+    "fieldtest": _fieldtest,
+    "observe": _observe,
+    "act": _act,
+    "collect": _collect,
+}
+
+# The first four handlers validate their own inputs. These commands return directly
+# without creating a generic result directory (fieldtest has its own journal).
+_SELF_MANAGED = {"doctor", "discover", "encoding", "fieldtest"}
+_READ_ONLY = {"verify", "route", "detect", "temp", "scan"}
+_NO_SOURCE = {"desktop", "capture", "menu", "export", "observe", "collect"}
+
+
 class Service:
     def __init__(self, root):
         self.root = workspace_root(root)
@@ -153,140 +385,44 @@ class Service:
         check(engine is None or command == "bridge", "--engine 只适用于 bridge")
         if command in WRITES:
             check(confirm is True, "当前操作需要明确授权和 --confirm")
-        if command == "doctor":
-            return dict(doctor(), binding=self.binding_status,
-                        interface_priority=["native", "batch", "file_export", "manual_fallback"])
-        if command == "discover":
-            return discovery.discover()
-        if command == "encoding":
-            check(path and set(opt) <= {"encoding"}, "encoding 需要文件名，可选编码名称")
-            target = self.resolve(path)
-            check(target.is_file() and target.stat().st_size <= native.MAX_FILE, "请选择本地纯文本文件")
-            return textcodec.describe(target.read_bytes(), opt.get("encoding"))
-        if command == "fieldtest":
-            return field.run(self, path, profile, opt)
+        handler = HANDLERS[command]
+        req = Request(self, path, opt, profile, engine, confirm)
+        if command in _SELF_MANAGED:
+            return handler(req)
         interactive = guard_ui(command, opt, confirm)
-        src = None
-        if command not in ("desktop", "capture", "menu", "export", "observe", "collect"):
-            if command != "bridge" or path is not None or engine != "powsybl":
-                check(path, f"{command} 需要工作区相对路径")
-                src = self.resolve(path)
-        if command == "verify":
-            return verify(src)
-        if command == "route":
-            return route.plan(src, opt.get("task", "inspect"))
-        if command == "detect":
-            return summarize(protocol.detect(src, opt))
+        example = command == "bridge" and path is None and engine == "powsybl"
+        if command not in _NO_SOURCE and not example:
+            check(path, f"{command} 需要工作区相对路径")
+            req.src = self.resolve(path)
         if command in ("temp", "diagnose"):
             check(set(opt) <= {"max_age_hours"}, "诊断仅接受 max_age_hours")
-        if command == "temp":
-            return summarize(native.inspect_temp(src, **opt))
-        if command == "scan":
-            return summarize(audit.inventory(src))
+        if command in _READ_ONLY:
+            return handler(req)
         if command in ("native", "import", "batch"):
             check(profile, "请指定按本机、作业和单位确认过的 profile")
-            calibration = load(self.resolve(profile))
-            native._check_profile(calibration)
+            req.calibration = load(self.resolve(profile))
+            native._check_profile(req.calibration)
             if command != "import":
-                ensure_native(src, calibration, self.root)
+                ensure_native(req.src, req.calibration, self.root)
         if command in ("audit", "diff", "batch"):
             check(other, "需要另一份文件或计划运行目录 --other")
-            second = self.resolve(other)
+            req.second = self.resolve(other)
         if command in ("native", "batch", "bridge"):
             from . import consent
             consent.consume(self, command, path, options=opt, profile=profile, other=other,
-                            engine=engine, calibration=calibration if command != "bridge" else None)
+                            engine=engine, calibration=req.calibration)
         if command == "export":
             check(path, "指定还不存在的工作区导出路径")
-            target = inside(self.root, path, existing=False)
-            check(target.parent.is_dir() and not target.exists(), "导出目录必须存在，文件必须新建")
-        dest = new_run(self.root, command)
+            req.target = inside(self.root, path, existing=False)
+            check(req.target.parent.is_dir() and not req.target.exists(), "导出目录必须存在，文件必须新建")
+        req.dest = dest = new_run(self.root, command)
         rel = dest.relative_to(self.root).as_posix()
         request = dict(command=command, path=str(path) if path is not None else None,
                        options=opt, profile=profile, other=other, engine=engine)
         if interactive:
-            opt = dict(opt)
-            reason = opt.pop("fallback_reason")
+            req.opt = {k: v for k, v in opt.items() if k != "fallback_reason"}
         try:
-            if command == "collect":
-                payload = deliver.collect(self.root, dest, opt)
-            elif command == "observe":
-                payload = computer.observe(dest, opt)
-            elif command == "act":
-                sealed(src, "observe")
-                payload = computer.act(src, dest, opt)
-            elif command == "snapshot":
-                payload = operations.snapshot(src, dest)
-            elif command == "diagnose":
-                payload = operations.diagnose(src, **opt)
-            elif command == "calibrate":
-                payload = protocol.calibrate(src, opt)
-                save(dest / "profile.json", payload["profile"])
-            elif command in ("native", "import"):
-                if command == "import":
-                    result = native.read_result(src, calibration)
-                else:
-                    result = native.run_native(src, dest, calibration, opt.get("timeout", 120))
-                payload = operations.write_result(dest, result)
-            elif command == "prepare":
-                payload = operations.batch(src, dest, opt)
-            elif command == "batch":
-                sealed(second, "prepare")
-                plan = load(inside(second, "plan.json"))
-                options = dict(plan=plan, plan_hash=opt.get("plan_hash"), timeout=opt.get("timeout", 120))
-                payload = operations.batch(src, dest, options, calibration)
-            elif command == "desktop":
-                params = dict(opt, confirm=confirm)
-                payload = desktop(params.pop("action"), params, dest)
-            elif command == "capture":
-                params = dict(opt)
-                view = params.pop("view", True)
-                check(type(view) is bool, "view 必须为布尔值")
-                payload = desktop("capture_view" if view else "screenshot", params, dest)
-            elif command == "menu":
-                from . import navigation
-                payload = navigation.plan(opt, dest)
-            elif command == "invoke":
-                from . import navigation
-                sealed(src, "menu")
-                frozen = load(inside(src, "summary.json"))["plan"]
-                check(frozen, "菜单计划未定位到唯一动作")
-                payload = navigation.invoke(dict(plan=frozen, confirm=confirm), dest)
-            elif command == "export":
-                check(set(opt) <= {"timeout"}, "导出监听只接受 timeout")
-                payload = route.capture_export(target, dest, time.time_ns(), opt.get("timeout", 90))
-            elif command == "dynamics":
-                payload = dynamics.inspect(src, dest, opt)
-            elif command == "bridge":
-                if engine == "powsybl":
-                    from . import powsybl
-                    payload = powsybl.run(src, dest, opt)
-                else:
-                    payload = bridges.run(engine, src, dest, opt)
-                payload["ok"] = payload.get("converged") is True
-            elif command == "database":
-                payload = audit.database(src, dest)
-            elif command == "patch":
-                payload = native.stage_patch(src, dest, opt["patches"])
-            elif command == "restore":
-                sealed(src, "patch", "restore")
-                patch = load(inside(src, "patch.json"))
-                payload = native.stage_patch(inside(src, "inputs"), dest, patch["reverse"])
-                check(payload["before_hash"] == patch["after_hash"], "待恢复输入发生变化")
-                payload["byte_identical"] = payload["after_hash"] == patch["before_hash"]
-            elif command == "diff":
-                left = checked_result(src)
-                if opt and set(opt) != {"atol"}:
-                    from .crosscheck import compare
-                    right = sealed(second, "bridge")
-                    check(right["source"] == "powsybl-native", "有映射时右侧应为 PowSyBl 交流运行目录")
-                    payload = compare(left, second, opt, dest)
-                else:
-                    payload = audit.diff(left, checked_result(second), atol=opt.get("atol"))
-            elif command == "audit":
-                payload = audit.audit_export(second, checked_result(src), opt)
-            else:
-                raise ValueError("命令未绑定")
+            payload = handler(req)
             for key in ("rows", "issues", "differences"):
                 items = payload.get(key)
                 if items and all(isinstance(r, dict) for r in items):
@@ -294,12 +430,12 @@ class Service:
             if "inputs" in payload:
                 payload["profile_hint"] = {"expected_input_hash": payload["after_hash"]}
             if interactive:
-                payload["fallback_reason"] = reason
+                payload["fallback_reason"] = opt["fallback_reason"]
             save(dest / "summary.json", payload)
             if command not in ("desktop", "capture", "menu", "invoke", "observe", "act"):
                 save(dest / "request.json", request)
             if command in ("native", "import", "batch"):
-                save(dest / "profile.json", calibration)
+                save(dest / "profile.json", req.calibration)
             seal(dest, command, payload.get("source", command), request_hash=fingerprint(request))
             return {"run": rel, **summarize(payload)}
         except Exception as exc:

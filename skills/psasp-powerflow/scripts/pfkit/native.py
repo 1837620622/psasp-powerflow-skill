@@ -436,7 +436,7 @@ def _source_rows(data, indexed, pscale):
             key = (n, _int(raw[1]) if cols == 2 else None)
             check(key not in seen, f"{file} 记录重复或不支持同母线多机 {key}")
             seen.add(key)
-            for fld, value in zip(bus_fields, _values(raw, cols, 2, file)):
+            for fld, value in zip(bus_fields, _values(raw, cols, 2, file), strict=True):
                 indexed[n][fld] = number((indexed[n][fld] or 0.0) + value * pscale)
 
 

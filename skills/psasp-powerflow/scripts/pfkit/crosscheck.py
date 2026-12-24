@@ -100,7 +100,7 @@ def compare(result: dict, other: Path, options: dict, dest: Path) -> dict:
                   and all(row.get(f"connected{n}", "").lower() == "true" for n in (1, 2)),
                   "支路两端未连接或不符合母线映射")
             reverse = pair != actual
-            for end, column in zip("ij", "21" if reverse else "12"):
+            for end, column in zip("ij", "21" if reverse else "12", strict=True):
                 for name, unit in (("p", "MW"), ("q", "Mvar")):
                     record(key, remote, name + end, unit, edge[name + end], row[name + column], reverse)
             seen.add(key)

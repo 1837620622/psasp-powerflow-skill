@@ -240,11 +240,11 @@ def _matpower(case, folder, dest, timeout):
         rows = _matrix(key, path.read_text(encoding="ascii"))
         check(len(rows) == len(case[key]) and len(rows[0]) > max(indices),
               f"MATPOWER {key} 结果维度不符")
-        check(all(row[i] == ref[i] for row, ref in zip(rows, case[key]) for i in identity),
+        check(all(row[i] == ref[i] for row, ref in zip(rows, case[key], strict=True) for i in identity),
               f"MATPOWER {key} 编号、顺序或状态与输入不符")
         info[label] = len(rows)
         tables[label] = [dict(zip(fields, (int(row[i]) if i in identity else row[i]
-                                           for i in indices))) for row in rows]
+                                           for i in indices), strict=True)) for row in rows]
     for label, rows in tables.items():
         table(dest / f"{label}.csv", rows)
     return info
