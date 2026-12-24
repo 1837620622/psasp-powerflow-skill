@@ -39,3 +39,11 @@ class Distribution(unittest.TestCase):
                                 "--root", str(root / "jobs")], env=env, cwd=root,
                                capture_output=True, timeout=45, check=True)
             self.assertEqual(before, {f.relative_to(dest) for f in dest.rglob("*")})
+
+    def test_stable_repository_path_and_version(self):
+        self.assertEqual(list((ROOT / "skills").rglob("SKILL.md")), [SKILL / "SKILL.md"])
+        text = (SKILL / "SKILL.md").read_text("utf-8").split("---", 2)[1]
+        version = (SKILL / "scripts/pfkit/__init__.py").read_text("utf-8").split('VERSION = "')[1].split('"')[0]
+        self.assertIn("name: psasp-powerflow", text)
+        self.assertIn('version: "' + version + '"', text)
+        self.assertIn("https://github.com/1837620622/psasp-powerflow-skill", text)

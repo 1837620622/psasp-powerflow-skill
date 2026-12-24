@@ -19,6 +19,19 @@ inspection = svc.call("detect", "Job")
 print(inspection["candidates"], inspection["warnings"], inspection["issues"])
 ```
 
+### 从任务描述进入
+
+代码直接传用户原话即可，路径可省略。有明确的工作区相对路径时建议同时提供，尤其是同一工作区存有多份作业时。
+
+```python
+plan = svc.call("route", "Job", options={"request": "潮流不收敛，别重算，先看看最后一次失配"})
+print(plan.get("inspection"), plan["needs"])
+for step in plan["steps"]:
+    print(step["tool"], step["arguments"], step["requires_confirmation"])
+```
+
+通过 MCP 可传 `psasp_route(request="做线路 N-1，先只生成计划", path="Job")`。旧的固定 `task` 仍可单独使用。新入口按关键词、否定语句和文件证据选择工具。空项目会提示提供作业，多个作业不会自动选最新一个。工作区自动定位覆盖根目录、一级工程及其 Temp，不扫描已生成的 runs。更深的目录请显式给出。此处只执行只读预查，返回的后续步骤由宿主按参数及权限继续处理。调用时使用正确 JSON 类型，参数名拼写错误与字符串形式的布尔值会被拒绝。
+
 ### 诊断、导出核对和结果分页
 
 `temp` 对应 `psasp_temp`，检查时效、收敛及卡片完整性。`diagnose` 对应 `psasp_diagnose`，排查孤岛、零阻抗和异常全零等问题。两个接口均接受 `max_age_hours`，默认 168。只读诊断会提示归档超期，其他检查继续。这个参数不放宽导入、校准和原生计算的时效要求。

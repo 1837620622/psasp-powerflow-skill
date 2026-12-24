@@ -93,3 +93,11 @@ class ReleaseChecks(unittest.TestCase):
             text = path.read_text("utf-8")
             for marker in ("auto_install.py", "--from-dir", "install-check.json"):
                 self.assertIn(marker, text)
+
+    def test_natural_language_is_the_skill_entry_point(self):
+        guide = (SKILL / "SKILL.md").read_text("utf-8")
+        for marker in ("psasp_route", "--request", "request", "steps", "requires_confirmation"):
+            self.assertIn(marker, guide)
+        agent = (SKILL / "agents/openai.yaml").read_text("utf-8")
+        self.assertIn("psasp_route", agent)
+        self.assertIn("allow_implicit_invocation: true", agent)

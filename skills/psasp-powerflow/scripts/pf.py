@@ -22,7 +22,7 @@ def main(argv=None):
     cli.add_argument("--profile", help="explicit native calibration JSON file")
     cli.add_argument("--other", help="second path for audit/diff")
     cli.add_argument("--engine", choices=("matpower", "opendss", "powsybl"))
-    cli.add_argument("--confirm", action="store_true", help="authorize the selected native action")
+    cli.add_argument("--confirm", action="store_true", help="request this operation after local confirmation")
     cli.add_argument("--version", action="version", version=VERSION)
     group = cli.add_mutually_exclusive_group()
     group.add_argument("--options", help="options JSON file relative to root")
