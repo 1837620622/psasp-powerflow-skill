@@ -1,0 +1,125 @@
+"""Plain result workbooks: model parameters, power flow and short-circuit tables."""
+from __future__ import annotations
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, Side
+from openpyxl.utils import get_column_letter
+
+THIN = Side(style="thin", color="000000")
+BOX = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+HEAD = Font(name="宋体", bold=True, color="000000")
+BODY = Font(name="宋体", color="000000")
+
+
+def _value(v):
+    if isinstance(v, bool):
+        return "是" if v else "否"
+    if isinstance(v, (list, tuple)):
+        return "、".join(map(str, v))
+    if isinstance(v, dict):
+        return v.get("text") or ", ".join(f"{k}={x}" for k, x in v.items())
+    if isinstance(v, float):
+        return round(v, 6)
+    return v
+
+
+def sheet(book, title, header, rows, *, widths=None):
+    ws = book.create_sheet(title[:31])
+    ws.append([h for h, _ in header])
+    for row in rows:
+        ws.append([_value(row.get(k)) if isinstance(row, dict) else _value(row[i]) for i, (_, k) in enumerate(header)])
+    finish(ws, widths)
+    return ws
+
+
+def finish(ws, widths=None):
+    for r, row in enumerate(ws.iter_rows(), 1):
+        for c in row:
+            c.border = BOX
+            c.font = HEAD if r == 1 else BODY
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    for i, col in enumerate(ws.columns, 1):
+        width = (widths or {}).get(i)
+        if width is None:
+            width = min(max(len(str(c.value or "")) for c in col) * 1.6 + 2, 48)
+        ws.column_dimensions[get_column_letter(i)].width = max(width, 8)
+    ws.freeze_panes = "A2"
+
+
+def new_book():
+    book = Workbook()
+    book.remove(book.active)
+    return book
+
+
+def model_book(model, path):
+    book = new_book()
+    sheet(book, "系统参数", [("项目", "k"), ("数值", "v")],
+          [dict(k="名称", v=model["name"]), dict(k="基准容量 MVA", v=model["base_mva"]),
+           dict(k="频率 Hz", v=model["frequency_hz"])] + [dict(k="假设", v=a) for a in model["assumptions"]])
+    sheet(book, "母线", [("编号", "id"), ("名称", "name"), ("基准电压 kV", "kv"), ("额定电压 kV", "un_kv"),
+                       ("PT 变比", "pt")], model["buses"])
+    sheet(book, "线路", [("编号", "id"), ("首端", "from"), ("末端", "to"), ("长度 km", "length_km"), ("R1 Ω", "r1_ohm"),
+                       ("X1 Ω", "x1_ohm"), ("R0 Ω", "r0_ohm"), ("X0 Ω", "x0_ohm"), ("B1 μS", "b1_us"),
+                       ("最大负荷 A", "max_load_a"), ("CT", "ct"), ("投运", "in_service")], model["lines"])
+    sheet(book, "变压器", [("编号", "id"), ("高压侧", "hv"), ("低压侧", "lv"), ("容量 MVA", "sn_mva"), ("Uk %", "uk_pct"),
+                        ("Pk kW", "pk_kw"), ("接线组别", "vector_group"), ("高压中性点", "hv_neutral"),
+                        ("低压中性点", "lv_neutral"), ("X0/X1", "x0_x1"), ("投运", "in_service")], model["transformers"])
+    sheet(book, "系统电源", [("编号", "id"), ("母线", "bus"), ("最大短路容量 MVA", "sk_max_mva"),
+                         ("最小短路容量 MVA", "sk_min_mva"), ("X0/X1", "x0_x1"), ("接地", "grounded")], model["sources"])
+    sheet(book, "发电机", [("编号", "id"), ("母线", "bus"), ("容量 MVA", "sn_mva"), ("Xd''", "xd2"), ("X2", "x2"),
+                        ("X0", "x0"), ("接地", "grounded")], model["generators"])
+    sheet(book, "负荷", [("编号", "id"), ("母线", "bus"), ("P MW", "p_mw"), ("Q Mvar", "q_mvar")], model["loads"])
+    sheet(book, "运行方式", [("名称", "name"), ("类型", "kind"), ("电源水平", "source_level"), ("停运设备", "out")],
+          model["modes"])
+    sheet(book, "保护配置", [("编号", "id"), ("线路", "line"), ("变压器", "transformer"), ("母线", "bus"),
+                         ("安装母线", "at"), ("类型", "types"), ("CT", "ct"), ("最大负荷 A", "max_load_a")],
+          model["protections"])
+    book.save(path)
+
+
+def short_circuit_book(sc, path):
+    book = new_book()
+    sheet(book, "故障点汇总", [("运行方式", "mode"), ("故障位置", "location"), ("故障类型", "type_name"),
+                          ("过渡电阻 Ω", "zf_ohm"), ("基准电压 kV", "kv_base"), ("短路电流 kA", "fault_ka"),
+                          ("Ia kA", "ia_ka"), ("Ib kA", "ib_ka"), ("Ic kA", "ic_ka"), ("I1 kA", "i1_ka"),
+                          ("I2 kA", "i2_ka"), ("3I0 kA", "i3i0_ka"), ("短路容量 MVA", "sk_mva"), ("Z1Σ pu", "z1_pu"),
+                          ("Z0Σ pu", "z0_pu")], sc["faults"])
+    sheet(book, "支路电流", [("故障", "key"), ("支路", "branch"), ("I 侧", "i"), ("J 侧", "j"), ("Imax kA", "imax_ka"),
+                         ("Ia kA", "ia_ka"), ("Ib kA", "ib_ka"), ("Ic kA", "ic_ka"), ("I1 kA", "i1_ka"),
+                         ("I2 kA", "i2_ka"), ("3I0 kA", "i3i0_ka"), ("I→J", "i_to_j")], sc["branch_currents"])
+    if sc.get("bus_voltages"):
+        sheet(book, "母线电压", [("故障", "key"), ("母线", "bus"), ("Va pu", "va"), ("Vb pu", "vb"), ("Vc pu", "vc"),
+                             ("V1 pu", "v1"), ("V2 pu", "v2"), ("V0 pu", "v0")], sc["bus_voltages"][:200000])
+    sheet(book, "计算说明", [("项目", "k"), ("内容", "v")],
+          [dict(k="来源", v="独立理论计算（theory-python），与 PSASP 原生结果分开保存"),
+           dict(k="方法", v=sc["method"]), dict(k="故障前电压 pu", v=sc["prefault_v"])]
+          + [dict(k="假设", v=a) for a in sc["assumptions"]])
+    book.save(path)
+
+
+def powerflow_book(result, path):
+    book = new_book()
+    sheet(book, "母线电压", [("编号", "id"), ("名称", "name"), ("电压 pu", "vm"), ("电压 kV", "kv"), ("相角 °", "deg"),
+                         ("发电 MW", "pg"), ("发电 Mvar", "qg"), ("负荷 MW", "pd"), ("负荷 Mvar", "qd")],
+          result.get("buses", []))
+    sheet(book, "支路功率", [("支路", "id"), ("类型", "kind"), ("I", "i"), ("J", "j"), ("回路", "circuit"),
+                         ("Pi MW", "pi"), ("Qi Mvar", "qi"), ("Pj MW", "pj"), ("Qj Mvar", "qj"), ("损耗 MW", "loss"),
+                         ("负载率 %", "load_pct")], result.get("branches", []))
+    summary = result.get("summary", {})
+    sheet(book, "汇总", [("项目", "k"), ("数值", "v")],
+          [dict(k=k, v=v) for k, v in summary.items()] + [dict(k="来源", v=result.get("source"))])
+    book.save(path)
+
+
+def checks_book(setting, path):
+    book = new_book()
+    sheet(book, "灵敏度校验", [("保护", "protection"), ("保护类型", "kind"), ("段别", "stage"), ("校验项", "check"),
+                          ("计算值", "value"), ("要求", "required"), ("结论", "ok"), ("依据", "basis")], setting["checks"])
+    sheet(book, "配合校验", [("上级", "upstream"), ("下级", "downstream"), ("类型", "kind"), ("校验项", "item"),
+                         ("结论", "ok"), ("说明", "detail")], setting["coordination"])
+    sheet(book, "定值修正", [("保护", "protection"), ("类型", "kind"), ("段别", "stage"), ("原因", "reason"),
+                         ("修正前", "before"), ("修正后", "after")], setting["revisions"])
+    sheet(book, "取值依据", [("项目", "item"), ("数值", "value"), ("运行方式", "mode"), ("故障点", "location"),
+                         ("故障类型", "type"), ("取值", "kind")], setting["trace"])
+    book.save(path)

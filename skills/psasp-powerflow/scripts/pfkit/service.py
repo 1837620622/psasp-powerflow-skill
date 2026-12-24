@@ -10,11 +10,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import VERSION, audit, binding, bridges, native, operations, protocol, route
+from . import VERSION, audit, binding, bridges, grid, native, operations, protocol, route
 from .common import check, digest, fingerprint, inside, load, new_run, save, seal, table, unique, verify, workspace_root
 from .probe import probe
 
-WRITES = {"native", "batch", "invoke", "bridge", "act", "fieldtest"}
+WRITES = {"native", "batch", "invoke", "bridge", "act", "fieldtest", "scnative"}
 FALLBACK = ("no_native_interface", "dialog_only", "manual_recovery")
 
 
@@ -340,6 +340,13 @@ HANDLERS = {
     "observe": _observe,
     "act": _act,
     "collect": _collect,
+    "model": grid.model,
+    "shortcircuit": grid.shortcircuit,
+    "scnative": grid.scnative,
+    "scimport": grid.scimport,
+    "sccompare": grid.sccompare,
+    "setting": grid.setting,
+    "simulate": grid.simulate,
 }
 
 # Preserve CLI help and doctor ordering without maintaining a second command list.
@@ -421,10 +428,10 @@ class Service:
             native._check_profile(req.calibration)
             if command != "import":
                 ensure_native(req.src, req.calibration, self.root)
-        if command in ("audit", "diff", "batch"):
+        if command in ("audit", "diff", "batch", "sccompare"):
             check(other, "需要另一份文件或计划运行目录 --other")
             req.second = self.resolve(other)
-        if command in ("native", "batch", "bridge"):
+        if command in ("native", "batch", "bridge", "scnative"):
             from . import consent
             consent.consume(self, command, path, options=opt, profile=profile, other=other,
                             engine=engine, calibration=req.calibration)

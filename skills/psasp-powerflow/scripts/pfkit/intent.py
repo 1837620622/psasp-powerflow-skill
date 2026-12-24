@@ -48,7 +48,13 @@ _TOOLS = {
     "native": ("solve", "psasp_native"), "bridge": ("solve", "psasp_bridge"),
     "fieldtest": ("solve", "psasp_fieldtest"), "prepare": ("solve", "psasp_prepare"),
     "batch": ("solve", "psasp_batch"),
+    "model": ("protect", "psasp_model"), "shortcircuit": ("protect", "psasp_short_circuit"),
+    "scnative": ("protect", "psasp_sc_native"), "scimport": ("protect", "psasp_sc_import"),
+    "sccompare": ("protect", "psasp_sc_compare"), "setting": ("protect", "psasp_setting"),
+    "simulate": ("protect", "psasp_simulate"),
 }
+_PROTECT = ("setting", "shortcircuit", "simulate", "model")
+_MODEL_SUFFIX = (".json", ".xlsx", ".xlsm")
 
 
 def _normalize(request):
@@ -67,6 +73,15 @@ def _intent(text):
         return "theory"
     if has(r"乱码|编码|gbk|gb18030|utf-?8|encoding|mojibake"):
         return "encoding"
+    if has(r"保护动作仿真|动作时序|动作过程|保护.{0,6}仿真|跳闸.{0,6}重合|protection (?:operation|simulation)"):
+        return "simulate"
+    if has(r"整定|定值|继电保护|保护配合|配合校验|灵敏度|灵敏系数|距离保护|零序(?:电流)?保护|电流保护|三段式|"
+           r"重合闸|差动保护|计算书|relay setting|protection setting"):
+        return "setting"
+    if has(r"短路|故障电流|short[- ]circuit|fault current"):
+        return "shortcircuit"
+    if has(r"建模|建立.{0,6}(?:模型|工程)|参数表|生成.{0,6}卡片|网络模型|grid model"):
+        return "model"
     if not has(_NO_RUN) and has(r"实机测试|现场验收|实机验收|field\s*test"):
         return "fieldtest"
     if has(r"(?:检测|检查|查看|识别|寻找|查找|找不到|装没装|有没有).{0,16}(?:安装|版本|引擎|装好)|安装路径|是否安装|installation"):
@@ -150,7 +165,53 @@ def _select(root, path, text):
 def _step(command, **arguments):
     profile, tool = _TOOLS[command]
     return dict(action=command, tool=tool, profile=profile, arguments=arguments,
-                requires_confirmation=command in {"native", "batch", "fieldtest", "bridge"})
+                requires_confirmation=command in {"native", "batch", "fieldtest", "bridge", "scnative"})
+
+
+def _model_file(root, path):
+    """A grid parameter file: the given one, or the only candidate at the workspace top."""
+    if path is not None:
+        if path.is_file() and path.suffix.lower() in _MODEL_SUFFIX:
+            return path, []
+        if path.is_dir() and any(p.suffix.lower() == ".csv" for p in path.iterdir()):
+            return path, []
+        return None, []
+    found = sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in _MODEL_SUFFIX
+                   and not p.name.startswith(("profile", "reference", "field", "plan", "mapping")))
+    return (found[0], []) if len(found) == 1 else (None, [p.relative_to(root).as_posix() for p in found[:20]])
+
+
+def _protect(root, path, text, result):
+    task, needs = result["task"], result["needs"]
+    model, choices = _model_file(root, path)
+    if model is None:
+        if choices:
+            result["models"] = choices
+            needs.append("工作区有多份参数文件，请指明本次电网模型")
+        else:
+            needs.append("请提供电网参数文件（JSON、Excel 或 CSV 目录），含母线、线路、变压器、电源和保护配置")
+        return []
+    rel = model.relative_to(root).as_posix()
+    result.update(application="psasp", path=rel)
+    steps = [_step("model", model=rel)]
+    if task == "model":
+        if re.search(r"卡片|psasp|工程", text):
+            steps[0]["arguments"]["options"] = {"write_cards": True}
+            needs.append("候选卡片的列位置需在本机 PSASP 7.4.1 中重新打开核对")
+        return steps
+    if task == "shortcircuit":
+        steps.append(_step("shortcircuit", model=rel))
+        if re.search(r"原生|psasp.{0,8}(?:短路|sc)|对比|复核|交叉验证", text) and not re.search(_NO_RUN, text):
+            needs.append("原生短路计算需设置 PSASP_SC_EXE 并本机确认，结果用 scimport 按明确映射导入后再对比")
+            steps += [_step("scnative"), _step("scimport"), _step("sccompare")]
+        return steps
+    if task == "simulate":
+        needs.append("请给出故障事件：运行方式、位置、类型和是否永久故障")
+        return steps + [_step("simulate", model=rel)]
+    steps.append(_step("setting", model=rel))
+    if re.search(r"仿真|动作时序", text):
+        steps.append(_step("simulate", model=rel))
+    return steps
 
 
 def _inspect(result, source):
@@ -308,7 +369,7 @@ def select(root, path, request):
                 result["application"] = route.plan(path)["application"]
             else:
                 result["application"] = "psasp"
-        steps = _choose(root, path, text, result, named)
+        steps = _protect(root, path, text, result) if task in _PROTECT else _choose(root, path, text, result, named)
         if (first_capture and steps and task in ("diagnose", "audit", "batch", "solve", "export")
                 and result["application"] in route.GUI_APPLICATIONS):
             steps.insert(0, _step("capture", action="capture_view", application=result["application"]))

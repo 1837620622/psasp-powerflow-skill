@@ -1,0 +1,162 @@
+"""Service handlers for modeling, short circuit, protection setting, verification and deliverables."""
+from __future__ import annotations
+
+from .common import check, load, save
+
+
+def _model(req):
+    from .modeling.network import load_model
+    check(req.src.exists(), "模型文件或目录不存在")
+    return load_model(req.src)
+
+
+def _take(opt, keys):
+    return {k: opt[k] for k in keys if k in opt}
+
+
+def model(req):
+    from .modeling import project, topology
+    from .reporting import diagrams, excel
+    allowed = {"write_cards", "mode", "pv_code"}
+    check(set(req.opt) <= allowed, f"model 只接受 {sorted(allowed)}")
+    m = _model(req)
+    report = topology.check_model(m)
+    save(req.dest / "model.json", m)
+    excel.model_book(m, req.dest / "电网原始参数表.xlsx")
+    diagrams.protection_map(m, req.dest / "保护配置图.svg")
+    payload = dict(source="model", name=m["name"], ok=report["ok"], errors=report["errors"],
+                   warnings=report["warnings"], counts=report["counts"], modes=report["modes"],
+                   assumptions=m["assumptions"], files=["model.json", "电网原始参数表.xlsx", "保护配置图.svg"])
+    if req.opt.get("write_cards"):
+        check(report["ok"], "模型检查未通过，不生成 PSASP 卡片")
+        mode = next((x for x in m["modes"] if x["name"] == req.opt.get("mode")), None) if req.opt.get("mode") else None
+        check(mode is not None or not req.opt.get("mode"), "未知运行方式")
+        cards = project.write_cards(m, req.dest / "psasp-cards", mode=mode, pv_code=int(req.opt.get("pv_code", -1)))
+        payload["psasp_cards"] = cards
+        payload["files"].append("psasp-cards/")
+    return payload
+
+
+def shortcircuit(req):
+    from .reporting import diagrams, excel
+    from .short_circuit import batch
+    m = _model(req)
+    opt = dict(req.opt)
+    result = batch.run(m, opt)
+    save(req.dest / "model.json", m)
+    excel.short_circuit_book(result, req.dest / "短路电流计算表.xlsx")
+    diagrams.short_circuit_map(m, result, req.dest / "短路电流分布图.svg")
+    result["files"] = ["短路电流计算表.xlsx", "短路电流分布图.svg", "model.json"]
+    result["fault_count"] = len(result["faults"])
+    return result
+
+
+def scnative(req):
+    from .short_circuit import native_sc
+    check(set(req.opt) <= {"inputs", "timeout"}, "scnative 只接受 inputs、timeout")
+    check(req.src.is_dir(), "请指定作业 Temp 目录")
+    return native_sc.run(req.src, req.dest, req.opt, req.opt.get("timeout", 180))
+
+
+def scimport(req):
+    from .short_circuit import parser
+    check(req.src.is_file(), "请指定导出的短路结果表")
+    return parser.read(req.src, req.opt)
+
+
+def sccompare(req):
+    from .service import sealed
+    from .verification import comparison
+    check(set(req.opt) <= {"tolerance", "mode"}, "sccompare 只接受 tolerance、mode")
+    sealed(req.src, "shortcircuit")
+    sealed(req.second, "scimport")
+    theory = load(req.src / "summary.json")
+    native = load(req.second / "summary.json")
+    return comparison.compare(theory, native, tolerance=req.opt.get("tolerance", 0.05), mode=req.opt.get("mode"))
+
+
+SETTING_KEYS = {"coefficients", "criteria", "modes", "scan_step", "protections", "adaptive", "directional"}
+
+
+def setting(req):
+    from .protection import coordination
+    from .reporting import calculation_book, diagrams, excel, setting_sheet
+    from .short_circuit import batch
+    from .verification import theoretical
+    extra = {"hand_buses", "compare_run", "powerflow_run", "short_circuit"}
+    check(set(req.opt) <= SETTING_KEYS | extra, f"setting 只接受 {sorted(SETTING_KEYS | extra)}")
+    m = _model(req)
+    result = coordination.run(m, _take(req.opt, SETTING_KEYS))
+    sc_opt = dict(req.opt.get("short_circuit") or {})
+    sc_opt.setdefault("voltages", False)
+    sc = batch.run(m, sc_opt)
+    d = req.dest
+    save(d / "model.json", m)
+    excel.model_book(m, d / "电网原始参数表.xlsx")
+    excel.short_circuit_book(sc, d / "短路电流计算表.xlsx")
+    setting_sheet.calculation_book(result, d / "继电保护整定计算.xlsx")
+    setting_sheet.setting_sheet(result, d / "保护定值单.xlsx")
+    excel.checks_book(result, d / "灵敏度及配合校验.xlsx")
+    calculation_book.setting_book(m, result, d / "整定计算书.docx",
+                                  [r for r in sc["faults"] if r["location"] in {b["id"] for b in m["buses"]}])
+    calculation_book.explanation(m, result, d / "定值编制说明.docx")
+    hand_buses = req.opt.get("hand_buses") or [p.get("far") or p.get("at") for p in m["protections"] if p.get("line")][:3]
+    hand = []
+    for bus in hand_buses:
+        for mode in [x["name"] for x in m["modes"]][:2]:
+            try:
+                hand.append(theoretical.hand_calc(m, mode, bus, prefault_v=result_prefault(result)))
+            except ValueError as exc:
+                hand.append(dict(mode=mode, bus=bus, steps=[f"无法手算：{exc}"], currents=[], path_check=None))
+    comparison = None
+    if req.opt.get("compare_run"):
+        from .service import sealed
+        run = req.service.resolve(req.opt["compare_run"])
+        sealed(run, "sccompare")
+        comparison = load(run / "summary.json")
+    calculation_book.verification_report(m, hand, comparison, d / "计算复核报告.docx")
+    files = ["继电保护整定计算.xlsx", "保护定值单.xlsx", "灵敏度及配合校验.xlsx", "整定计算书.docx", "定值编制说明.docx",
+             "计算复核报告.docx", "电网原始参数表.xlsx", "短路电流计算表.xlsx", "保护配合曲线.svg", "保护配置图.svg"]
+    if req.opt.get("powerflow_run"):
+        from .service import checked_result
+        pf = checked_result(req.service.resolve(req.opt["powerflow_run"]))
+        excel.powerflow_book(pf, d / "潮流计算结果.xlsx")
+        files.append("潮流计算结果.xlsx")
+    diagrams.coordination_curves(result, d / "保护配合曲线.svg")
+    diagrams.protection_map(m, d / "保护配置图.svg")
+    result.update(files=files, hand=hand, sc_fault_count=len(sc["faults"]),
+                  setting_rows=setting_sheet.setting_rows(result),
+                  failed_count=len(result["failed"]))
+    return result
+
+
+def result_prefault(result):
+    for c in result["coefficients"]:
+        if c["key"] == "prefault_v":
+            return c["value"]
+    return 1.0
+
+
+def simulate(req):
+    from .protection import coordination, simulation
+    from .reporting import diagrams, excel
+    from .standards.coefficients import Coefficients
+    check(set(req.opt) <= SETTING_KEYS | {"events"}, "simulate 只接受 events 和整定选项")
+    m = _model(req)
+    opts = _take(req.opt, SETTING_KEYS)
+    result = coordination.run(m, opts)
+    sim = simulation.simulate(m, result, req.opt.get("events"), Coefficients(opts.get("coefficients"), opts.get("criteria")))
+    rows = [dict(no=e["event"], mode=e["mode"], location=e["location"], type=e["type"], t_s=s["t_s"],
+                 action=s["event"], protection=s.get("protection"), stage=s.get("stage"), element=s.get("element"),
+                 current_ka=s.get("current_ka")) for e in sim["events"] for s in e["sequence"]]
+    book = excel.new_book()
+    excel.sheet(book, "动作时序", [("事件", "no"), ("运行方式", "mode"), ("故障位置", "location"), ("类型", "type"),
+                               ("时间 s", "t_s"), ("动作", "action"), ("保护", "protection"), ("段别", "stage"),
+                               ("元件", "element"), ("电流 kA", "current_ka")], rows)
+    excel.sheet(book, "事件汇总", [("事件", "event"), ("故障位置", "location"), ("类型", "type"), ("永久故障", "permanent"),
+                               ("切除时间 s", "cleared_s"), ("跳闸元件", "tripped"), ("选择性", "selective")], sim["events"])
+    book.save(req.dest / "保护动作时序.xlsx")
+    diagrams.protection_map(m, req.dest / "故障位置图.svg", [e["location"] for e in sim["events"]])
+    sim["files"] = ["保护动作时序.xlsx", "故障位置图.svg"]
+    return sim
+

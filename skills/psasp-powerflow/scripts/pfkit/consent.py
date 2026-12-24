@@ -14,7 +14,7 @@ import time
 from . import VERSION, bridges, field, native
 from .common import Problem, _physical, check, digest, fingerprint, inside, load, workspace_root
 
-COMMANDS = ("native", "batch", "fieldtest", "bridge")
+COMMANDS = ("native", "batch", "fieldtest", "bridge", "scnative")
 TTL = 180
 _MISSING = "缺少匹配的本机单次授权，或授权已过期、已使用。请由本人在本机终端运行 scripts/approve.py"
 
@@ -67,7 +67,7 @@ def _batch(service, other, options, input_hash):
 
 
 def _request(service, command, path=None, *, options=None, profile=None, other=None, engine=None):
-    check(command in COMMANDS, "本机授权只用于原生求解、批量、实机测试和外部引擎")
+    check(command in COMMANDS, "本机授权只用于原生求解、批量、实机测试、短路原生计算和外部引擎")
     check(other is None or command == "batch", "--other 只适用于批量计划")
     check(options is None or isinstance(options, dict), "options 必须为 JSON 对象")
     opt = dict(options or {})
@@ -91,6 +91,14 @@ def _request(service, command, path=None, *, options=None, profile=None, other=N
                     case=src.name if src else "PowSyBl IEEE14")
 
     check(src and engine is None, "请指定作业目录，PSASP 不接受 --engine")
+    if command == "scnative":
+        from .short_circuit import native_sc
+        check(profile is None and src.is_dir(), "短路原生计算需要作业目录，不接受 profile")
+        opt.setdefault("timeout", 180)
+        plan = native_sc.plan(src, opt)
+        inventory = native_sc._inventory(src)
+        return dict(req, job=str(src), engine="PSASP-SC", inputs={n: inventory[n]["sha256"] for n in plan["inputs"]},
+                    installation=_binary(native_sc._executable(), root))
     opt.setdefault("timeout", 120)
     folder = field.selected_folder(src) if command == "fieldtest" else src
     _, files, case = native._source(folder)

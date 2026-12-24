@@ -10,11 +10,11 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**v2.2.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.2.0/psasp-powerflow-skill-v2.2.0.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.3.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.0/psasp-powerflow-skill-v2.3.0.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
-在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。31 条 CLI 命令，MCP 默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
+在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。v2.3 起支持电网建模、短路计算、继电保护整定、定值编制和工程校验。38 条 CLI 命令，MCP 默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
 
 <p align="center">
   <a href="docs/media/ieee14-s1-s3.svg"><img width="900" src="docs/media/ieee14-s1-s3.svg" alt="PowSyBl 直接导出的 IEEE 14 节点网络 S1、S2、S3 变电站单线图，含潮流方向及读数"></a>
@@ -53,6 +53,8 @@ Windows · Linux　/　CLI · MCP · Python API
 | 导出全是零，先查一下，别重算 | 定位作业，检查近期结果、迭代与全零信号，提示留存现场和核对所需的导出列 |
 | 用这份工程做线路 N-1，再导出潮流分布图 | 列出工况计划，核对输入后再运行。完成后按图种从原软件收图 |
 | 这台电脑上的 PSASP 是什么版本 | 检查本机程序和版本线索，冲突时列出候选路径 |
+| 按参数表做 110kV 线路保护整定，出定值单和计算书 | 检查模型，算各运行方式短路电流，整定电流、零序、距离、变压器保护和重合闸，校验灵敏度与配合，生成 Excel、Word 和配合曲线 |
+| 算短路电流并和 PSASP 原生结果对比 | 独立计算四种故障，原生结果按映射导入后逐项对比，两侧分开保存 |
 
 助手通过 `psasp_route` 或 `route --request` 读取原话并返回检查信息和后续步骤。识别任务时不执行求解，缺少软件或作业信息时只补齐所需信息。原工程只读，真实计算需要在本机确认当次输入。详见[命令与接口](skills/psasp-powerflow/references/api.md)。
 
@@ -70,7 +72,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.2.0/psasp-powerflow-skill-v2.2.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.2.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.0/psasp-powerflow-skill-v2.3.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 
@@ -109,7 +111,7 @@ PSASP 求解、外部子进程计算和实机窗口取证各自使用新建的 `
 | --- | --- |
 | `pf.py` | 文件、批量工况、归档检查。普通 CLI 无需启动 MCP |
 | `mcp_once.py` | 在一个进程内调用一个 FastMCP 工具，成功或出错后退出 |
-| `mcp_server.py` | 由客户端托管 stdio。用 `PSASP_MCP_PROFILE` 选择 `inspect`、`audit`、`solve`、`draw` 或 `all`。全组默认 30 项，另有 3 项窗口操作需要显式启用 |
+| `mcp_server.py` | 由客户端托管 stdio。用 `PSASP_MCP_PROFILE` 选择 `inspect`、`audit`、`solve`、`draw`、`protect` 或 `all`。全组默认 37 项，另有 3 项窗口操作需要显式启用 |
 
 在完整解压目录用安装好的 Python 执行一次诊断，不需要打开 PSASP。默认采用 `PSASP_WORKSPACE`，未设置时使用当前用户目录下的 `PSASP-Work`。
 
@@ -134,6 +136,12 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 | 取图和选菜单 | `desktop`、`capture`、`menu`、`invoke`、`observe`、`act`、`export`、`collect` | 真实窗口 PNG、画布裁切或软件另存文件 |
 | 已有动态结果和离线表 | `dynamics`、`database` | 暂态通道、小干扰模式、可识别的基础表 |
 | 其他软件与交付校验 | `bridge`、`verify` | 独立引擎的原生结果、清单校验 |
+| 电网建模与候选卡片 | `model` | 模型检查、电网原始参数表、保护配置图、候选 LF/ST 卡片 |
+| 短路计算与原生对比 | `shortcircuit`、`scnative`、`scimport`、`sccompare` | 短路电流计算表、分布图、原生原始文件、导入结果、误差对比 |
+| 继电保护整定与校验 | `setting` | 整定计算表（含公式）、定值单、校验表、整定计算书、定值编制说明、复核报告、配合曲线 |
+| 保护动作仿真 | `simulate` | 动作时序、切除时间、选择性判断、故障位置图 |
+
+参数表格式、整定系数、校验规则、交付文件和原生短路对比流程见[建模、短路与整定](skills/psasp-powerflow/references/protection.md)。独立计算与 PSASP 原生结果分开保存，原生短路程序的接口仍需 7.4.1 现场验收。
 
 ## 画面还在，导出却没了
 

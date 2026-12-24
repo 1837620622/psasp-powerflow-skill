@@ -1,0 +1,109 @@
+"""Bus differential, line pilot differential, directional element need and per-mode (adaptive) settings."""
+from __future__ import annotations
+
+import math
+
+from ..verification.sensitivity import judge
+
+
+def bus_differential(ctx, p):
+    k = ctx.k
+    bus = p["bus"]
+    feeders = [x for x in ctx.model["lines"] if bus in (x["from"], x["to"])]
+    ext = 0.0
+    for x in feeders:
+        other = x["to"] if x["from"] == bus else x["from"]
+        q = dict(line=x["id"], at=bus)
+        try:
+            v, _ = ctx.extreme(lambda r, q=q: ctx.through(q, r), [other], ["3ph"], mode_kind="max",
+                               elements=[x["id"]], label=f"{p['id']} 区外故障穿越电流 {x['id']}")
+        except ValueError:
+            continue
+        ext = max(ext, v)
+    loads = [x.get("max_load_a") or x.get("rated_a") or 0.0 for x in feeders]
+    iunb = 0.1 * ext
+    iop = max(k["krel_bus"] * iunb, k["krel_bus"] * max(loads or [0.0]) / 1000.0)
+    ik2, w = ctx.extreme(lambda r: r["fault_ka"], [bus], ["2ph"], mode_kind="min", label=f"{p['id']} 母线最小两相短路")
+    stage = dict(stage="母线差动", key="BUSDIFF", iset_ka=iop, iset_a=iop * 1000, slope=k["kbus_slope"], t_s=0.0,
+                 formula="Iop.min = Krel × max(0.1 × Ik.ext.max, IL.max)", where=w,
+                 basis="躲区外故障最大不平衡电流（10% 误差）和最大负荷电流（CT 断线闭锁另设）",
+                 checks=[judge("灵敏系数", ik2 / iop if iop else 0.0, k.required("ksen_bus"),
+                               basis="母线最小两相短路")])
+    n = ctx.ct(p)
+    stage["iset_sec_a"] = round(iop * 1000 / n, 3) if n else None
+    ok = all(c["ok"] for c in stage["checks"])
+    return dict(type="bus_differential", name="母线差动保护", stages=[stage], revisions=[], ok=ok,
+                suggestions=[] if ok else ["母差灵敏度不足，复核 CT 误差取值或启用复式比率差动"])
+
+
+def pilot_differential(ctx, p):
+    k = ctx.k
+    line = ctx.lines[p["line"]]
+    un = ctx.buses[p["at"]]["un_kv"]
+    ic = un * 1000 / math.sqrt(3) * line.get("b1_us", 0.0) * 1e-6 / 1000.0
+    rated = (p.get("max_load_a") or line.get("rated_a") or 0.0) / 1000.0
+    iop = max(k["krel_pilot"] * ic, 0.2 * rated)
+    notes = ["电容电流按线路电纳估算，未给 b1 时为零"]
+    if iop <= 0:
+        primary = (p.get("ct") or {}).get("primary")
+        iop = 0.2 * primary / 1000 if primary else 0.2
+        notes.append("缺少负荷电流，启动值暂取 0.2 倍 CT 一次额定电流" if primary else "缺少负荷电流和 CT，启动值暂取 200 A")
+    ik, w = ctx.extreme(lambda r: r["fault_ka"], [ctx.along(p, 0.5), ctx.along(p, 1.0)], ["2ph", "1ph"],
+                        mode_kind="min", elements=[p["line"]], label=f"{p['id']} 区内最小故障电流")
+    ikr, _ = ctx.extreme(lambda r: r["fault_ka"], [ctx.along(p, 0.5)], ["1ph"], mode_kind="min",
+                         elements=[p["line"]], label=f"{p['id']} 区内经 100Ω 过渡电阻接地")
+    modes = ctx.modes_with([p["line"]])
+    ikr_hr = min(ctx.fault(m, ctx.along(p, 0.5), "1ph", zf=100.0)["fault_ka"] for m in modes) if modes else None
+    checks = [judge("灵敏系数", ik / iop, k.required("ksen_pilot"), basis="区内最小金属性故障")]
+    if ikr_hr:
+        checks.append(judge("高阻接地灵敏系数", ikr_hr / iop, 1.0, basis="线路中点经 100 Ω 接地"))
+    stage = dict(stage="纵联差动", key="PILOT", iset_ka=iop, iset_a=iop * 1000, t_s=0.0, ic_a=ic * 1000,
+                 formula="Iop = max(Krel × Ic, 0.2 × IL)", where=w, basis="躲线路电容电流和正常不平衡电流",
+                 values=dict(Ic_a=ic * 1000, Ik_min_ka=ik, Ik_1ph_min_ka=ikr), checks=checks)
+    n = ctx.ct(p)
+    stage["iset_sec_a"] = round(iop * 1000 / n, 3) if n else None
+    ok = all(c["ok"] for c in checks)
+    return dict(type="pilot_differential", name="线路纵联差动保护", stages=[stage], revisions=[], ok=ok,
+                notes=notes,
+                suggestions=[] if ok else ["纵差灵敏度不足，复核电容电流或降低启动值"])
+
+
+def directional_need(ctx, p, result):
+    """Does a reverse fault drive more current through the relay than its non-directional settings?"""
+    out = []
+    behind = [x for x in ctx.model["lines"] if p["at"] in (x["from"], x["to"]) and x["id"] != p["line"]]
+    locs = [x["to"] if x["from"] == p["at"] else x["from"] for x in behind] or []
+    locs = locs + [p["at"]]
+    oc = result.get("overcurrent")
+    if not oc:
+        return []
+    for stage in oc["stages"][:2]:
+        if stage.get("skipped"):
+            continue
+        worst = 0.0
+        for mode in ctx.modes_with([p["line"]]):
+            for loc in locs:
+                if loc in ctx.buses and not ctx.study.energized(mode, loc):
+                    continue
+                r = ctx.fault(mode, loc, "3ph")
+                worst = max(worst, ctx.through(p, r))
+        need = worst >= stage["iset_ka"]
+        out.append(dict(stage=stage["stage"], reverse_max_ka=worst, iset_ka=stage["iset_ka"], needs_direction=need))
+    return out
+
+
+def adaptive(ctx, p):
+    """Mode-specific Ⅰ-stage settings and the reach each would give in its own mode."""
+    from .overcurrent import scan_reach
+    rows = []
+    for mode in ctx.modes_with([p["line"]]):
+        r = ctx.fault(mode, ctx.along(p, 1.0), "3ph")
+        iset = ctx.k["krel_i1"] * ctx.through(p, r)
+        saved = ctx.mode_names
+        ctx.mode_names = [mode]
+        try:
+            lmin, _ = scan_reach(ctx, p, iset, "2ph", "min")
+        finally:
+            ctx.mode_names = saved
+        rows.append(dict(mode=mode, iset_ka=iset, iset_a=iset * 1000, range_min=lmin))
+    return rows

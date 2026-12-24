@@ -1,0 +1,122 @@
+# 电网建模、短路计算与继电保护整定
+
+本篇说明 v2.3 新增的建模、短路、整定、校验、动作仿真和交付文件。独立计算由本工具的 Python 代码完成，结果来源标为 `theory-python` 或 `setting-python`。PSASP 原生短路结果只通过 `scnative` 留存原始文件，再由 `scimport` 按明确映射导入，来源标为 `psasp-sc-import`。两类结果分开保存，对比时不互相替换。
+
+## 一、准备参数文件
+
+参数可放在一个 JSON、一个 Excel 工作簿，或一个含多个 CSV 的目录里，文件放在工作区内。工作表或 CSV 文件名可用英文或中文：
+
+| 表 | 中文名 | 必填字段 | 常用可选字段 |
+| --- | --- | --- | --- |
+| `buses` | 母线 | `id`、`kv`（平均额定电压，如 115、37、10.5） | `name`、`un_kv`（额定电压，缺省按 115→110 等对应）、`pt` |
+| `lines` | 线路 | `id`、`from`、`to`、`length_km`、`x1_ohm_km` | `r1_ohm_km`、`r0_ohm_km`、`x0_ohm_km`、`x0_x1`（缺零序时估算，默认 3）、`b1_us_km`、`max_load_a`、`rated_a`、`ct`（如 600/5）、`in_service` |
+| `transformers` | 变压器 | `id`、`hv`、`lv`、`sn_mva`、`uk_pct` | `pk_kw`、`vector_group`（默认 YNd11）、`hv_neutral`（solid、open 或电阻欧姆值）、`lv_neutral`、`x0_x1`、`ct_hv`、`ct_lv` |
+| `sources` | 系统电源 | `id`、`bus`、`sk_max_mva` | `sk_min_mva`、`x0_x1` 或 `x0_max_pu`/`x0_min_pu`、`r_x`、`grounded` |
+| `generators` | 发电机 | `id`、`bus`、`sn_mva`（或 `pn_mw` 与 `cos_phi`）、`xd2` | `x2`、`x0`、`grounded` |
+| `loads` | 负荷 | `id`、`bus` | `p_mw`、`q_mvar` |
+| `modes` | 运行方式 | `name`、`kind`（max、min、normal、maintenance） | `source_level`（max 或 min）、`out`（停运设备编号）、`neutral`（{变压器: 接地方式}） |
+| `protections` | 保护配置 | `id`，以及 `line`、`transformer` 或 `bus` 之一 | `at`（安装母线，默认线路首端）、`types`、`ct`、`pt`、`max_load_a`、`downstream`、`t_downstream` |
+
+`types` 可选 `overcurrent`、`zero_sequence`、`distance`、`recloser`、`directional`、`pilot_differential`、`transformer`、`bus_differential`。没给运行方式时按全部投运的最大、最小两种方式计算，并写入假设。缺零序参数、缺正序电阻都会写进 `assumptions`，交付文件里能看到。
+
+暂不支持三绕组变压器（请拆成星形等值）、平行线零序互感和直流设备。
+
+## 二、命令
+
+以下命令在技能目录执行，`grid.json` 是工作区里的参数文件。
+
+```sh
+python scripts/pf.py model grid.json --root "$HOME/PSASP-Work"
+python scripts/pf.py model grid.json --root "$HOME/PSASP-Work" --json '{"write_cards": true}'
+python scripts/pf.py shortcircuit grid.json --root "$HOME/PSASP-Work" --json '{"positions": [15, 50, 85]}'
+python scripts/pf.py setting grid.json --root "$HOME/PSASP-Work" --json '{"adaptive": true, "directional": true}'
+python scripts/pf.py simulate grid.json --root "$HOME/PSASP-Work" --json '{"events": [{"location": "L1@50%", "type": "1ph"}]}'
+```
+
+| 命令 | MCP | 作用 | 主要输出 |
+| --- | --- | --- | --- |
+| `model` | `psasp_model` | 检查孤岛、缺参数、重复编号、电压等级冲突，可写候选 PSASP 卡片 | `model.json`、电网原始参数表.xlsx、保护配置图.svg、`psasp-cards/` |
+| `shortcircuit` | `psasp_short_circuit` | 四种故障、母线和线路任意百分比位置、过渡电阻、多运行方式批量 | 短路电流计算表.xlsx、短路电流分布图.svg |
+| `scnative` | `psasp_sc_native` | 本机确认后调用 `PSASP_SC_EXE` 指定的短路程序，只留原始文件 | `native-sc/`、`native-sc-run.json` |
+| `scimport` | `psasp_sc_import` | 按映射导入原生短路报表（CSV 或 Excel） | 导入行及问题清单 |
+| `sccompare` | `psasp_sc_compare` | 独立计算与原生结果逐项对比，给出偏差和可能来源 | 对比表 |
+| `setting` | `psasp_setting` | 整定、灵敏度和配合校验、修正、全部交付文件 | 见第五节 |
+| `simulate` | `psasp_simulate` | 准稳态保护动作时序，含重合闸和后加速 | 保护动作时序.xlsx、故障位置图.svg |
+
+`shortcircuit` 选项：`modes`、`types`（3ph、2ph、1ph、2phg）、`buses`（默认全部）、`lines`（{线路: [位置%]}）、`positions`（对全部线路）、`zf_ohm`（数值或列表）、`prefault_v`、`include_charging`、`voltages`。故障位置也可写成 `L1@50%`。
+
+`setting` 选项：`coefficients`（覆盖任一整定系数）、`criteria`（覆盖灵敏度判据）、`modes`、`scan_step`（保护范围扫描步长，默认 0.05）、`protections`（只算部分保护）、`adaptive`（按运行方式给出Ⅰ段自适应定值）、`directional`（判断是否需要方向元件）、`hand_buses`（手算的母线）、`compare_run`（`sccompare` 运行目录）、`powerflow_run`（已核对的潮流运行目录）、`short_circuit`（短路汇总表的选项）。
+
+## 三、短路计算方法
+
+- 正、负、零序节点导纳矩阵求逆得节点阻抗矩阵，故障点按对称分量法求序电流，再求各母线序电压、各支路序电流和相电流。
+- 变压器零序通路按接线组别和中性点接地方式确定：YNd 在高压侧接地，Dyn 在低压侧接地，YNyn 两侧均接地时串联，中性点经电阻时计 3Zn。
+- 计及变压器钟点数引起的正、负序相移，Dy 变压器另一侧两相短路的相电流分布（1:1:2）按相移计算。
+- 线路故障点在副本中插入临时节点，原模型不变。没有零序通路时单相接地电流为零，结果中 `zero_path` 为 false。
+- 故障前电压统一取 `prefault_v`，忽略负荷电流，可选计入线路充电。各电压等级取平均额定电压为基准。
+
+## 四、整定与校验规则
+
+所有系数和判据都可配置，交付文件逐项写明取值、常用范围和来源（默认或用户指定）。默认值按 DL/T 584-2017 常用范围和教材取值预置，交付前须按现行规程原文和调度部门原则核对。
+
+- 电流Ⅰ段：Iset1 = Krel1 × 本线末端最大三相短路电流。扫描线路各点求最小保护范围（最小方式两相短路）和最大保护范围（最大方式三相短路），最小范围不足 15% 判为死区，最大范围达到 100% 判为越级风险。
+- 电流Ⅱ段：与下级Ⅰ段配合，下级为变压器时躲低压侧短路。按本线末端最小两相短路校验，判据随线路长度分档。灵敏度不足时改与下级Ⅱ段配合并延长时限，记录修正前后定值。仍不满足时保留不通过结论并给出建议。
+- 电流Ⅲ段：Iset3 = Krel3 × Kss / Kre × IL.max，时限按阶梯原则。分别校验近后备和远后备灵敏度。
+- 零序电流保护：用单相接地和两相接地的 3I0 整定，最末段不大于 `i0_last_max_a`。无零序通路的线路跳过并说明。
+- 距离保护：Ⅰ段 Krel1 × ZL；Ⅱ段计及短路计算得到的最小分支系数，与下级Ⅰ段配合或躲变压器低压侧；Ⅲ段躲最小负荷阻抗并按灵敏角修正，远后备用最大分支系数。给出零序补偿系数。二次值按 CT/PT 变比换算，缺 PT 时按额定电压/0.1 kV 并注明。
+- 变压器保护：纵差最小动作电流、比率制动、差动速断和二次谐波制动；复压过流的电流、低电压、负序电压和两级时限；中性点直接接地时的零序过流，经间隙接地时的间隙保护。
+- 自动重合闸：判断单侧或双侧电源，按去游离和裕度时间确定重合时间，双侧电源计及对侧Ⅱ段时限，重合于永久故障时后加速。
+- 母线差动、线路纵联差动、方向元件需求和自适应整定按第二节选项启用。
+- 配合校验：上下级Ⅱ段定值与时间级差、末段定值与时间级差、线路与变压器后备配合。
+
+## 五、交付文件
+
+`setting` 在本次运行目录生成：
+
+| 文件 | 内容 |
+| --- | --- |
+| 电网原始参数表.xlsx | 全部设备参数、运行方式、保护配置和假设 |
+| 短路电流计算表.xlsx | 各故障点、各运行方式的电流、序分量和支路电流 |
+| 继电保护整定计算.xlsx | 保留公式和单元格引用，系数集中在“整定系数”表，另列程序计算值和相对偏差 |
+| 保护定值单.xlsx | 一次值、二次值、动作时间、CT 变比 |
+| 灵敏度及配合校验.xlsx | 每项校验的计算值、要求和结论，定值修正和取值工况 |
+| 整定计算书.docx | 依据、公式、代入、结果、校验 |
+| 定值编制说明.docx | 依据、运行方式、适用范围、系数来源、假设和定值汇总 |
+| 计算复核报告.docx | 典型故障点手算过程、辐射网串联阻抗互校、与原生结果的对比 |
+| 保护配合曲线.svg、保护配置图.svg | 阶梯时限特性和保护安装位置 |
+| 潮流计算结果.xlsx | 仅在提供 `powerflow_run` 时生成 |
+
+Word 文件为宋体、黑色字体，可直接在 Word 中改格式。定值单、计算书和 Excel 读的是同一份整定结果。
+
+## 六、原生短路计算与对比
+
+PSASP 的短路计算（SC）与潮流计算（LF）是独立模块，不同版本的程序名、输入卡和报表格式不同，本工具未在 7.4.1 实机核对。所以：
+
+1. 在可信主机设置 `PSASP_SC_EXE` 指向已授权安装目录中的短路计算程序，可加 `PSASP_SC_SHA256` 固定摘要。
+2. 由本人在独立终端运行 `python scripts/approve.py scnative Job/Temp --root "$HOME/PSASP-Work"`，再执行 `python scripts/pf.py scnative Job/Temp --root "$HOME/PSASP-Work" --confirm`。默认复制 LF.L*、ST.L*、SC.L* 和 SC.DAT，可用 `inputs` 指定文件名。
+3. 程序生成的新文件原样保存在 `native-sc/`，不解析数值。出现失败或许可提示时停止。
+4. 在原软件中把短路结果导出成表格，用 `scimport` 导入。映射示例：
+
+```json
+{
+  "header_row": 1,
+  "columns": {"location": "故障母线", "type": "故障类型", "fault_ka": "短路电流(kA)", "i3i0_ka": "3I0(kA)", "mode": "方式"},
+  "units": {"current": "kA"},
+  "type_map": {"三相短路": "3ph", "两相短路": "2ph", "单相接地": "1ph", "两相接地": "2phg"},
+  "location_map": {"北站": "B1"}
+}
+```
+
+5. 用 `sccompare` 对比：`python scripts/pf.py sccompare runs/shortcircuit-xxxx --other runs/scimport-yyyy --root "$HOME/PSASP-Work" --json '{"tolerance": 0.05}'`。偏差超出时给出可能来源（故障前电压、基准电压、负荷、零序参数、单位）。把对比运行目录传给 `setting` 的 `compare_run`，复核报告会收录对比表。
+
+## 七、候选 PSASP 卡片
+
+`model --json '{"write_cards": true}'` 按公开字段表写出 LF.L0、LF.L1、LF.L2、LF.L3、LF.L5、LF.L6 和 ST.L2、ST.L3、ST.L5，并用本工具的 LF 读取检查数量、编号和拓扑。LF.L3 分接头字段、LF.L5 机组控制方式代码、ST 卡列位置未在 7.4.1 核对，返回的 `unverified_fields` 列出这些项。导入原软件前请在现场打开、核对并重新计算。
+
+## 八、保护动作仿真
+
+`simulate` 每一步按已断开的断路器重新求解短路，比较各保护的测量电流、3I0 和测量阻抗（姆欧圆），取最先动作的保护跳闸，再算下一步，直至故障切除。配置了重合闸的线路按整定时间重合，永久故障由后加速切除，瞬时故障重合成功。结果给出每个事件的动作时序、切除时间、跳闸元件和是否有选择性。这是准稳态时序推演，不含电磁暂态、CT 饱和和断路器失灵。
+
+## 九、适用边界
+
+结果限于给定参数和模型。独立计算不能代替 PSASP 原生结果，也不能直接用于实际电网调度或保护定值下发。合成数据的测试与实机验证分开记录，实机验证见[验证说明](../../../docs/verification.md)。

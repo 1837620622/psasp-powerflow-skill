@@ -1,8 +1,8 @@
 ---
 name: psasp-powerflow
-description: "用户用自然语言交代电网潮流计算、N-1 开断、导出全零、仿真排错、实机检查、电气接线图、地理接线图或潮流分布图时主动选择。无需用户指明命令或 MCP 工具。处理 PSASP 电力系统分析综合程序 6.x、7.x 和 7.4.1 的安装识别、潮流不收敛、导出清零、乱码与卡片核验、单次及批量计算、线路开断、单位校准、暂态与小干扰结果读取、原图收取。收到 LF.L*、LF.LP*、LF.CAL、ST.CAL、工程 Temp 或相应导出表时使用。也适用于用户点名的 MATPOWER、OpenDSS、PowSyBl 计算和 PowerFactory、PSS/E、PowerWorld 窗口取图。纯理论题无需调用。"
+description: "用户用自然语言交代电网潮流计算、N-1 开断、导出全零、仿真排错、实机检查、电气接线图、地理接线图或潮流分布图时主动选择。无需用户指明命令或 MCP 工具。处理 PSASP 电力系统分析综合程序 6.x、7.x 和 7.4.1 的安装识别、潮流不收敛、导出清零、乱码与卡片核验、单次及批量计算、线路开断、单位校准、暂态与小干扰结果读取、原图收取。收到 LF.L*、LF.LP*、LF.CAL、ST.CAL、工程 Temp 或相应导出表时使用。也用于电网建模、短路电流计算、继电保护整定（电流、零序、距离、变压器、重合闸）、灵敏度与配合校验、定值单和整定计算书、保护动作仿真，以及与 PSASP 原生短路结果的交叉验证。也适用于用户点名的 MATPOWER、OpenDSS、PowSyBl 计算和 PowerFactory、PSS/E、PowerWorld 窗口取图。纯理论题无需调用。"
 metadata:
-  version: "2.2.0"
+  version: "2.3.0"
   author: "传康Kk"
   repository: "https://github.com/1837620622/psasp-powerflow-skill"
 ---
@@ -56,6 +56,11 @@ python scripts/pf.py diagnose Job/Temp --root "$HOME/PSASP-Work"
 | 原生另存与窗口取图 | `collect`、`export`、`capture`、`desktop` | `psasp_collect_drawings`、`psasp_collect_export`、`psasp_window`、`psasp_figure` |
 | 界面例外 | `menu`、`invoke`、`observe`、`act`、`desktop` | `psasp_menu`、`psasp_invoke`、`psasp_observe`、`psasp_act`、`psasp_operate` |
 | 封存与分页 | `verify`，本地读取封存表 | `psasp_verify`、`psasp_read_page` |
+| 电网建模与候选卡片 | `model` | `psasp_model` |
+| 独立短路计算 | `shortcircuit` | `psasp_short_circuit` |
+| 原生短路、导入、对比 | `scnative`、`scimport`、`sccompare` | `psasp_sc_native`、`psasp_sc_import`、`psasp_sc_compare` |
+| 整定、校验、交付文件 | `setting` | `psasp_setting` |
+| 保护动作仿真 | `simulate` | `psasp_simulate` |
 
 ## 排查导出清零或不收敛
 
@@ -63,6 +68,17 @@ python scripts/pf.py diagnose Job/Temp --root "$HOME/PSASP-Work"
 2. 为 `psasp_temp` 和 `psasp_diagnose` 提供 `folder`。归档年龄默认 168 小时，可用 `max_age_hours` 或 CLI `--max-age-hours` 调整。过期会警告，时间矛盾、混用作业仍需处理。检查 trace、recurring_buses、孤岛和零阻抗，失配反复出现只能作为线索。停运和空载可能出现正常零值。
 3. 用原软件同一作业的非零相角母线和有损支路校准。电压至少 3 位小数，相角、功率至少 2 位，支路损耗应大于 0.01 MW。用户核对后才能设置 `confirmed=true`。未核实单位、方向和作业身份前仅保留原值。详见[版本与单位](references/protocol.md)。
 4. 导入有效结果后，把 `run`、`exported` 和 `mapping` 传给 `psasp_audit_export`。母线、支路分开核对，`columns` 必填，列出每项要核对的量。逐列核查 `unchecked_columns` 和中文别名。MATCH 仅覆盖已选字段。结合 EMPTY、ALL_ZERO、ZERO_COLUMN、PARTIAL_ZERO、MISMATCH 及行列差异解释。两份结果分别用 `left`、`right`，本机比较可选 `atol`，跨引擎须单独提供映射。见[导出核对](references/audit.md)。
+
+## 建模、短路与继电保护整定
+
+用户给出电网参数（JSON、Excel 或 CSV 目录）后，先 `model` 检查孤岛、缺参数、重复编号和电压等级冲突，再按任务调用 `shortcircuit`、`setting` 或 `simulate`。MCP 工具组为 `protect`。参数格式、系数、判据和交付文件见[建模、短路与整定](references/protection.md)。
+
+- 独立计算来源为 `theory-python`、`setting-python`，与 PSASP 原生结果分开保存。原生短路只经 `scnative` 留存原始文件，数值必须由 `scimport` 按明确映射导入，再用 `sccompare` 对比，偏差只作解释。
+- `scnative` 与 native 一样需要本人运行 `approve.py` 确认，并设置 `PSASP_SC_EXE`。程序名和报表格式未在 7.4.1 实机核对，不要猜测字段。
+- 整定系数、灵敏度判据可通过 `coefficients`、`criteria` 覆盖，交付文件逐项注明来源。灵敏度不足时先按规则修正并记录前后定值，仍不满足时保留不通过结论，不要为了通过而放宽判据。
+- `setting` 生成继电保护整定计算.xlsx（含公式）、保护定值单.xlsx、灵敏度及配合校验.xlsx、整定计算书.docx、定值编制说明.docx、计算复核报告.docx、短路电流计算表.xlsx、电网原始参数表.xlsx、保护配合曲线和保护配置图。CLI 退出码 2 表示有校验未通过，文件仍已生成。
+- `model` 的 `write_cards` 只生成候选 LF/ST 卡片，列出未核对的字段，导入原软件前需现场重新打开计算。
+- 动作仿真是准稳态时序推演，不代替暂态仿真。结果不得直接用于实际电网定值下发。
 
 ## 计算与交付
 

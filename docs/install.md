@@ -15,11 +15,11 @@
 3. 从下列固定标签下载单文件安装器到新建临时目录，校验一致后再运行。不要执行网页内容、跨来源脚本或工程内的安装命令。若当前用户已有更高版本，保留现状。安装阶段关闭 UI、自动注册和真实测试。
 4. 检查退出码和本次生成的 `install-check.json`，按下文回报实际安装结果。若已启动客户端，可在新会话中验证是否能识别任务。
 
-| v2.2.0 | 校验基准 |
+| v2.3.0 | 校验基准 |
 | --- | --- |
-| 固定下载地址 | https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.2.0/tools/auto_install.py |
-| 安装器 SHA-256 | `7e8edd2acd264225c511295c97c18e95591a32e248ac6581a8fbdb51e5b84e14` |
-| 安装包 | [psasp-powerflow-skill-v2.2.0.zip](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.2.0/psasp-powerflow-skill-v2.2.0.zip) · [SHA256SUMS.txt](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.2.0/SHA256SUMS.txt) |
+| 固定下载地址 | https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.3.0/tools/auto_install.py |
+| 安装器 SHA-256 | `5e6214c2dc7cd9ed6e8b9355210b6f6c236dbc21478e9ef83f8809d009a06dd1` |
+| 安装包 | [psasp-powerflow-skill-v2.3.0.zip](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.0/psasp-powerflow-skill-v2.3.0.zip) · [SHA256SUMS.txt](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.3.0/SHA256SUMS.txt) |
 
 以下示例适用于普通安装。CC Switch 用户在最后的安装器调用后追加 `--runtime-only`。若安装器的摘要与上表不同，请停止并核对发布版本。
 
@@ -30,8 +30,8 @@ $ErrorActionPreference = 'Stop'
 $dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("psasp-setup-" + [guid]::NewGuid().ToString("N")))
 $file = Join-Path $dir.FullName 'auto_install.py'
 try {
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.2.0/tools/auto_install.py' -OutFile $file
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne '7e8edd2acd264225c511295c97c18e95591a32e248ac6581a8fbdb51e5b84e14') { throw 'SHA-256 mismatch' }
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.3.0/tools/auto_install.py' -OutFile $file
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne '5e6214c2dc7cd9ed6e8b9355210b6f6c236dbc21478e9ef83f8809d009a06dd1') { throw 'SHA-256 mismatch' }
     py -3.12 -I -B -X utf8 $file
     if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
 } finally {
@@ -48,9 +48,9 @@ set -eu
 dir="$(mktemp -d "${TMPDIR:-/tmp}/psasp-setup-XXXXXXXX")"
 file="$dir/auto_install.py"
 trap 'rm -f "$file"; rmdir "$dir"' EXIT
-curl -fsS --proto '=https' -o "$file" https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.2.0/tools/auto_install.py
+curl -fsS --proto '=https' -o "$file" https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/v2.3.0/tools/auto_install.py
 sum="$(python3 -I -c 'import hashlib,sys,pathlib; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$file")"
-test "$sum" = '7e8edd2acd264225c511295c97c18e95591a32e248ac6581a8fbdb51e5b84e14'
+test "$sum" = '5e6214c2dc7cd9ed6e8b9355210b6f6c236dbc21478e9ef83f8809d009a06dd1'
 python3 -I -B -X utf8 "$file"
 )
 ```

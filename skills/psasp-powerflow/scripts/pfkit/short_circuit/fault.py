@@ -1,0 +1,172 @@
+"""Symmetrical-component fault solution at one bus of a sequence network."""
+from __future__ import annotations
+
+import cmath
+import math
+
+from ..common import check
+from ..modeling.equipment import i_base_ka
+
+A = cmath.exp(2j * math.pi / 3)
+TYPES = {
+    "3ph": "三相短路", "2ph": "两相短路", "1ph": "单相接地", "2phg": "两相接地",
+}
+ALIASES = {"k3": "3ph", "k2": "2ph", "k1": "1ph", "k11": "2phg", "三相": "3ph", "两相": "2ph",
+           "单相": "1ph", "单相接地": "1ph", "两相接地": "2phg", "三相短路": "3ph", "两相短路": "2ph"}
+
+
+def kind(value):
+    text = str(value).strip().casefold()
+    text = ALIASES.get(text, text)
+    check(text in TYPES, f"故障类型应为 {sorted(TYPES)}")
+    return text
+
+
+def phases(i0, i1, i2):
+    return (i0 + i1 + i2, i0 + A * A * i1 + A * i2, i0 + A * i1 + A * A * i2)
+
+
+def _par(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return a * b / (a + b)
+
+
+def sequence_currents(ftype, z1, z2, z0, zf, v):
+    """Return (I1, I2, I0) at the fault point, phase a (or b-c for 2ph) as reference."""
+    if ftype == "3ph":
+        return v / (z1 + zf), 0j, 0j
+    if ftype == "2ph":
+        i1 = v / (z1 + z2 + zf)
+        return i1, -i1, 0j
+    if ftype == "1ph":
+        if z0 is None:
+            return 0j, 0j, 0j
+        i = v / (z1 + z2 + z0 + 3 * zf)
+        return i, i, i
+    z0f = None if z0 is None else z0 + 3 * zf
+    i1 = v / (z1 + _par(z2, z0f))
+    if z0f is None:
+        return i1, -i1, 0j
+    i2 = -i1 * z0f / (z2 + z0f)
+    i0 = -i1 * z2 / (z2 + z0f)
+    return i1, i2, i0
+
+
+def _polar(c):
+    return dict(mag=abs(c), deg=math.degrees(cmath.phase(c)) if abs(c) > 1e-12 else 0.0)
+
+
+def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_complex=False):
+    """Fault at bus. observe: branch ids whose currents are reported (all when None)."""
+    ftype = kind(ftype)
+    check(bus in net.index, f"母线 {bus} 在当前运行方式下不带电或不存在")
+    kv = net.buses[bus]["kv"]
+    zf = complex(zf_ohm, 0) / (kv * kv / net.base)
+    z1, z2 = net.zz(1, bus, bus), net.zz(2, bus, bus)
+    z0 = net.zz(0, bus, bus)
+    v = complex(prefault_v, 0)
+    i1, i2, i0 = sequence_currents(ftype, z1, z2, z0, zf, v)
+    ib = i_base_ka(kv, net.base)
+    ia, ib_, ic = phases(i0, i1, i2)
+    fault_ka = max(abs(ia), abs(ib_), abs(ic)) * ib
+
+    def rot(name):
+        return cmath.exp(1j * math.radians(net.shift[name] - net.shift[bus]))
+
+    def seq_v(name):
+        """Sequence voltages with the transformer phase shift between name and the fault bus."""
+        k = net.index[name]
+        f = net.index[bus]
+        r = rot(name)
+        v1 = (v - net.z[1][k][f] * i1) * r
+        v2 = (-net.z[2][k][f] * i2) / r
+        zkf = net.z[0][k][f]
+        v0 = 0j if zkf is None else -zkf * i0
+        return v0, v1, v2
+
+    voltages = {}
+    for name in net.order:
+        if net.buses[name].get("temporary") and name != bus:
+            continue
+        v0, v1, v2 = seq_v(name)
+        pa, pb, pc = phases(v0, v1, v2)
+        voltages[name] = dict(v1=abs(v1), v2=abs(v2), v0=abs(v0),
+                              va=abs(pa), vb=abs(pb), vc=abs(pc), kv_base=net.buses[name]["kv"])
+    cache = {}
+
+    def vseq(name):
+        if name not in cache:
+            cache[name] = seq_v(name)
+        return cache[name]
+
+    branches = []
+    for br in net.branches:
+        if observe is not None and br["id"] not in observe and br["id"].split("#")[0] not in observe:
+            continue
+        vi, vj = vseq(br["i"]), vseq(br["j"])
+        # Series currents in the i-side frame: undo the j-side rotation across a transformer.
+        q = rot(br["i"]) / rot(br["j"])
+        c1 = (vi[1] - vj[1] * q) / br["z1"]
+        c2 = (vi[2] - vj[2] / q) / br["z2"]
+        c0 = (vi[0] - vj[0]) / br["z0"] if br.get("z0") is not None else 0j
+        base_i = i_base_ka(net.buses[br["i"]]["kv"], net.base)
+        pa, pb, pc = phases(c0, c1, c2)
+        extra = {}
+        if br["kind"] == "transformer":
+            # The same series current seen from the j side, in that side's base and phase frame.
+            base_j = i_base_ka(net.buses[br["j"]]["kv"], net.base)
+            ja, jb, jc = phases(0j, c1 / q, c2 * q)
+            if br.get("z0_shunt") is not None:
+                side = br["i"] if br["zero_path"] == "hv-shunt" else br["j"]
+                n0 = vseq(side)[0] / br["z0_shunt"]
+                extra["neutral_3i0_ka"] = 3 * abs(n0) * i_base_ka(net.buses[side]["kv"], net.base)
+                extra["neutral_side"] = side
+            extra.update(j_ia_ka=abs(ja) * base_j, j_ib_ka=abs(jb) * base_j, j_ic_ka=abs(jc) * base_j,
+                         j_imax_ka=max(abs(ja), abs(jb), abs(jc)) * base_j, j_base_ka=base_j)
+        branches.append(dict(id=br["id"], kind=br["kind"], i=br["i"], j=br["j"],
+                             i1_ka=abs(c1) * base_i, i2_ka=abs(c2) * base_i, i0_ka=abs(c0) * base_i,
+                             ia_ka=abs(pa) * base_i, ib_ka=abs(pb) * base_i, ic_ka=abs(pc) * base_i,
+                             i3i0_ka=3 * abs(c0) * base_i,
+                             imax_ka=max(abs(pa), abs(pb), abs(pc)) * base_i,
+                             direction_i_to_j=(c1 * rot(br["i"]).conjugate()).real >= 0,
+                             base_ka=base_i, **extra))
+    if keep_complex:
+        complex_i = {}
+        for br in net.branches:
+            vi, vj = vseq(br["i"]), vseq(br["j"])
+            q = rot(br["i"]) / rot(br["j"])
+            c0 = (vi[0] - vj[0]) / br["z0"] if br.get("z0") is not None else 0j
+            complex_i[br["id"]] = dict(i=br["i"], j=br["j"], seq=(c0, (vi[1] - vj[1] * q) / br["z1"],
+                                                                  (vi[2] - vj[2] / q) / br["z2"]),
+                                       base_ka=i_base_ka(net.buses[br["i"]]["kv"], net.base))
+        keep = dict(v={name: vseq(name) for name in net.order}, i=complex_i)
+    else:
+        keep = None
+    return dict(bus=bus, type=ftype, type_name=TYPES[ftype], zf_ohm=zf_ohm, kv_base=kv, _complex=keep,
+                z1_pu=_polar(z1), z2_pu=_polar(z2), z0_pu=_polar(z0) if z0 is not None else None,
+                i1_ka=abs(i1) * ib, i2_ka=abs(i2) * ib, i0_ka=abs(i0) * ib, i3i0_ka=3 * abs(i0) * ib,
+                ia_ka=abs(ia) * ib, ib_ka=abs(ib_) * ib, ic_ka=abs(ic) * ib, fault_ka=fault_ka,
+                sk_mva=math.sqrt(3) * kv * fault_ka if ftype == "3ph" else None,
+                base_ka=ib, voltages=voltages, branches=branches,
+                zero_path=z0 is not None)
+
+
+def branch(result, branch_id):
+    for br in result["branches"]:
+        if br["id"] == branch_id:
+            return br
+    check(False, f"故障结果中没有支路 {branch_id}")
+    return None
+
+
+def through(result, branch_id, at):
+    """Phase current maximum and 3I0 flowing through branch at bus 'at' (split parts merged)."""
+    parts = [b for b in result["branches"] if b["id"] == branch_id or b["id"].split("#")[0] == branch_id]
+    check(parts, f"故障结果中没有支路 {branch_id}")
+    for b in parts:
+        if at in (b["i"], b["j"]):
+            return b
+    return parts[0]

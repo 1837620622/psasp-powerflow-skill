@@ -1,0 +1,6 @@
+{
+  "header_row": 1,
+  "columns": {"mode": "方式", "location": "故障母线", "type": "故障类型", "fault_ka": "短路电流(kA)", "i3i0_ka": "3I0(kA)"},
+  "units": {"current": "kA"},
+  "type_map": {"三相短路": "3ph", "两相短路": "2ph", "单相接地": "1ph", "两相接地": "2phg"}
+}
