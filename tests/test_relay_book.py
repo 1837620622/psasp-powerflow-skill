@@ -81,3 +81,16 @@ class DistanceFormulas(unittest.TestCase):
         self.assertAlmostEqual(cell("距离保护", "H3"), 0.8 * (10 + 0.75 * 14))
         self.assertAlmostEqual(cell("距离保护", "H7"), 0.7 * (10 + 0.5 * 40))
         self.assertGreater(cell("距离保护", "J3"), 0)
+
+    def test_zone_three_voltage_and_ct_pt_do_not_use_rounded_result(self):
+        first = distance("Z1", values=dict(ZL_ohm=0.0001))
+        third = distance("Z3", values=dict(Un_kv=110, IL_max_a=200, Zload_min_ohm=999, phi_line=25.8))
+        book = workbook(dict(id="P", ct="600/5", distance=dict(pt_ratio=1100, pt_assumed=True,
+                                                               stages=[first, third])))
+        ws = book["距离保护"]
+        cell = _evaluate(book)
+        self.assertAlmostEqual(cell(ws.title, "K2"), 0.0001 * 0.85 * 120 / 1100, places=10)
+        self.assertIn("假定", ws["P2"].value)
+        self.assertAlmostEqual(cell(ws.title, "H3"), 0.9 * 110000 / (3**0.5 * 200) / (1.2 * 1.5 / 0.85))
+        ws["N2"] = 240
+        self.assertAlmostEqual(_evaluate(book)(ws.title, "K2"), 0.0001 * 0.85 * 240 / 1100, places=10)

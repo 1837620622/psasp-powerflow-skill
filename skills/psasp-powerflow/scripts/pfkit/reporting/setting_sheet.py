@@ -18,6 +18,8 @@ def _stages(entry, kind):
 def _ct_ratio(entry):
     # Settings retain the configured CT as text. Secondary currents are already rounded.
     ct = entry.get("ct")
+    if isinstance(ct, dict):
+        return ct.get("ratio")
     if ct is None:
         return None
     try:
@@ -131,8 +133,9 @@ def calculation_book(setting, path):
         finish(ws, {13: 46}, formula_columns=("D", "E", "G", "I", "K"))
 
     ws = book.create_sheet("距离保护")
-    ws.append(["保护", "线路", "段别", "系数", "线路阻抗 Ω", "分支系数", "配合阻抗 Ω", "一次定值 Ω", "程序计算 Ω",
-               "相对偏差", "二次定值 Ω", "动作时间 s", "依据"])
+    ws.append(["保护", "线路", "段别", "系数", "线路或最小负荷阻抗 Ω", "分支系数或角度修正系数", "配合阻抗 Ω", "一次定值 Ω", "程序计算 Ω",
+               "相对偏差", "二次定值 Ω", "动作时间 s", "依据", "CT 变比", "PT 变比",
+               "二次折算依据", "额定电压 kV", "最大负荷 A", "线路阻抗角 °"])
     rowmap, n = {}, 2
     for e in entries:
         for s in _stages(e, "distance"):
@@ -141,7 +144,9 @@ def calculation_book(setting, path):
     for e in entries:
         for s in _stages(e, "distance"):
             r = rowmap[(e["id"], s["key"])]
-            zl_line = e["distance"]["stages"][0]["values"]["ZL_ohm"]
+            block = e["distance"]
+            v = s.get("values", {})
+            zl_line = v.get("ZL_ohm")
             basis = s.get("basis") or s.get("formula", "")
             if s["key"] == "Z1":
                 row = [f"={_ref(crow, 'krel_z1')}", zl_line, None, None, f"=D{r}*E{r}"]
@@ -150,17 +155,24 @@ def calculation_book(setting, path):
                 if row[0] is None:
                     basis += "（缺少配合输入，未复算）"
             elif s["key"] == "Z3":
-                v = s["values"]
-                row = [f"={_ref(crow, 'krel_z3')}*{_ref(crow, 'kss')}/{_ref(crow, 'kre')}", v["Zload_min_ohm"],
-                       f"=MAX(COS(RADIANS({v['phi_line']}-{_ref(crow, 'phi_load_deg')})),0.2)", None,
+                load = (f"={_ref(crow, 'load_voltage_factor')}*Q{r}*1000/({3 ** 0.5}*R{r})"
+                        if v.get("Un_kv") and v.get("IL_max_a") else v["Zload_min_ohm"])
+                row = [f"={_ref(crow, 'krel_z3')}*{_ref(crow, 'kss')}/{_ref(crow, 'kre')}", load,
+                       f"=MAX(COS(RADIANS(S{r}-{_ref(crow, 'phi_load_deg')})),0.2)", None,
                        f"=E{r}/(D{r}*F{r})"]
             else:
                 row = [1, zl_line, None, s["zset_ohm"], f"=D{r}*G{r}"]
-            sec = s.get("zset_sec_ohm")
+            ct, pt = _ct_ratio(e), block.get("pt_ratio")
+            if ct and pt:
+                sec = f"=H{r}*N{r}/O{r}"
+                conversion = "PT 按额定电压与 0.1 kV 假定" if block.get("pt_assumed") else "按配置 CT / PT"
+            else:
+                sec = s.get("zset_sec_ohm")
+                conversion = "缺少变比，二次值未复算" if sec is not None else "缺少变比，未折算"
             ws.append([e["id"], e.get("line"), s["stage"], *row, s["zset_ohm"],
                        f"=ABS(H{r}-I{r})/MAX(ABS(I{r}),1E-9)" if row[0] is not None else None,
-                       f"=H{r}*{sec / s['zset_ohm']:.9g}" if sec else None, s["t_s"], basis])
-    finish(ws, {13: 46}, formula_columns=("D", "F", "G", "H", "J", "K"))
+                       sec, s["t_s"], basis, ct, pt, conversion, v.get("Un_kv"), v.get("IL_max_a"), v.get("phi_line")])
+    finish(ws, {13: 46}, formula_columns=("D", "E", "F", "G", "H", "J", "K"))
 
     ws = book.create_sheet("变压器保护")
     ws.append(["保护", "变压器", "保护项", "系数", "额定电流 kA", "一次定值 kA", "程序计算 kA", "相对偏差", "动作时间 s",
