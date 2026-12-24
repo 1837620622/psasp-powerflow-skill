@@ -19,6 +19,8 @@ def model(req):
     from .reporting import diagrams, excel
     allowed = {"write_cards", "mode", "pv_code"}
     check(set(req.opt) <= allowed, f"model 只接受 {sorted(allowed)}")
+    check(type(req.opt.get("write_cards", False)) is bool, "write_cards 必须为布尔值")
+    check(type(req.opt.get("pv_code", -1)) is int, "pv_code 必须为整数")
     m = _model(req)
     report = topology.check_model(m)
     save(req.dest / "model.json", m)
@@ -31,7 +33,7 @@ def model(req):
         check(report["ok"], "模型检查未通过，不生成 PSASP 卡片")
         mode = next((x for x in m["modes"] if x["name"] == req.opt.get("mode")), None) if req.opt.get("mode") else None
         check(mode is not None or not req.opt.get("mode"), "未知运行方式")
-        cards = project.write_cards(m, req.dest / "psasp-cards", mode=mode, pv_code=int(req.opt.get("pv_code", -1)))
+        cards = project.write_cards(m, req.dest / "psasp-cards", mode=mode, pv_code=req.opt.get("pv_code", -1))
         payload["psasp_cards"] = cards
         payload["files"].append("psasp-cards/")
     return payload

@@ -102,3 +102,10 @@ class GridWorkflows(unittest.TestCase):
         self.assertEqual([s["action"] for s in out["steps"]], ["scimport"])
         self.assertEqual(out["steps"][0]["arguments"]["path"], "sc.csv")
         self.assertFalse(out["requires_confirmation"])
+
+    def test_model_write_switch_and_card_code_are_typed(self):
+        for opts in ({"write_cards": "false"}, {"write_cards": 1},
+                     {"write_cards": True, "pv_code": True}, {"write_cards": True, "pv_code": -1.5}):
+            with self.subTest(opts=opts), self.assertRaises(Problem):
+                self.service.call("model", "grid.json", options=opts)
+        self.assertEqual(list(self.root.rglob("psasp-cards")), [])
