@@ -161,6 +161,11 @@ def _verify(req):
 
 
 def _route(req):
+    if "request" in req.opt:
+        from . import intent
+        check(set(req.opt) == {"request"}, "自然语言描述不可与固定任务参数混用")
+        return intent.select(req.service.root, req.src, req.opt["request"])
+    check(set(req.opt) <= {"task"}, "route 只接受 request 或 task")
     return route.plan(req.src, req.opt.get("task", "inspect"))
 
 
@@ -391,7 +396,8 @@ class Service:
             return handler(req)
         interactive = guard_ui(command, opt, confirm)
         example = command == "bridge" and path is None and engine == "powsybl"
-        if command not in _NO_SOURCE and not example:
+        automatic = command == "route" and path is None and "request" in opt
+        if command not in _NO_SOURCE and not example and not automatic:
             check(path, f"{command} 需要工作区相对路径")
             req.src = self.resolve(path)
         if command in ("temp", "diagnose"):

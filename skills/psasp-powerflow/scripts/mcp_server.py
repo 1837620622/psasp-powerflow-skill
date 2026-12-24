@@ -79,9 +79,13 @@ def server(root, *, profile=None, only=None):
         return svc.call("temp", folder, options={"max_age_hours": max_age_hours})
 
     @tool(annotations=READ)
-    def psasp_route(path: str, task: Literal["inspect", "solve", "capture", "export", "compare"] = "inspect") -> dict[str, Any]:
-        """Identify the intended software and propose an interface. Do not execute it."""
-        return svc.call("route", path, options={"task": task})
+    def psasp_route(path: str | None = None, task: Literal["inspect", "solve", "capture", "export", "compare"] | None = None,
+                    request: str | None = None) -> dict[str, Any]:
+        """Start here. Pass the user's task in request and optional workspace path. Read-only preflight."""
+        if request is not None:
+            check(task is None, "request 与 task 二选一")
+            return svc.call("route", path, options={"request": request})
+        return svc.call("route", path, options={"task": task or "inspect"})
 
     @tool(annotations=READ)
     def psasp_detect(folder: str) -> dict[str, Any]:

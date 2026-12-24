@@ -24,12 +24,17 @@ def main(argv=None):
     group = cli.add_mutually_exclusive_group()
     group.add_argument("--options", help="options JSON file relative to root")
     group.add_argument("--max-age-hours", type=float, help="read-only archive age for temp or diagnose")
+    group.add_argument("--request", help="original task description for route, or - for stdin")
     group.add_argument("--json", help="inline options JSON")
     args = cli.parse_args(argv)
     try:
         service = Service(args.root)
         opt = (load(service.resolve(args.options)) if args.options else
                json.loads(args.json or "{}", object_pairs_hook=unique))
+        if args.request is not None:
+            if args.action != "route":
+                raise ValueError("--request 仅用于 route")
+            opt = {"request": sys.stdin.read(12001) if args.request == "-" else args.request}
         if args.max_age_hours is not None:
             if args.action not in ("temp", "diagnose"):
                 raise ValueError("--max-age-hours 仅用于 temp 和 diagnose")
