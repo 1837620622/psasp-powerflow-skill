@@ -84,18 +84,15 @@ def sccompare(req):
     return report
 
 
-SETTING_KEYS = {"coefficients", "criteria", "modes", "scan_step", "protections", "adaptive", "directional"}
-
-
 def setting(req):
     from .protection import coordination
     from .reporting import calculation_book, diagrams, excel, setting_sheet
     from .short_circuit import batch
     from .verification import theoretical
     extra = {"hand_buses", "compare_run", "powerflow_run", "short_circuit"}
-    check(set(req.opt) <= SETTING_KEYS | extra, f"setting 只接受 {sorted(SETTING_KEYS | extra)}")
+    check(set(req.opt) <= coordination.OPTIONS | extra, f"setting 只接受 {sorted(coordination.OPTIONS | extra)}")
     m = _model(req)
-    result = coordination.run(m, _take(req.opt, SETTING_KEYS))
+    result = coordination.run(m, _take(req.opt, coordination.OPTIONS))
     result["model_hash"] = fingerprint(m)
     comparison = None
     if req.opt.get("compare_run"):
@@ -173,9 +170,9 @@ def simulate(req):
     from .protection import coordination, simulation
     from .reporting import diagrams, excel
     from .standards.coefficients import Coefficients
-    check(set(req.opt) <= SETTING_KEYS | {"events"}, "simulate 只接受 events 和整定选项")
+    check(set(req.opt) <= coordination.OPTIONS | {"events"}, "simulate 只接受 events 和整定选项")
     m = _model(req)
-    opts = _take(req.opt, SETTING_KEYS)
+    opts = _take(req.opt, coordination.OPTIONS)
     result = coordination.run(m, opts)
     sim = simulation.simulate(m, result, req.opt.get("events"), Coefficients(opts.get("coefficients"), opts.get("criteria")))
     rows = [dict(no=e["event"], mode=e["mode"], location=e["location"], type=e["type"], t_s=s["t_s"],
