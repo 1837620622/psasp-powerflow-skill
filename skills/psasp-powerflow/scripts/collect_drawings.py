@@ -101,8 +101,8 @@ def announce(stop, folder, names, timeout, quiet, cases=None):
         stop.wait(.025)
 
 
-def copy_png(run, records, target):
-    """仅做 BMP 到 PNG 的无损封装转换，保持接收原件和封存目录不变。"""
+def copy_png(run, records, target, *, dpi=300, trim_margin_px=24):
+    """保留原生原件不变，支持 BMP 无损封装或 EMF 高清（150/300/600 DPI）无损转存 PNG。"""
     from hashlib import sha256
     from io import BytesIO
     from PIL import Image
@@ -111,28 +111,36 @@ def copy_png(run, records, target):
     copies = []
     for row in records:
         source = inside(run, row["file"])
-        check(source.suffix.lower() == ".bmp", "只允许转换收到的 BMP")
+        ext = source.suffix.lower()
+        check(ext in (".bmp", ".emf"), "只允许转换收到的 BMP 或 EMF 原图")
         stamp = deliver._stamp(deliver._physical(source))
-        check(0 < stamp[2] <= deliver._LIMIT, "BMP 大小超出收图范围")
+        check(0 < stamp[2] <= deliver._LIMIT, "原图大小超出收图范围")
         blob = deliver._read(source, stamp)
-        check(sha256(blob).hexdigest() == row["sha256"], "BMP 与收图摘要不一致")
+        check(sha256(blob).hexdigest() == row["sha256"], "原图与收图摘要不一致")
         dest = target / (source.stem + ".png")
-        with Image.open(BytesIO(blob), formats=["BMP"]) as image:
-            expected = image.convert("RGBA")
+        if ext == ".bmp":
+            with Image.open(BytesIO(blob), formats=["BMP"]) as image:
+                expected = image.convert("RGBA")
+                with dest.open("xb") as stream:
+                    expected.save(stream, format="PNG")
+                png = dest.read_bytes()
+                with Image.open(BytesIO(png), formats=["PNG"]) as actual:
+                    check(actual.size == expected.size and actual.mode == expected.mode
+                          and actual.tobytes() == expected.tobytes(), "PNG 副本像素不一致")
+                copies.append(dict(file=dest.name, original=row["file"], original_sha256=row["sha256"],
+                                   sha256=sha256(png).hexdigest(), width=image.width, height=image.height,
+                                   same_pixels=True, source_format="BMP"))
+        else:
+            png, meta = deliver.render_emf_to_png(blob, dpi=dpi, trim_margin_px=trim_margin_px)
             with dest.open("xb") as stream:
-                expected.save(stream, format="PNG")
-            png = dest.read_bytes()
-            with Image.open(BytesIO(png), formats=["PNG"]) as actual:
-                check(actual.size == expected.size and actual.mode == expected.mode
-                      and actual.tobytes() == expected.tobytes(), "PNG 副本像素不一致")
+                stream.write(png)
             copies.append(dict(file=dest.name, original=row["file"], original_sha256=row["sha256"],
-                               sha256=sha256(png).hexdigest(), width=image.width, height=image.height,
-                               same_pixels=True))
+                               same_pixels=False, rasterized_from_vector=True, **meta))
     save(target / "copies.json", dict(copies=copies, producer_verified=False, ready_for_delivery=False))
     return copies
 
 
-def collect(work, names, timeout, quiet, pair=None, png_copy=False):
+def collect(work, names, timeout, quiet, pair=None, png_copy=False, dpi=300, trim_margin_px=24):
     base = workspace_root(work)
     check(not Path.home().resolve().is_relative_to(base), "请使用独立的工作目录")
     folder = base / work_subdir_name("收图")
@@ -164,7 +172,7 @@ def collect(work, names, timeout, quiet, pair=None, png_copy=False):
             # 两张图均通过转换和像素校验之后，才公开 PNG 目录。
             with child_environment(folder, report=cleanup) as env:
                 staged = Path(env["TEMP"]) / "PNG"
-                copies = copy_png(run, result["received"], staged)
+                copies = copy_png(run, result["received"], staged, dpi=dpi, trim_margin_px=trim_margin_px)
                 check(not target.exists(), "PNG 目标目录已存在")
                 staged.rename(target)
             result["png_copies"] = copies
@@ -205,7 +213,9 @@ def main(argv=None):
     cli.add_argument("--max-temp", help="最大负荷结果目录，相对工作区")
     cli.add_argument("--min-temp", help="最小负荷结果目录，相对工作区")
     cli.add_argument("--check-only", action="store_true", help="仅检查双工况的结果卡，不收图")
-    cli.add_argument("--png-copy", action="store_true", help="保留原始 BMP 并额外保存逐像素核对的 PNG")
+    cli.add_argument("--png-copy", action="store_true", help="保留原始 BMP/EMF 并额外保存高清 PNG 副本")
+    cli.add_argument("--dpi", type=int, default=300, choices=(150, 300, 600), help="EMF 转 PNG 分辨率，默认 300 DPI")
+    cli.add_argument("--trim-margin", type=int, default=24, help="EMF 转 PNG 裁除多余白边后保留的像素留白，默认 24")
     cli.add_argument("--format", help="原软件支持的格式；双工况 png 使用 BMP 原件并转换")
     cli.add_argument("--timeout", type=int, default=300, help="整批等待秒数，默认 300")
     cli.add_argument("--root", default=os.getenv("PSASP_WORKSPACE") or Path.home() / "PSASP-Work",
@@ -222,8 +232,8 @@ def main(argv=None):
         else:
             names = choose(args, quiet)
         is_pair = [Path(name).stem for name in names] == PAIR
-        bmp = all(Path(name).suffix.lower() == ".bmp" for name in names)
-        check(not args.png_copy or (not args.check_only and bmp), "--png-copy 仅适用于 BMP 原图")
+        convertible = all(Path(name).suffix.lower() in (".bmp", ".emf") for name in names)
+        check(not args.png_copy or (not args.check_only and convertible), "--png-copy 仅适用于 BMP 或 EMF 原图")
         if is_pair:
             base = workspace_root(args.root, create=False)
             if not quiet:
@@ -239,7 +249,9 @@ def main(argv=None):
             pair = (args.max_temp, args.min_temp, checks)
         else:
             check(not (args.max_temp or args.min_temp), "两套结果目录仅用于 flow-pair")
-        return collect(args.root, names, args.timeout, quiet, pair, args.png_copy or (is_pair and bmp))
+        return collect(args.root, names, args.timeout, quiet, pair,
+                       args.png_copy or (is_pair and convertible),
+                       dpi=args.dpi, trim_margin_px=args.trim_margin)
     except (KeyboardInterrupt, EOFError):
         error, status = "已取消收图，原文件不会删除。", 130
     except (OSError, ValueError, RuntimeError) as exc:

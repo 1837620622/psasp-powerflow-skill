@@ -358,7 +358,9 @@ class Deliverables(unittest.TestCase):
                     self.assertNotIn("<w:rPr><w:b/></w:rPr><w:rPr>", text)
             self.assertIn("I(3) = E/|Z1Σ|", (zipfile.ZipFile(run / "计算复核报告.docx").read("word/document.xml")
                                              .decode("utf-8")))
-            self.assertIn("<svg", (run / "保护配合曲线.svg").read_text("utf-8"))
+            self.assertFalse(list(run.glob("*.svg")))
+            self.assertTrue(out.get("synthetic_diagrams_disabled"))
+            self.assertTrue(out.get("native_drawing_checklist"))
             sim = svc.call("simulate", "grid.json", options={"events": [{"location": "L2@50%", "type": "3ph"}]})
             self.assertTrue(sim["ok"])
 

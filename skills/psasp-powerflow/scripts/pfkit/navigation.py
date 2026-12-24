@@ -42,9 +42,15 @@ _CAPTIONS = {
             "Optimal Power Flow", "Optimal Load Flow", "OPF", "Optimal Power Flow (OPF)"),
     "export_diagram": ("导出当前图", "匯出目前圖形", "匯出當前圖", "导出当前图形", "匯出當前圖形", "導出當前圖形", "導出當前圖", "導出圖形", "導出圖片",
                        "图形导出", "圖形匯出", "导出图形", "匯出圖形", "导出图片", "匯出圖片",
+                       "导出EMF文件", "导出矢量文件", "保存EMF", "保存为EMF",
                        "图形另存为", "圖形另存為", "保存为图片", "儲存為圖片",
                        "Export Diagram", "Export Current Diagram", "Export Picture", "Export Image",
                        "Export Graphics", "Save As Picture", "Save Diagram As", "Save As Image"),
+    "export_report": ("报表输出", "短路报表输出", "短路作业报表输出", "批处理报表输出", "导出到Word",
+                      "导出测值数据到Excel", "输出至文件", "Report Output", "Export Report"),
+    "display_settings": ("颜色和宽度", "图面内容", "单位和格式", "显示设置", "短路结果显示设置",
+                         "网格", "图幅尺寸", "Display Settings", "Page Setup"),
+    "curve": ("线路短路电流曲线", "报表曲线", "曲线", "Curve Viewer", "Short Circuit Curve"),
 }
 
 

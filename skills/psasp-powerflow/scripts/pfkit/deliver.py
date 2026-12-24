@@ -82,7 +82,14 @@ def _check_content(ext, blob):
               "BMP 文件长度不符")
     if ext == ".emf":
         check(len(blob) >= 88 and blob[:4] == b"\x01\x00\x00\x00"
-              and int.from_bytes(blob[48:52], "little") == len(blob), "EMF 文件长度或记录头不符")
+              and blob[40:44] == b" EMF"
+              and int.from_bytes(blob[48:52], "little") == len(blob)
+              and int.from_bytes(blob[52:56], "little") >= 2,
+              "EMF 文件长度、签名或记录头不符")
+        left, top, right, bottom = (int.from_bytes(blob[o:o+4], "little", signed=True) for o in (8, 12, 16, 20))
+        f_left, f_top, f_right, f_bottom = (int.from_bytes(blob[o:o+4], "little", signed=True) for o in (24, 28, 32, 36))
+        check((right > left and bottom > top) or (f_right > f_left and f_bottom > f_top),
+              "EMF 画布边界框无效")
     if ext == ".wmf":
         start = 22 if blob.startswith(b"\xd7\xcd\xc6\x9a") else 0
         words = int.from_bytes(blob[start+6:start+10], "little")
@@ -145,6 +152,153 @@ def _flow_pixels(blob, ext):
             checksum = hashlib.sha256(f"{pixels.width}x{pixels.height}:".encode("ascii"))
             checksum.update(pixels.tobytes())
             return checksum.hexdigest()
+
+
+def render_emf_to_png(emf_bytes: bytes, *, dpi: int = 300, trim_margin_px: int = 24) -> tuple[bytes, dict]:
+    """Losslessly rasterize a native Windows EMF vector drawing via GDI+ at publication DPI.
+
+    Never redraws, modifies, or synthesizes diagram primitives. Only renders the
+    software-exported vector metafile onto a pure white background, optionally
+    trimming pure-white outer borders while verifying exact non-white pixel conservation.
+    """
+    import ctypes
+    from ctypes import wintypes as wt
+    from io import BytesIO
+    import struct
+    import sys
+
+    check(sys.platform == "win32", "原生 EMF 高清转 PNG 仅支持 Windows GDI+")
+    check(dpi in (150, 300, 600), "dpi 仅支持 150、300 或 600")
+    check(type(trim_margin_px) is int and 0 <= trim_margin_px <= 200, "trim_margin_px 须为 0 至 200 的整数")
+    _check_content(".emf", emf_bytes)
+
+    # Read rclFrame (0.01 mm units) from ENHMETAHEADER to determine physical size.
+    fl, ft, fr, fb = struct.unpack_from("<4i", emf_bytes, 24)
+    w_mm = (fr - fl) / 100.0
+    h_mm = (fb - ft) / 100.0
+    if w_mm <= 0 or h_mm <= 0:
+        bl, bt, br, bb = struct.unpack_from("<4i", emf_bytes, 8)
+        w_mm = max(10.0, (br - bl) * 25.4 / 96.0)
+        h_mm = max(10.0, (bb - bt) * 25.4 / 96.0)
+    px_w = max(64, int(round(w_mm / 25.4 * dpi)))
+    px_h = max(64, int(round(h_mm / 25.4 * dpi)))
+    # Clamp extreme canvases while preserving aspect ratio (<= 64 MP).
+    max_pixels = 32_000_000
+    eff_dpi = float(dpi)
+    if px_w * px_h > max_pixels:
+        scale = (max_pixels / (px_w * px_h)) ** 0.5
+        px_w = max(64, int(px_w * scale))
+        px_h = max(64, int(px_h * scale))
+        eff_dpi = dpi * scale
+
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    gdiplus = ctypes.WinDLL("gdiplus", use_last_error=True)
+
+    gdi32.SetEnhMetaFileBits.argtypes = [wt.UINT, ctypes.c_void_p]
+    gdi32.SetEnhMetaFileBits.restype = wt.HANDLE
+    gdi32.DeleteEnhMetaFile.argtypes = [wt.HANDLE]
+    gdi32.DeleteEnhMetaFile.restype = wt.BOOL
+
+    class GdiplusStartupInput(ctypes.Structure):
+        _fields_ = [("GdiplusVersion", wt.UINT), ("DebugEventCallback", ctypes.c_void_p),
+                    ("SuppressBackgroundThread", wt.BOOL), ("SuppressExternalCodecs", wt.BOOL)]
+
+    gdiplus.GdiplusStartup.argtypes = [ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(GdiplusStartupInput), ctypes.c_void_p]
+    gdiplus.GdiplusStartup.restype = ctypes.c_int
+    gdiplus.GdiplusShutdown.argtypes = [ctypes.c_size_t]
+    gdiplus.GdiplusShutdown.restype = None
+    gdiplus.GdipCreateBitmapFromScan0.argtypes = [
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+    ]
+    gdiplus.GdipCreateBitmapFromScan0.restype = ctypes.c_int
+    gdiplus.GdipGetImageGraphicsContext.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    gdiplus.GdipGetImageGraphicsContext.restype = ctypes.c_int
+    gdiplus.GdipGraphicsClear.argtypes = [ctypes.c_void_p, wt.UINT]
+    gdiplus.GdipGraphicsClear.restype = ctypes.c_int
+    gdiplus.GdipSetSmoothingMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    gdiplus.GdipSetSmoothingMode.restype = ctypes.c_int
+    gdiplus.GdipSetTextRenderingHint.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    gdiplus.GdipSetTextRenderingHint.restype = ctypes.c_int
+    gdiplus.GdipSetInterpolationMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    gdiplus.GdipSetInterpolationMode.restype = ctypes.c_int
+    gdiplus.GdipCreateMetafileFromEmf.argtypes = [wt.HANDLE, wt.BOOL, ctypes.POINTER(ctypes.c_void_p)]
+    gdiplus.GdipCreateMetafileFromEmf.restype = ctypes.c_int
+    gdiplus.GdipDrawImageRectI.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    gdiplus.GdipDrawImageRectI.restype = ctypes.c_int
+    gdiplus.GdipFlush.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    gdiplus.GdipFlush.restype = ctypes.c_int
+    gdiplus.GdipDeleteGraphics.argtypes = [ctypes.c_void_p]
+    gdiplus.GdipDeleteGraphics.restype = ctypes.c_int
+    gdiplus.GdipDisposeImage.argtypes = [ctypes.c_void_p]
+    gdiplus.GdipDisposeImage.restype = ctypes.c_int
+
+    token = ctypes.c_size_t(0)
+    si = GdiplusStartupInput(1, None, False, False)
+    check(gdiplus.GdiplusStartup(ctypes.byref(token), ctypes.byref(si), None) == 0, "GDI+ 初始化失败")
+    hemf = None
+    gp_meta = ctypes.c_void_p()
+    gp_bmp = ctypes.c_void_p()
+    gp_gfx = ctypes.c_void_p()
+    try:
+        hemf = gdi32.SetEnhMetaFileBits(len(emf_bytes), emf_bytes)
+        check(bool(hemf), "无法解析原生 EMF 元文件句柄")
+        # 24-bit/32-bit PARGB bitmap backed by our buffer
+        stride = px_w * 4
+        buf = ctypes.create_string_buffer(stride * px_h)
+        check(gdiplus.GdipCreateBitmapFromScan0(px_w, px_h, stride, 0x26200A, buf, ctypes.byref(gp_bmp)) == 0,
+              "无法创建渲染位图")
+        check(gdiplus.GdipGetImageGraphicsContext(gp_bmp, ctypes.byref(gp_gfx)) == 0, "无法创建 GDI+ 画布")
+        # White background (0xFFFFFFFF), HighQuality smoothing and text rendering
+        gdiplus.GdipGraphicsClear(gp_gfx, wt.UINT(0xFFFFFFFF))
+        gdiplus.GdipSetSmoothingMode(gp_gfx, 4)
+        gdiplus.GdipSetTextRenderingHint(gp_gfx, 4)
+        gdiplus.GdipSetInterpolationMode(gp_gfx, 7)
+        check(gdiplus.GdipCreateMetafileFromEmf(hemf, False, ctypes.byref(gp_meta)) == 0, "GDI+ 无法载入 EMF")
+        check(gdiplus.GdipDrawImageRectI(gp_gfx, gp_meta, 0, 0, px_w, px_h) == 0, "GDI+ 渲染 EMF 失败")
+        gdiplus.GdipFlush(gp_gfx, 1)
+
+        from PIL import Image, ImageChops
+
+        img = Image.frombuffer("RGB", (px_w, px_h), buf, "raw", "BGRX", 0, 1).copy()
+        trimmed = False
+        if trim_margin_px > 0:
+            white = Image.new("RGB", img.size, (255, 255, 255))
+            diff = ImageChops.difference(img, white)
+            bbox = diff.getbbox()
+            check(bbox is not None, "EMF 渲染后为空白图像，拒绝保存")
+            nonwhite_before = (
+                sum(1 for b in diff.tobytes() if b) if px_w * px_h <= 4_000_000 else None
+            )
+            l, t, r, b = bbox
+            l = max(0, l - trim_margin_px)
+            t = max(0, t - trim_margin_px)
+            r = min(img.width, r + trim_margin_px)
+            b = min(img.height, b + trim_margin_px)
+            img = img.crop((l, t, r, b))
+            trimmed = True
+            if nonwhite_before is not None:
+                diff_after = ImageChops.difference(img, Image.new("RGB", img.size, (255, 255, 255)))
+                nonwhite_after = sum(1 for b in diff_after.tobytes() if b)
+                check(nonwhite_after == nonwhite_before, "裁边校验失败：非白像素数量不守恒")
+
+        out = BytesIO()
+        img.save(out, format="PNG", dpi=(eff_dpi, eff_dpi), optimize=True)
+        png_bytes = out.getvalue()
+        info = dict(width=img.width, height=img.height, rendered_width=px_w, rendered_height=px_h,
+                    dpi=round(eff_dpi, 2), trimmed=trimmed, trim_margin_px=trim_margin_px,
+                    source_format="EMF", renderer="Windows.GDI+",
+                    sha256=hashlib.sha256(png_bytes).hexdigest())
+        return png_bytes, info
+    finally:
+        if gp_gfx.value:
+            gdiplus.GdipDeleteGraphics(gp_gfx)
+        if gp_bmp.value:
+            gdiplus.GdipDisposeImage(gp_bmp)
+        if gp_meta.value:
+            gdiplus.GdipDisposeImage(gp_meta)
+        if hemf:
+            gdi32.DeleteEnhMetaFile(hemf)
+        gdiplus.GdiplusShutdown(token)
 
 
 def _read(path, stamp):

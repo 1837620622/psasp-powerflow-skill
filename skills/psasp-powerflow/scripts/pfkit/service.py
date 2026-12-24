@@ -331,6 +331,70 @@ def _audit(req):
     return audit.audit_export(req.second, checked_result(req.src), req.opt)
 
 
+def _slg(req):
+    from . import slg
+    check(set(req.opt) <= {"action", "lf_folder", "output", "beautify_options"},
+          "slg 只接受 action、lf_folder、output、beautify_options")
+    action = req.opt.get("action", "inspect")
+    check(action in ("inspect", "beautify"), "slg action 须为 inspect 或 beautify")
+    if action == "inspect":
+        lf = req.service.resolve(req.opt["lf_folder"]) if req.opt.get("lf_folder") else None
+        return slg.inspect_slg(req.src, lf_folder=lf)
+    out_name = req.opt.get("output") or (req.src.stem + "_beautified.slg")
+    check("/" not in out_name and "\\" not in out_name and ".." not in out_name and out_name.lower().endswith(".slg"),
+          "output 须为单个 .slg 文件名")
+    return slg.beautify_slg(req.src, req.dest / out_name, options=req.opt.get("beautify_options"))
+
+
+def _balance(req):
+    from .reporting.powerflow_report import audit_balance
+    check(set(req.opt) <= {"v_limits", "load_limit_pct"}, "balance 只接受 v_limits、load_limit_pct")
+    data = checked_result(req.src)
+    return audit_balance(data, v_limits=req.opt.get("v_limits"),
+                         load_limit_pct=req.opt.get("load_limit_pct", 80.0))
+
+
+def _report(req):
+    from .reporting.powerflow_report import build_powerflow_report
+    check(set(req.opt) <= {"title", "cases", "drawings", "v_limits", "load_limit_pct"},
+          "report 只接受 title、cases、drawings、v_limits、load_limit_pct")
+    raw_cases = req.opt.get("cases")
+    if raw_cases:
+        check(isinstance(raw_cases, list) and all(isinstance(c, dict) and "run" in c for c in raw_cases),
+              "cases 须为含 run 的列表")
+        cases = [dict(label=c.get("label") or Path(c["run"]).name,
+                      result=checked_result(req.service.resolve(c["run"]))) for c in raw_cases]
+    else:
+        check(req.src is not None, "请指定已核对的潮流运行目录或 options.cases")
+        cases = [dict(label=req.src.name, result=checked_result(req.src))]
+    drawings = []
+    for item in req.opt.get("drawings") or []:
+        check(isinstance(item, dict) and "path" in item, "drawings 项须含 path")
+        drawings.append(dict(path=req.service.resolve(item["path"]), caption=item.get("caption")))
+    return build_powerflow_report(
+        cases, req.dest,
+        title=req.opt.get("title") or "电力系统潮流计算分析报告",
+        drawings=drawings,
+        v_limits=req.opt.get("v_limits"),
+        load_limit_pct=req.opt.get("load_limit_pct", 80.0),
+    )
+
+
+def _package_delivery(req):
+    from . import workspace_mgr
+    return workspace_mgr.package_delivery(req.service.root, req.dest, req.opt)
+
+
+def _cleanup(req):
+    from . import workspace_mgr
+    check(set(req.opt) <= {"dry_run", "include_legacy_tmp"}, "cleanup 只接受 dry_run、include_legacy_tmp")
+    return workspace_mgr.cleanup_workspace(
+        req.service.root,
+        dry_run=req.opt.get("dry_run", True),
+        include_legacy_tmp=req.opt.get("include_legacy_tmp", False),
+    )
+
+
 HANDLERS = {
     "doctor": _doctor,
     "route": _route,
@@ -370,6 +434,11 @@ HANDLERS = {
     "sccompare": grid.sccompare,
     "setting": grid.setting,
     "simulate": grid.simulate,
+    "slg": _slg,
+    "balance": _balance,
+    "report": _report,
+    "packagedelivery": _package_delivery,
+    "cleanup": _cleanup,
 }
 
 # Preserve CLI help and doctor ordering without maintaining a second command list.
@@ -377,9 +446,9 @@ ACTIONS = tuple(HANDLERS)
 
 # These handlers validate their own inputs. They return directly
 # without creating a generic result directory (fieldtest has its own journal).
-_SELF_MANAGED = {"doctor", "discover", "encoding", "fieldtest"}
+_SELF_MANAGED = {"doctor", "discover", "encoding", "fieldtest", "cleanup"}
 _READ_ONLY = {"verify", "route", "detect", "temp", "scan"}
-_NO_SOURCE = {"desktop", "capture", "menu", "export", "observe", "collect"}
+_NO_SOURCE = {"desktop", "capture", "menu", "export", "observe", "collect", "packagedelivery", "cleanup"}
 
 
 class Service:
@@ -438,7 +507,7 @@ class Service:
         interactive = guard_ui(command, opt, confirm)
         example = command == "bridge" and path is None and engine == "powsybl"
         automatic = command == "route" and path is None and "request" in opt
-        if command not in _NO_SOURCE and not example and not automatic:
+        if command not in _NO_SOURCE and not example and not automatic and not (command == "report" and opt.get("cases")):
             check(path, f"{command} 需要工作区相对路径")
             req.src = self.resolve(path)
         if command in ("temp", "diagnose"):

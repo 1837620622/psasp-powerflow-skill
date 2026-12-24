@@ -34,7 +34,7 @@ class NavigationTests(unittest.TestCase):
         self.dest = Path(".")
 
     def test_all_intents_in_three_languages(self):
-        self.assertEqual(len(nav._CAPTIONS), 11)
+        self.assertEqual(len(nav._CAPTIONS), 14)
         for intent, aliases in nav._CAPTIONS.items():
             for caption in aliases:
                 result = nav._resolve(snapshot(caption), intent, None)

@@ -42,7 +42,7 @@ class MCPTests(unittest.TestCase):
                 async with ClientSession(*streams) as client:
                     await client.initialize()
                     items = {tool.name: tool for tool in (await client.list_tools()).tools}
-                    self.assertEqual(len(items), 37)
+                    self.assertEqual(len(items), 42)
                     self.assertIsNotNone(items["psasp_doctor"].outputSchema)
                     self.assertTrue(items["psasp_native"].annotations.destructiveHint)
                     self.assertTrue(items["psasp_temp"].annotations.readOnlyHint)
@@ -169,6 +169,23 @@ class MCPTests(unittest.TestCase):
                     figure = await client.call_tool("psasp_figure", {"run": export["run"]})
                     self.assertFalse(figure.isError)
                     self.assertTrue(any(item.type == "image" for item in figure.content))
+
+                    bal = await invoke("balance", run=base["run"])
+                    self.assertIn("total_pg_mw", bal)
+                    rep = await invoke("report", run=base["run"], title="MCP 学术测试报告")
+                    self.assertEqual(len(rep["files"]), 2)
+                    (root / "sample-note.txt").write_text("clean mcp delivery\n", encoding="utf-8")
+                    pkg = await invoke("package_delivery", reports=["sample-note.txt"], archive_name="mcp-clean.zip")
+                    self.assertTrue(pkg["delivery_verified"] and pkg["zero_python_verified"])
+                    cleaned = await invoke("cleanup", dry_run=True)
+                    self.assertTrue(cleaned["ok"] and cleaned["dry_run"])
+                    import importlib.util
+                    spec = importlib.util.spec_from_file_location("test_slg", Path(__file__).with_name("test_slg.py"))
+                    slg_mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(slg_mod)
+                    (root / "sample.slg").write_bytes(slg_mod._synthetic_slg())
+                    slg_info = await invoke("slg", path="sample.slg", action="inspect")
+                    self.assertTrue(slg_info["roundtrip_exact"])
 
                     await refuse("native", folder=job, profile=profile)
                     await refuse("batch", folder=job, plan_run=plan["run"], plan_hash=plan["plan_hash"], profile=profile)

@@ -33,12 +33,13 @@ _CORE = {"doctor", "route", "verify", "read_page"}
 _GROUPS = {
     "inspect": _CORE | {"temp", "diagnose", "detect", "discover", "encoding", "scan", "snapshot"},
     "audit": _CORE | {"temp", "diagnose", "calibrate", "import", "database", "dynamics",
-                      "audit_export", "compare", "snapshot"},
+                      "audit_export", "compare", "snapshot", "balance", "report"},
     "solve": _CORE | {"temp", "diagnose", "detect", "calibrate", "import", "patch_copy",
                       "restore", "prepare", "native", "batch", "fieldtest", "bridge", "compare"},
     "draw": _CORE | {"window", "figure", "menu", "collect_export", "observe", "collect_drawings",
-                      "invoke", "operate", "act"},
+                     "invoke", "operate", "act", "slg"},
     "protect": _CORE | {"model", "short_circuit", "sc_native", "sc_import", "sc_compare", "setting", "simulate"},
+    "deliver": _CORE | {"package_delivery", "cleanup", "balance", "report", "collect_drawings"},
 }
 _GROUPS["all"] = set().union(*_GROUPS.values())
 _UI = {"psasp_operate", "psasp_invoke", "psasp_act"}
@@ -96,8 +97,10 @@ def server(root, *, profile=None, only=None):
     svc = Service(root)
     app = RequestServer("psasp-powerflow", log_level="WARNING", instructions=(
         "PSASP Powerflow " + VERSION + " · 仅使用启动时工作区内的相对路径。"
+        "严禁任何 AI/Python 自绘示意图，正式图纸仅限真实软件原生导出（首选 EMF 矢量图，支持 300/600 DPI 无损转存 PNG）。"
         "先确认来源、方案、作业和单位。只允许原生软件计算，禁止缺失时切换引擎。"
-        "优先使用脚本与批处理。仅在没有接口、界面独占或人工排障时，获授权后方可操作窗口。截图不能代替原生导出。"))
+        "优先使用脚本与批处理，过程脚本统一收口至 _psasp_tmp/。"
+        "客户交付必须经 psasp_package_delivery 执行零 Python 泄露拦截与独立解压复验，收尾执行 psasp_cleanup。"))
 
     @tool(annotations=READ)
     def psasp_doctor() -> dict[str, Any]:
@@ -356,6 +359,61 @@ def server(root, *, profile=None, only=None):
     def psasp_simulate(model: str, events: list[dict], options: dict | None = None) -> dict[str, Any]:
         """Quasi-steady protection operation sequence for given faults, including reclosing."""
         return svc.call("simulate", model, options={**(options or {}), "events": events})
+
+    @tool(annotations=NEW)
+    def psasp_slg(path: str, action: Literal["inspect", "beautify"] = "inspect",
+                  lf_folder: str | None = None, output: str | None = None,
+                  beautify_options: dict | None = None) -> dict[str, Any]:
+        """Parse, aesthetically audit or write a topology-preserving beautified copy of a PSASP 7.x .slg diagram."""
+        opts: dict[str, Any] = {"action": action}
+        if lf_folder is not None:
+            opts["lf_folder"] = lf_folder
+        if output is not None:
+            opts["output"] = output
+        if beautify_options is not None:
+            opts["beautify_options"] = beautify_options
+        return svc.call("slg", path, options=opts)
+
+    @tool(annotations=NEW)
+    def psasp_balance(run: str, v_limits: dict | None = None, load_limit_pct: float = 80.0) -> dict[str, Any]:
+        """Audit power balance closure, GB/T 12325 voltage compliance and branch loading on a checked run."""
+        opts: dict[str, Any] = {"load_limit_pct": load_limit_pct}
+        if v_limits is not None:
+            opts["v_limits"] = v_limits
+        return svc.call("balance", run, options=opts)
+
+    @tool(annotations=NEW)
+    def psasp_report(run: str | None = None, title: str = "电力系统潮流计算分析报告",
+                     cases: list[dict] | None = None, drawings: list[dict] | None = None,
+                     v_limits: dict | None = None, load_limit_pct: float = 80.0) -> dict[str, Any]:
+        """Generate academic three-line-table Word and Excel power-flow reports (native PNG figures only)."""
+        opts: dict[str, Any] = {"title": title, "load_limit_pct": load_limit_pct}
+        if cases is not None:
+            opts["cases"] = cases
+        if drawings is not None:
+            opts["drawings"] = drawings
+        if v_limits is not None:
+            opts["v_limits"] = v_limits
+        return svc.call("report", run, options=opts)
+
+    @tool(annotations=NEW)
+    def psasp_package_delivery(project_dir: str | None = None, drawings: list[str] | None = None,
+                               reports: list[str] | None = None,
+                               archive_name: str = "交付成果包.zip") -> dict[str, Any]:
+        """Build a zero-leak customer delivery ZIP (blocks .py/caches/logs) and re-verify by fresh extraction."""
+        opts: dict[str, Any] = {"archive_name": archive_name}
+        if project_dir is not None:
+            opts["project_dir"] = project_dir
+        if drawings is not None:
+            opts["drawings"] = drawings
+        if reports is not None:
+            opts["reports"] = reports
+        return svc.call("packagedelivery", options=opts)
+
+    @tool(annotations=LIVE)
+    def psasp_cleanup(dry_run: bool = True, include_legacy_tmp: bool = False) -> dict[str, Any]:
+        """Preview or safely remove residual temporary folders (_psasp_tmp, __pycache__, empty scratch-*)."""
+        return svc.call("cleanup", options={"dry_run": dry_run, "include_legacy_tmp": include_legacy_tmp})
 
     @app.resource("psasp://guide/sop", mime_type="text/markdown")
     def native_guide() -> str:

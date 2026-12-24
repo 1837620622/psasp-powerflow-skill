@@ -408,6 +408,120 @@ class _Win:
         check(identity, "窗口进程映像与所配置的程序不符")
         return identity
 
+    def _msaa_menus(self, h, identity):
+        """Read-only Qt4 MSAA menu enumeration (strictly scoped to the target PID)."""
+        if os.name != "nt":
+            return []
+        box = []
+        for child in self._enumerate(h):
+            if self._pid(child) == identity[0] and self._label(child).lower() == "menubar":
+                box.append(child)
+        if not box:
+            return []
+        ole32 = c.WinDLL("ole32", use_last_error=True)
+        oleacc = c.WinDLL("oleacc", use_last_error=True)
+        oleaut = c.WinDLL("oleaut32", use_last_error=True)
+        oleaut.SysFreeString.argtypes = [c.c_void_p]
+        oleaut.VariantClear.argtypes = [c.c_void_p]
+
+        class _GUID(c.Structure):
+            _fields_ = [("d1", w.DWORD), ("d2", w.WORD), ("d3", w.WORD), ("d4", c.c_ubyte * 8)]
+
+        class _VARIANT(c.Structure):
+            _fields_ = [("vt", w.WORD), ("r1", w.WORD), ("r2", w.WORD), ("r3", w.WORD),
+                        ("data", c.c_ulonglong), ("pad", c.c_ulonglong)]
+
+        iid_acc = _GUID(0x618736E0, 0x3C3D, 0x11CF, (c.c_ubyte * 8)(0x81, 0x0C, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71))
+        oleacc.AccessibleObjectFromWindow.argtypes = [w.HWND, w.UINT, c.POINTER(_GUID), c.POINTER(c.c_void_p)]
+        oleacc.AccessibleObjectFromWindow.restype = c.c_long
+        oleacc.AccessibleChildren.argtypes = [c.c_void_p, c.c_long, c.c_long, c.POINTER(_VARIANT), c.POINTER(c.c_long)]
+        oleacc.AccessibleChildren.restype = c.c_long
+
+        def _release(ptr):
+            if ptr:
+                vt = c.cast(ptr, c.POINTER(c.POINTER(c.c_void_p))).contents
+                c.WINFUNCTYPE(w.ULONG, c.c_void_p)(vt[2])(ptr)
+
+        def _acc_info(ptr, child_id):
+            vt = c.cast(ptr, c.POINTER(c.POINTER(c.c_void_p))).contents
+            get_name = c.WINFUNCTYPE(c.c_long, c.c_void_p, _VARIANT, c.POINTER(c.c_void_p))(vt[10])
+            get_state = c.WINFUNCTYPE(c.c_long, c.c_void_p, _VARIANT, c.POINTER(_VARIANT))(vt[14])
+            var_id = _VARIANT(vt=3, data=child_id)
+            bstr = c.c_void_p()
+            text = ""
+            if get_name(ptr, var_id, c.byref(bstr)) == 0 and bstr.value:
+                text = c.wstring_at(bstr.value).split("\t")[0].strip()
+                oleaut.SysFreeString(bstr)
+            st = _VARIANT()
+            enabled = True
+            if get_state(ptr, var_id, c.byref(st)) == 0 and st.vt == 3:
+                enabled = not (st.data & 0x1)  # STATE_SYSTEM_UNAVAILABLE
+            return text, enabled
+
+        def _walk(ptr, ancestors, depth, items, cmd_seq):
+            if depth > 4 or len(items) >= 256:
+                return
+            vt = c.cast(ptr, c.POINTER(c.POINTER(c.c_void_p))).contents
+            get_cnt = c.WINFUNCTYPE(c.c_long, c.c_void_p, c.POINTER(c.c_long))(vt[8])
+            cnt = c.c_long(0)
+            if get_cnt(ptr, c.byref(cnt)) != 0 or cnt.value <= 0 or cnt.value > 128:
+                return
+            arr = (_VARIANT * cnt.value)()
+            got = c.c_long(0)
+            if oleacc.AccessibleChildren(ptr, 0, cnt.value, arr, c.byref(got)) != 0:
+                return
+            for i in range(got.value):
+                item = arr[i]
+                nm, en = _acc_info(ptr, i + 1)
+                if item.vt == 3:
+                    if nm:
+                        cmd_seq[0] += 1
+                        items.append(dict(command=0x8000 + cmd_seq[0],
+                                          path=" / ".join((*ancestors, nm)),
+                                          enabled=en, backend="msaa"))
+                elif item.vt == 9 and item.data:
+                    sub = c.c_void_p(item.data)
+                    sacc = c.c_void_p()
+                    try:
+                        svt = c.cast(sub, c.POINTER(c.POINTER(c.c_void_p))).contents
+                        qi = c.WINFUNCTYPE(c.c_long, c.c_void_p, c.POINTER(_GUID), c.POINTER(c.c_void_p))(svt[0])
+                        before_len = len(items)
+                        if qi(sub, c.byref(iid_acc), c.byref(sacc)) == 0 and sacc.value:
+                            try:
+                                if not nm:
+                                    nm, en = _acc_info(sacc, 0)
+                                next_ancestors = (
+                                    (*ancestors, nm) if nm and (not ancestors or nm != ancestors[-1]) else ancestors
+                                )
+                                _walk(sacc, next_ancestors, depth + 1, items, cmd_seq)
+                            finally:
+                                _release(sacc)
+                        if nm and len(items) == before_len:
+                            cmd_seq[0] += 1
+                            items.append(dict(command=0x8000 + cmd_seq[0],
+                                              path=" / ".join((*ancestors, nm)),
+                                              enabled=en, backend="msaa"))
+                    finally:
+                        oleaut.VariantClear(c.byref(item))
+
+        co_hr = ole32.CoInitialize(None)
+        results = []
+        cmd_seq = [0]
+        try:
+            for mb in box[:2]:
+                pacc = c.c_void_p()
+                if oleacc.AccessibleObjectFromWindow(w.HWND(mb), 0xFFFFFFFC, c.byref(iid_acc), c.byref(pacc)) == 0 and pacc.value:
+                    try:
+                        _walk(pacc, (), 0, results, cmd_seq)
+                    finally:
+                        _release(pacc)
+        except OSError:
+            return []
+        finally:
+            if co_hr in (0, 1):
+                ole32.CoUninitialize()
+        return results
+
     def inspect(self, h):
         identity = self._assert_window(h)
         x, y, width, height = self._rect(h)
@@ -427,13 +541,21 @@ class _Win:
                                  enabled=bool(self.IsWindowEnabled(child)),
                                  rect=[left-x, top-y, cw, ch]))
             check(len(controls) <= 1500, "可见控件过多，请单独打开作业窗口")
+        menus = list(self._menu(self.GetMenu(h)))
+        backend = "win32"
+        if not menus and self._label(h, cls=True).startswith("Q"):
+            msaa_menus = self._msaa_menus(h, identity)
+            if msaa_menus:
+                menus = msaa_menus
+                backend = "msaa"
         payload = dict(hwnd=h, pid=identity[0], title=self._label(h), file_version=self.version,
                        width=width, height=height, controls=controls,
                        window_rect=[x, y, width, height], client_rect=self._client(h, (x, y)),
                        window_dpi=self.GetDpiForWindow(h) if hasattr(self, "GetDpiForWindow") else None,
                        foreign_children=foreign, process_start_filetime=str(identity[1]),
                        enabled=bool(self.IsWindowEnabled(h)),
-                       menus=list(self._menu(self.GetMenu(h))))
+                       backend=backend,
+                       menus=menus)
         check(self._identity(h) == identity, "窗口已切换")
         payload["token"] = fingerprint([payload, str(self.path)])[:24]
         payload["active"] = h == self.GetForegroundWindow()
@@ -491,6 +613,8 @@ class _Win:
             cmd = _integer(op.get("command"), "command", 1, 0xEFFF)
             choices = [m for m in state["menus"] if m["command"] == cmd and m["enabled"]]
             check(len(choices) == 1 and sum(m["command"] == cmd for m in state["menus"]) == 1, "该命令未出现在本窗口中，或菜单项不可用、不唯一")
+            check(choices[0].get("backend") != "msaa",
+                  "Qt/MSAA 菜单不支持 Win32 WM_COMMAND 直接派发，请在原软件界面手动点击该菜单项")
             self._post(h, WM_COMMAND, cmd, 0)
             return dict(status="queued", item=choices[0]["path"])
         if action == "click_at":
@@ -713,9 +837,14 @@ def desktop(action: str, options: dict, dest: Path) -> dict:
         path = _target(application)
         if action == "launch":
             check(not set(options) - {"application", "confirm"}, "启动时不接受其他参数")
-            proc = subprocess.Popen([str(path)], cwd=path.parent, shell=False,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, close_fds=True)
+            try:
+                proc = subprocess.Popen([str(path)], cwd=path.parent, shell=False,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, close_fds=True)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 740:
+                    raise Problem(f"{path.name} 需要管理员权限才能启动（WinError 740），请以管理员身份打开 PSASP 后再连接") from exc
+                raise
             return dict(status="launched", pid=proc.pid, file_version=_version(path))
         api = _Win(path)
         previous = api.dpi(-4) or api.dpi(-3)

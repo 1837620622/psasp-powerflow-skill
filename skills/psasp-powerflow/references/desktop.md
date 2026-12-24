@@ -44,6 +44,8 @@ Get-PsaspWindowEvidence @{ action = 'capture_view'; hwnd = $window }
 
 `screenshot` 保留整个目标窗口，包括标题栏。`screenshot` 和 `capture_view` 在保存前后都检查目标窗口完整客户区的位置和遮挡，发现其他窗口重叠、阻塞弹窗或窗口状态变化时停止保存。显式指定的窗口也必须可见且没有遮挡。取图使用目标窗口自己的 PrintWindow 像素，工具不添加鼠标指针、点击标记或光晕。若目标窗口来自更高权限的进程且无法操作，请记录原因，由操作者切换到目标窗口后重新读取。
 
+PSASP 7.x 主程序（`PSASP.exe`）与地理图程序（`PSASPGEO.exe`）通常要求管理员权限（manifest 为 `requireAdministrator`）。在非提权终端调用 `launch` 时会明确提示 `WinError 740`，请以管理员身份打开 PSASP 后再连接。PSASP 7.x 的 Qt4 窗口（如 `curve.exe`）不使用 Win32 菜单句柄，v2.6.0 已通过纯标准库 `ctypes` 调用 Windows MSAA `IAccessible` 安全只读枚举 `menubar` 完整菜单路径（`backend: "msaa"`），便于核对和指引原生导出（如 `保存EMF`）。
+
 ```powershell
 Start-Sleep -Seconds 4
 Get-PsaspWindowEvidence @{ action = 'capture_view' }

@@ -10,18 +10,18 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**v2.5.1 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.1/psasp-powerflow-skill-v2.5.1.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.6.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.0/psasp-powerflow-skill-v2.6.0.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
-在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。v2.3 起支持电网建模、短路计算、继电保护整定、定值编制和工程校验。日常优先用 CLI，38 条 CLI 命令按次执行。显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
+在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。v2.6 起**彻底移除全部 AI/Python 自绘示意图**（正式图纸 100% 由真实软件导出，首选 `EMF` 矢量图 + 300/600 DPI 高清无损转存 PNG），新增原生 `.slg` 单线图解析与智能美学排版、Qt4 MSAA 菜单探测、学术**三线表** Word 潮流/整定报告、功率平衡与国标电压合格率核算、零 Python 泄露洁净交付打包与一键清理。日常优先用 CLI，43 条 CLI 命令按次执行。显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
 
 面向 PSASP 7.4.1 的普通交流潮流流程。本次在 Windows 的 PSASP 7 系列安装上完成两套作业求解、工程复开和软件直接导图验证，并用原生结果及导出文件验证解析、双工况校验和 PNG 转存。实测工程版本与文件版本见[实机核对记录](docs/compatibility.md#已完成的实机核对)。
 
 ## 把这段发给电脑上的 Codex 或 Claude Code
 
 ```text
-按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.5.1/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
+按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.6.0/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
 ```
 
 | 目前怎么使用 | 安装 | 以后怎么更新 |
@@ -63,7 +63,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.1/psasp-powerflow-skill-v2.5.1.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.5.1/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.0/psasp-powerflow-skill-v2.6.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 
@@ -108,7 +108,7 @@ PSASP 求解、外部子进程计算和实机窗口取证各自使用新建的 `
 | --- | --- |
 | `pf.py` | 文件、批量工况、归档检查。普通 CLI 无需启动 MCP |
 | `mcp_once.py` | 在一个进程内调用一个 FastMCP 工具，成功或出错后退出 |
-| `mcp_server.py` | 由客户端托管 stdio。用 `PSASP_MCP_PROFILE` 选择 `inspect`、`audit`、`solve`、`draw`、`protect` 或 `all`。全组默认 37 项，另有 3 项窗口操作需要显式启用 |
+| `mcp_server.py` | 由客户端托管 stdio。用 `PSASP_MCP_PROFILE` 选择 `inspect`、`audit`、`solve`、`draw`、`protect`、`deliver` 或 `all`。全组默认 42 项，另有 3 项窗口操作需要显式启用 |
 
 在完整解压目录用安装好的 Python 执行一次诊断，不需要打开 PSASP。默认采用 `PSASP_WORKSPACE`，未设置时使用当前用户目录下的 `PSASP-Work`。
 
@@ -136,7 +136,10 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 | 电网建模与候选卡片 | `model` | 模型检查、电网原始参数表、保护配置图、候选 LF/ST 卡片 |
 | 短路计算与原生对比 | `shortcircuit`、`scnative`、`scimport`、`sccompare` | 短路电流计算表、分布图、原生原始文件、导入结果、误差对比 |
 | 继电保护整定与校验 | `setting` | 整定计算表（含公式）、定值单、校验表、整定计算书、定值编制说明、复核报告、配合曲线 |
-| 保护动作仿真 | `simulate` | 动作时序、切除时间、选择性判断、故障位置图 |
+| 保护动作仿真 | `simulate` | 动作时序、切除时间、选择性判断 |
+| 单线图解析与美化排版 | `slg` | 拓扑校验、0–100 美观体检评分、正交拉直与无冲突标注原生 `.slg` 副本 |
+| 功率平衡与学术报告 | `balance`、`report` | 全网功率平衡误差、GB/T 12325 电压合格率、学术三线表 Word 与 Excel 汇总表 |
+| 洁净交付打包与清理 | `packagedelivery`、`cleanup` | 拦截 Python/缓存/日志/隐私路径的交付 ZIP（含解压复验）与临时目录清理 |
 
 参数表格式、整定系数、校验规则、交付文件和原生短路对比流程见[建模、短路与整定](skills/psasp-powerflow/references/protection.md)。独立计算与 PSASP 原生结果分开保存，原生短路程序的接口仍需 7.4.1 现场验收。
 

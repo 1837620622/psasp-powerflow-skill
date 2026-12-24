@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Border, Font, Side
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-THIN = Side(style="thin", color="000000")
+THIN = Side(style="thin", color="CBD5E1")
+BOTTOM_RULE = Side(style="medium", color="1B365D")
+HEAD_RULE = Side(style="thin", color="1B365D")
 BOX = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
-HEAD = Font(name="宋体", bold=True, color="000000")
-BODY = Font(name="宋体", color="000000")
+HEAD_FILL = PatternFill("solid", fgColor="1B365D")
+ZEBRA_FILL = PatternFill("solid", fgColor="F5F8FB")
+HEAD = Font(name="黑体", bold=True, color="FFFFFF", size=11)
+BODY = Font(name="宋体", color="111827", size=10.5)
 
 
 def _value(v):
@@ -32,21 +36,44 @@ def sheet(book, title, header, rows, *, widths=None):
     return ws
 
 
+def _display_width(text):
+    return sum(2.0 if ord(ch) > 127 else 1.1 for ch in str(text))
+
+
 def finish(ws, widths=None, *, formula_columns=()):
+    last_row = ws.max_row
     for r, row in enumerate(ws.iter_rows(), 1):
+        ws.row_dimensions[r].height = 28 if r == 1 else 21
         for c in row:
             # openpyxl auto-detects formulas and Excel errors even in labels and identifiers.
             if c.data_type == "e" or (c.data_type == "f" and (r == 1 or c.column_letter not in formula_columns)):
                 c.data_type = "s"
-            c.border = BOX
-            c.font = HEAD if r == 1 else BODY
+            if r == 1:
+                c.fill = HEAD_FILL
+                c.font = HEAD
+                c.border = Border(top=BOTTOM_RULE, bottom=HEAD_RULE, left=THIN, right=THIN)
+            else:
+                if r % 2 == 1:
+                    c.fill = ZEBRA_FILL
+                c.font = BODY
+                c.border = Border(
+                    top=THIN,
+                    bottom=BOTTOM_RULE if r == last_row else THIN,
+                    left=THIN,
+                    right=THIN,
+                )
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     for i, col in enumerate(ws.columns, 1):
         width = (widths or {}).get(i)
         if width is None:
-            width = min(max(len(str(c.value or "")) for c in col) * 1.6 + 2, 48)
-        ws.column_dimensions[get_column_letter(i)].width = max(width, 8)
+            width = min(max(_display_width(c.value or "") for c in col) + 4, 52)
+        ws.column_dimensions[get_column_letter(i)].width = max(width, 10)
     ws.freeze_panes = "A2"
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.print_title_rows = "1:1"
 
 
 def new_book():
