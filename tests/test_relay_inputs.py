@@ -101,3 +101,13 @@ class WeakHypotheticalRelay(unittest.TestCase):
         self.assertIsNone(stage["partner_stage"])
         self.assertEqual(stage["reference_where"], loc)
         self.assertAlmostEqual(stage["iset_ka"], 0.001 * 1.3 * 1.1)
+
+
+class FilteredReports(unittest.TestCase):
+    def test_export_one_protection_retains_downstream_measurements(self):
+        parent = settings(example(), protections=["P1"])["P1"]
+        book = workbook(parent)
+        for title, column, error in (("电流保护", "G", "I"), ("零序保护", "G", "I"), ("距离保护", "H", "J")):
+            with self.subTest(title=title):
+                self.assertEqual(book[title][column + "3"].data_type, "f")
+                self.assertAlmostEqual(_evaluate(book)(title, error + "3"), 0)
