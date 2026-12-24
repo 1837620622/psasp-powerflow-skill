@@ -30,8 +30,40 @@ class BootstrapTests(unittest.TestCase):
         body = SCRIPT.read_text("utf-8-sig")
         self.assertLess(body.index("'pip', 'check'"), body.index("Join-Path $source 'selfcheck.py'"))
         self.assertLess(body.index("Join-Path $source 'selfcheck.py'"), body.index("Join-Path $source 'install.py'"))
-        self.assertIn("'--client', 'all', '--upgrade', '--workspace', $work, '--auto-register'", body)
+        self.assertIn("'--client', 'all', '--upgrade', '--workspace', $work", body)
         self.assertNotIn("'--register'", body)
+        self.assertEqual(body.count("'--auto-register'"), 1)
+        self.assertRegex(body, r"if \(\$env:PSASP_REGISTER_MCP -eq '1'\) \{\s*"
+                               r"\$installArgs \+= '--auto-register'")
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX sh")
+    def test_linux_registration_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve() / "用户 文件"
+            venv = home / "data/psasp-powerflow/venv"
+            launcher = venv / "bin/python"
+            launcher.parent.mkdir(parents=True)
+            (venv / "pyvenv.cfg").touch()
+            # Record the installer invocation without running pip or changing a client.
+            launcher.write_text(
+                '#!/bin/sh\ncase "$1" in\n'
+                '  */install.py) printf "%s\\n" "$@" > "$HOME/argv" ;;\n'
+                'esac\n', encoding="utf-8")
+            launcher.chmod(0o700)
+            work = home / "潮流 工程"
+            env = dict(HOME=str(home), PATH=os.defpath, XDG_DATA_HOME=str(home / "data"),
+                       PSASP_WORKSPACE=str(work))
+            for opt in (None, "0", "true", "1"):
+                with self.subTest(opt=opt):
+                    if opt is not None:
+                        env["PSASP_REGISTER_MCP"] = opt
+                    subprocess.run(["sh", ROOT / "01-install.sh"], cwd=home, env=env,
+                                   timeout=15, check=True, capture_output=True)
+                    args = (home / "argv").read_text("utf-8").splitlines()
+                    self.assertEqual(args[args.index("--workspace") + 1], str(work))
+                    self.assertIn("--upgrade", args)
+                    self.assertNotIn("--register", args)
+                    self.assertEqual(args.count("--auto-register"), int(opt == "1"))
 
     @unittest.skipUnless(os.name == "nt", "uses Windows PowerShell 5.1")
     def test_incomplete_zip_fails_without_prompt_or_python_install(self):

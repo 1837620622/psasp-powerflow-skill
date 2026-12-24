@@ -191,9 +191,15 @@ try {
     }
     Invoke-InstallStep '验证依赖版本' $python @('-I', '-X', 'utf8', '-m', 'pip', 'check')
     Invoke-InstallStep '检查 CLI 和 MCP' $python @((Join-Path $source 'selfcheck.py'), '--root', $work)
-    Invoke-InstallStep '安装客户端技能并检查注册状态' $python @(
-        (Join-Path $source 'install.py'), '--client', 'all', '--upgrade', '--workspace', $work, '--auto-register'
+    $installArgs = @(
+        (Join-Path $source 'install.py'), '--client', 'all', '--upgrade', '--workspace', $work
     )
+    if ($env:PSASP_REGISTER_MCP -eq '1') {
+        $installArgs += '--auto-register'
+    } else {
+        Write-InstallLog '保留客户端现有 MCP 配置。需要注册时可设置 PSASP_REGISTER_MCP=1 再运行安装。'
+    }
+    Invoke-InstallStep '安装客户端技能并生成配置模板' $python $installArgs
     Write-InstallLog '安装完成。请重新打开已安装的客户端，查看 PSASP Powerflow。'
     $exitStatus = 0
 } catch {
