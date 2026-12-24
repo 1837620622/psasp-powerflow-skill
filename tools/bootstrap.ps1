@@ -185,10 +185,10 @@ try {
         Invoke-InstallStep '修复虚拟环境中的 pip' $python @('-I', '-m', 'ensurepip', '--upgrade')
     }
     $requirements = Join-Path $source 'requirements.txt'
-    Invoke-InstallStep '检查并补齐依赖' $python @('-I', '-X', 'utf8', '-m', 'pip', 'install', '--no-input', '-r', $requirements)
+    Invoke-InstallStep '检查并补齐依赖' $python @('-I', '-X', 'utf8', '-m', 'pip', 'install', '--no-cache-dir', '--no-input', '-r', $requirements)
     if ($env:PSASP_WITH_POWSYBL -eq '1') {
         $extra = Join-Path $source 'requirements-powsybl.txt'
-        Invoke-InstallStep '安装可选 PowSyBl 原生接口' $python @('-I', '-X', 'utf8', '-m', 'pip', 'install', '--only-binary=:all:', '-r', $extra)
+        Invoke-InstallStep '安装可选 PowSyBl 原生接口' $python @('-I', '-X', 'utf8', '-m', 'pip', 'install', '--no-cache-dir', '--only-binary=:all:', '-r', $extra)
     }
     Invoke-InstallStep '验证依赖版本' $python @('-I', '-X', 'utf8', '-m', 'pip', 'check')
     Invoke-InstallStep '检查 CLI 和 MCP' $python @((Join-Path $source 'selfcheck.py'), '--root', $work)
