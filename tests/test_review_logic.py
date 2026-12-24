@@ -195,3 +195,42 @@ class AvailableElements(unittest.TestCase):
         p = ctx.prot["P0"]
         with self.assertRaisesRegex(Problem, "没有故障电流"):
             ctx.end_min(p, lambda r: ctx.through(p, r), ["2ph"], "test")
+
+
+class RelayOptions(unittest.TestCase):
+    def setUp(self):
+        raw, _ = feeders()
+        raw["protections"][0]["id"] = "P"
+        raw["modes"] = [{"name": "A", "kind": "max"}, {"name": "B", "kind": "min"}]
+        self.model = normalize(raw)
+
+    def test_boolean_options_do_not_coerce_strings_or_integers(self):
+        for key in ("adaptive", "directional", "reclose_all"):
+            for value in ("false", "true", 0, 1, None):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(Problem, key):
+                    coordination.run(self.model, {key: value})
+        for value in (False, True):
+            options = dict(adaptive=value, directional=value, reclose_all=value)
+            relay = coordination.run(self.model, options)["settings"][0]
+            for field in ("adaptive", "directional", "recloser"):
+                self.assertEqual(field in relay, value)
+
+    def test_selections_are_arrays_of_names(self):
+        for key, name in (("modes", "A"), ("protections", "P")):
+            for value in (name, {name: True}, [1], [""]):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(Problem, key):
+                    coordination.run(self.model, {key: value})
+
+    def test_simulation_defaults_to_first_setting_mode(self):
+        for selected in (["B"], ["B", "A"]):
+            result = coordination.run(self.model, {"modes": selected, "protections": ["P"]})
+            sim = simulate(self.model, result, [{"location": "L0@50%"}], Coefficients())
+            self.assertEqual(sim["events"][0]["mode"], "B")
+        sim = simulate(self.model, result, [{"location": "L0@50%", "mode": "A"}], Coefficients())
+        self.assertEqual(sim["events"][0]["mode"], "A")
+
+    def test_event_requires_a_real_boolean_for_permanence(self):
+        result = coordination.run(self.model)
+        for value in ("false", "true", 0, 1, None):
+            with self.subTest(value=value), self.assertRaisesRegex(Problem, "permanent"):
+                simulate(self.model, result, [{"location": "B", "permanent": value}], Coefficients())
