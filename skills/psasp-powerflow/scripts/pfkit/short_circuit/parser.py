@@ -11,6 +11,21 @@ from . import fault as F
 FIELDS = ("mode", "location", "type", "fault_ka", "ia_ka", "ib_ka", "ic_ka", "i1_ka", "i2_ka", "i0_ka",
           "i3i0_ka", "sk_mva", "kv_base")
 _PHASES = ("ia_ka", "ib_ka", "ic_ka")
+_BLANK_RULES = {
+    "i3i0_ka": ({"3ph"}, "三相对称短路不涉及零序回路，原表 3I0 留空"),
+    "sk_mva": ({"1ph", "2ph", "2phg"}, "独立模型只定义三相短路容量，原表容量留空"),
+}
+
+
+def blank_note(item, field):
+    """Only an explicitly empty, mapped cell can be exempt. Never infer zero."""
+    if field not in _BLANK_RULES or field not in item or item[field] is not None:
+        return None
+    kinds, reason = _BLANK_RULES[field]
+    if item["type"] in kinds:
+        return dict(row=item.get("row"), mode=item.get("mode"), location=item["location"], type=item["type"],
+                    quantity=field, reason=reason)
+    return None
 
 
 def _indexes(rows, cols, start):
@@ -30,11 +45,18 @@ def _indexes(rows, cols, start):
     return index
 
 
-def _item(row, index, n, loc_map, type_map, mode, cur, base):
+def _item(row, index, n, loc_map, type_map, mode, cur, base, *, workbook=False):
     values = {}
     for field, i in index.items():
-        check(i < len(row) and not _blank(row[i]) and not _formula(row[i]), f"{field} 为空或含公式")
-        values[field] = str(row[i]).strip()
+        # XLSX can omit empty trailing cells on disk. A short delimited row is malformed.
+        check(i < len(row) or workbook, f"{field} 缺列")
+        cell = row[i] if i < len(row) else None
+        check(not _formula(cell), f"{field} 含公式")
+        if _blank(cell):
+            check(field in _BLANK_RULES, f"{field} 为空")
+            values[field] = None
+        else:
+            values[field] = str(cell).strip()
     loc, kind = values["location"], values["type"]
     item = dict(row=n, location=loc_map.get(loc, loc), type=type_map.get(kind) or F.kind(kind),
                 mode=values.get("mode", mode))
@@ -48,6 +70,10 @@ def _item(row, index, n, loc_map, type_map, mode, cur, base):
         check(math.isfinite(scale) and scale > 0, "基准电流超出范围")
     for field in FIELDS[3:-1]:
         if field in values:
+            if values[field] is None:
+                item[field] = None
+                check(blank_note(item, field), f"{field} 为空")
+                continue
             value = float(_recorded(values[field]))
             converted = value * scale if field.endswith("_ka") else value
             check(value >= 0 and math.isfinite(converted) and (converted or not value), f"{field} 幅值超出范围")
@@ -88,13 +114,17 @@ def read(path, mapping):
     start = mapping.get("header_row", 1)
     index = _indexes(rows, cols, start)
     out, problems = [], []
+    workbook = path.suffix.lower() in (".xlsx", ".xlsm")
     for n, row in enumerate(rows[start:], start + 1):
         if all(_blank(c) for c in row):
             continue
         try:
-            out.append(_item(row, index, n, loc_map, type_map, mode.strip() if mode else None, cur, base))
+            out.append(_item(row, index, n, loc_map, type_map, mode.strip() if mode else None, cur, base,
+                             workbook=workbook))
         except ValueError as exc:
             problems.append(f"第 {n} 行 {exc}")
     check(out, "没有导入任何短路结果行。" + "；".join(problems[:3]))
+    exempt = [note for item in out for field in _BLANK_RULES if (note := blank_note(item, field))]
     return dict(source="psasp-sc-import", file=path.name, file_sha256=before, faults=out, problems=problems,
-                ok=not problems, units=cur, verified=False, note="导入值按映射换算，需对照原软件界面抽查")
+                not_applicable=exempt, ok=not problems, units=cur, verified=False,
+                note="导入值按映射换算，需对照原软件界面抽查")
