@@ -111,3 +111,7 @@ class ReleaseChecks(unittest.TestCase):
         for word in ("install-check.json", "01-install.cmd", "01-install.sh", "native_tested", "psasp_route"):
             self.assertIn(word, guide)
         self.assertIn("docs/install.md", (ROOT / "README.md").read_text("utf-8"))
+
+    def test_ci_checks_cc_switch_from_a_deployed_directory(self):
+        for path in (ROOT / "tools/windows_ci.py", ROOT / ".github/workflows/verify.yml"):
+            self.assertIn(".agents/skills/psasp-powerflow/scripts/cc_switch.py", path.read_text("utf-8"))

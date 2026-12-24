@@ -71,6 +71,9 @@ def main():
         check(len(list((app / "releases").glob("*/02-test.cmd"))) == 1, "missing release launcher")
         check(all(row["registration"] == "manual" for row in installed_check().values()),
               "unexpected registration in installation report")
+        subprocess.run([sys.executable, "-I", "-B", "-X", "utf8",
+                        str(home / ".agents/skills/psasp-powerflow/scripts/cc_switch.py")],
+                       env=env, cwd=base, stdin=subprocess.DEVNULL, check=True, timeout=110)
         check(target.read_bytes() == original, "default installation changed the MCP configuration")
         check(not list(target.parent.glob("*.bak")), "default installation touched client backups")
         check(not (home / ".codex/config.toml").exists(), "unexpected Codex registration")
