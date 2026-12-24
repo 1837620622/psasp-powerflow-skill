@@ -60,7 +60,8 @@ def _current_row(pid, s, keys, rowmap, crow):
             label = "Ⅰ段" if target == first else "Ⅱ段"
             return (f"={_ref(crow, k2)}", f"=G{rowmap[partner, target]}", f"下级 {partner} {label}定值", product)
         if phase and target == "LV" and "Ik_lv_max_ka" in values:
-            return f"={_ref(crow, k1)}", values["Ik_lv_max_ka"], "变压器低压侧故障时本侧最大电流", product
+            bus = (s.get("reference_where") or {}).get("location", "")
+            return f"={_ref(crow, k1)}", values["Ik_lv_max_ka"], f"变压器对侧 {bus} 故障时本侧最大电流", product
         if not partner and phase and "Ik_max_ka" in values:
             return f"={_ref(crow, k2)}*{_ref(crow, k1)}", values["Ik_max_ka"], "按末端三相短路假设下级Ⅰ段", product
         if not partner and (pid, first) in rowmap:
