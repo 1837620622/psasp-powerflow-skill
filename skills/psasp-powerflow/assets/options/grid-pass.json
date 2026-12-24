@@ -1,0 +1,50 @@
+{
+  "name": "110 kV 辐射网 · 短主干与双分支",
+  "base_mva": 100,
+  "description": "合成算例。12 km 短主干接两条架空馈线，末端各设一台 40 MVA 主变，短路阻抗均为 12.5%。仅用于模型与保护校验。",
+  "buses": [
+    {"id": "A", "name": "甲站110kV", "kv": 115, "un_kv": 110, "pt": "110 kV / 100 V"},
+    {"id": "B", "name": "乙站110kV", "kv": 115, "un_kv": 110, "pt": "110 kV / 100 V"},
+    {"id": "C", "name": "丙站110kV", "kv": 115, "un_kv": 110, "pt": "110 kV / 100 V"},
+    {"id": "D", "name": "丁站110kV", "kv": 115, "un_kv": 110, "pt": "110 kV / 100 V"},
+    {"id": "C10", "name": "丙站10kV", "kv": 10.5, "un_kv": 10, "pt": "10 kV / 100 V"},
+    {"id": "D10", "name": "丁站10kV", "kv": 10.5, "un_kv": 10, "pt": "10 kV / 100 V"}
+  ],
+  "sources": [
+    {"id": "SYS", "name": "系统等值", "bus": "A", "sk_max_mva": 4000, "sk_min_mva": 3000, "x0_x1": 1.1, "r_x": 0, "grounded": true}
+  ],
+  "lines": [
+    {"id": "L1", "name": "甲乙线", "from": "A", "to": "B", "length_km": 12, "r1_ohm_km": 0.132, "x1_ohm_km": 0.401,
+     "r0_ohm_km": 0.33, "x0_ohm_km": 1.203, "b1_us_km": 2.85, "max_load_a": 460, "ct": "600/5"},
+    {"id": "L2", "name": "乙丙线", "from": "B", "to": "C", "length_km": 22, "r1_ohm_km": 0.132, "x1_ohm_km": 0.401,
+     "r0_ohm_km": 0.33, "x0_ohm_km": 1.203, "b1_us_km": 2.85, "max_load_a": 230, "ct": "400/5"},
+    {"id": "L3", "name": "乙丁线", "from": "B", "to": "D", "length_km": 18, "r1_ohm_km": 0.21, "x1_ohm_km": 0.409,
+     "r0_ohm_km": 0.630, "x0_ohm_km": 1.227, "b1_us_km": 2.80, "max_load_a": 230, "ct": "300/5"}
+  ],
+  "transformers": [
+    {"id": "T1", "name": "丙站1号主变", "hv": "C", "lv": "C10", "sn_mva": 40, "uk_pct": 12.5, "pk_kw": 174,
+     "vector_group": "YNd11", "x0_x1": 1.0, "hv_neutral": "solid", "ct_hv": "300/5", "ct_lv": "3000/5"},
+    {"id": "T2", "name": "丁站1号主变", "hv": "D", "lv": "D10", "sn_mva": 40, "uk_pct": 12.5, "pk_kw": 174,
+     "vector_group": "YNd11", "x0_x1": 1.0, "hv_neutral": "open", "ct_hv": "300/5", "ct_lv": "3000/5"}
+  ],
+  "loads": [
+    {"id": "LD1", "bus": "C10", "p_mw": 28, "q_mvar": 9},
+    {"id": "LD2", "bus": "D10", "p_mw": 20, "q_mvar": 6}
+  ],
+  "modes": [
+    {"name": "最大运行方式", "kind": "max", "source_level": "max"},
+    {"name": "最小运行方式", "kind": "min", "source_level": "min"},
+    {"name": "丁站检修", "kind": "maintenance", "source_level": "min", "out": ["T2"]}
+  ],
+  "protections": [
+    {"id": "P1", "name": "甲乙线甲侧", "line": "L1", "at": "A",
+     "types": ["overcurrent", "zero_sequence", "distance", "recloser", "directional"]},
+    {"id": "P2", "name": "乙丙线乙侧", "line": "L2", "at": "B", "types": ["overcurrent", "zero_sequence", "distance", "recloser"],
+     "t_downstream": 0.5},
+    {"id": "P3", "name": "乙丁线乙侧", "line": "L3", "at": "B", "types": ["overcurrent", "zero_sequence", "distance", "recloser"],
+     "t_downstream": 0.5},
+    {"id": "PT1", "name": "丙站1号主变保护", "transformer": "T1", "types": ["transformer"], "t_downstream": 0.5},
+    {"id": "PT2", "name": "丁站1号主变保护", "transformer": "T2", "types": ["transformer"], "t_downstream": 0.5},
+    {"id": "PB", "name": "乙站110kV母差", "bus": "B", "types": ["bus_differential"], "ct": "600/5"}
+  ]
+}
