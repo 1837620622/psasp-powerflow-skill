@@ -132,6 +132,10 @@ def setting_book(model, setting, path, sc_summary=None):
         state = "未见越区或误切等异常" if setting["operating_ok"] else "存在异常或未完成项目，不能判为通过"
         doc.paragraph(f"动作复核另计。对端接地 {len(setting['remote_checks'])} 项，相继跳闸 {len(setting['trip_checks'])} 项，"
                       f"异常 {setting['operating_failed_count']} 项，无有效测量 {setting['operating_unavailable']} 项。{state}。")
+    if setting.get("invariant_checks"):
+        limits = setting["invariant_checks"]
+        doc.paragraph(f"另核对 {len(limits)} 项段间定值、时限与动作范围约束，"
+                      f"其中 {sum(not row['ok'] for row in limits)} 项未通过，详见校验表的定值约束页。")
     # Reference values and recorded non-coordination points are informational.
     checked = sum(c["required"] != "参考" for c in setting.get("checks", []))
     checked += sum(r["item"] != "不配合点" for r in setting["coordination"])

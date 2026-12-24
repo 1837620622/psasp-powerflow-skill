@@ -319,6 +319,7 @@ def setting_rows(setting):
                 if isinstance(ct, dict):
                     ct = ct.get("text") or ct.get("ratio")
                 failed = [c["name"] for c in s.get("checks", []) if c.get("ok") is False]
+                failed.extend(s.get("invariant_failures", []))
                 if s.get("incomplete"):
                     failed.append(s["incomplete"])
                 rows.append(dict(protection=e["id"], location=where, at=e.get("at"), kind=block["name"],
