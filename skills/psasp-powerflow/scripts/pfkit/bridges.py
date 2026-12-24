@@ -304,7 +304,7 @@ def run(engine, src: Path, dest: Path, options: dict) -> dict:
     after = src.stat()
     check(os.path.samestat(before, after) and before.st_size == len(blob)
           and before.st_mtime_ns == after.st_mtime_ns, "输入正在变化，暂停运行")
-    text, _ = textcodec.decode(blob)
+    text, info = textcodec.decode_with_info(blob)
     with tempfile.TemporaryDirectory(prefix="native-pf-") as temp:
         if engine == "matpower":
             result = _matpower(_parse_m(text), Path(temp), dest, timeout)
@@ -312,4 +312,4 @@ def run(engine, src: Path, dest: Path, options: dict) -> dict:
             model = json.loads(text, object_pairs_hook=unique, parse_constant=number)
             result = _opendss(model, Path(temp), dest, timeout)
     return dict(result, engine=engine, input_hash=hashlib.sha256(blob).hexdigest(),
-                input_format=textcodec.describe(blob))
+                input_format=info)
