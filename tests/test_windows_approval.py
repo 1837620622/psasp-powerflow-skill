@@ -155,3 +155,30 @@ class LauncherGrant(unittest.TestCase):
         self.opened.assert_not_called()
         self.remember.assert_not_called()
         self.read.assert_not_called()
+
+    def test_relative_approval_and_launch_resolve_from_the_same_workspace(self):
+        profile = self.service.root / "单位设置.json"
+        save(profile, dict(voltage="pu", angle="deg", power="pu", j_end="injection",
+                           base_mva=100, expected_input_hash=self.snap))
+        with redirect_stdout(self.output):
+            consent.approve(self.service, "fieldtest", "实例/Temp", profile=profile.name,
+                            options={"capture": False})
+        self.read.reset_mock()
+        self.job = Path("实例/Temp")
+        self.invoke("--confirm", "--no-capture", "--profile", profile.name)
+        self.opened.assert_called_once()
+        self.assertEqual(self.opened.call_args.args[0], self.service.root / self.job)
+        self.assertEqual(self.opened.call_args.kwargs["profile"], profile)
+        self.read.assert_not_called()
+
+    def test_preapproved_path_cannot_escape_or_silently_switch_jobs(self):
+        self.grant()
+        self.job = Path("实例/../实例/Temp")
+        self.invoke("--confirm", "--no-capture")
+        self.opened.assert_not_called()
+        self.job = self.home / "其他"
+        self.invoke("--confirm", "--no-capture")
+        self.opened.assert_not_called()
+        self.job = self.service.root / "实例/Temp"
+        self.invoke("--confirm", "--no-capture")
+        self.opened.assert_called_once()
