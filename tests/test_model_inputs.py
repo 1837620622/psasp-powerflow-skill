@@ -202,3 +202,12 @@ class SheetInputs(unittest.TestCase):
         self.book.save(self.path)
         with self.assertRaisesRegex(Problem, "公式"):
             load_model(self.path)
+
+
+class NumericErrors(unittest.TestCase):
+    def test_number_does_not_leak_float_errors(self):
+        from datetime import date
+        from pfkit.common import number
+        for v in (date(2026, 1, 1), "-", "#N/A", "1,000"):
+            with self.subTest(value=v), self.assertRaisesRegex(Problem, "数值"):
+                number(v)
