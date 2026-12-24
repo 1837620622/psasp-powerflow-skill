@@ -170,9 +170,9 @@ _SWING_FREE = {"Z1": 0.5, "Z2": 1.0, "Z3": 1.5}
 
 def _swing_block(ctx, p, stages):
     """Mark each zone with whether it should be blocked on power swing, and return a summary line."""
-    from .recloser import _double_fed
+    from .recloser import double_fed
     kv = ctx.buses[p["at"]]["un_kv"]
-    single = not _double_fed(ctx, p)
+    single = not double_fed(ctx, p)
     for st in stages:
         if st.get("skipped"):
             continue

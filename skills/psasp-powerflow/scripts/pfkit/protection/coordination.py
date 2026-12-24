@@ -100,7 +100,15 @@ def run(model, options=None):
     chosen = [pid for pid in chosen if pid not in inactive]
     check(chosen, "所选保护对应的元件均停运，无法整定")
     results = {}
-    for pid in _order(ctx, chosen):
+    # Selection controls the report. A two-ended recloser still needs its
+    # opposite terminal even if the grading graph cuts the link to that end.
+    required = set(chosen)
+    for pid in chosen:
+        p = ctx.prot[pid]
+        if p.get("line") and ("recloser" in p["types"] or opt.get("reclose_all")) and recloser.double_fed(ctx, p):
+            required.update(q["id"] for q in ctx.prot.values()
+                            if q.get("line") == p["line"] and q["at"] == p["far"])
+    for pid in _order(ctx, required):
         p = ctx.prot[pid]
         entry = dict(id=pid, name=p["name"], line=p.get("line"), at=p.get("at"), transformer_id=p.get("transformer"),
                      bus=p.get("bus"), ct=(p.get("ct") or {}).get("text"))
@@ -119,9 +127,9 @@ def run(model, options=None):
         if p.get("bus") and "bus_differential" in types:
             entry["bus_differential"] = advanced.bus_differential(ctx, p)
         results[pid] = entry
-    for pid in list(results):
+    for pid in chosen:
         p = ctx.prot[pid]
-        if pid in chosen and "zero_sequence" in results[pid]:
+        if "zero_sequence" in results[pid]:
             block = results[pid]["zero_sequence"]
             review = direction.review(ctx, p, block)
             if review:
@@ -140,7 +148,7 @@ def run(model, options=None):
                         st[key] = round(st[key], 3)
     ordered = [results[pid] for pid in chosen]
     checks = sensitivity.summarize(ordered)
-    coord = selectivity.check(ctx, {pid: results[pid] for pid in chosen})
+    coord = selectivity.check(ctx, results, selected=chosen)
     for note in ctx.cut_notes:
         coord.append(dict(upstream=note["upstream"], downstream=note["downstream"], kind="上下级关系",
                           item="不配合点", ok=True,
@@ -161,7 +169,7 @@ def run(model, options=None):
                     incomplete.append(dict(id=entry["id"], stage=item.get("stage", ""), kind=block.get("name"),
                                            reason=item.get("reason") or "；".join(block.get("suggestions", []))))
     return dict(source="setting-python", settings=ordered, skipped=skipped, checks=checks, coordination=coord,
-                curves=selectivity.curves(ctx, {pid: results[pid] for pid in chosen}),
+                curves=selectivity.curves(ctx, results, selected=chosen),
                 revisions=revisions, failed=failed, checked_count=checked, skipped_stages=incomplete,
                 findings=findings, finding_count=len(findings), duplicate_count=len(failed) - len(findings),
                 ok=checked > 0 and not (failed or skipped or incomplete), coefficients=coeffs.table(),

@@ -13,14 +13,15 @@ def _stage(block, key):
     return None
 
 
-def check(ctx, results):
+def check(ctx, results, *, selected=None):
     dt = ctx.k["dt"]
     rows = []
 
     def add(p, q, kind, item, ok, detail):
         rows.append(dict(upstream=p, downstream=q, kind=kind, item=item, ok=bool(ok), detail=detail))
 
-    for pid, res in results.items():
+    for pid in results if selected is None else selected:
+        res = results[pid]
         p = ctx.prot[pid]
         oc = res.get("overcurrent")
         if oc:
@@ -80,7 +81,7 @@ def _zone_reach(ctx, p, q, stage):
     return 1.0 + min((z - local) / adjacent, 1.0)
 
 
-def curves(ctx, results):
+def curves(ctx, results, *, selected=None):
     """Continuous reach, with one panel per adjacent feeder and no mixing modes along a path."""
     out, scans = [], {}
 
@@ -112,7 +113,8 @@ def curves(ctx, results):
                                setting=s.get("iset_a", s.get("zset_ohm"))))
         return series
 
-    for pid, res in results.items():
+    for pid in results if selected is None else selected:
+        res = results[pid]
         p = ctx.prot[pid]
         if not p.get("line"):
             continue

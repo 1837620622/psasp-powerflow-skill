@@ -5,7 +5,7 @@ from ..modeling.topology import islands
 from ..verification.sensitivity import judge
 
 
-def _double_fed(ctx, p):
+def double_fed(ctx, p):
     """Both ends stay energized with the line open: a source feeds each side."""
     line = ctx.lines[p["line"]]
     for mode in ctx.modes_with([p["line"]]):
@@ -19,12 +19,12 @@ def _double_fed(ctx, p):
 
 def setting(ctx, p, results):
     k = ctx.k
-    double = _double_fed(ctx, p)
+    double = double_fed(ctx, p)
     t_min = k["t_deion"] + k["t_margin"]
     basis = "单侧电源：t ≥ t去游离 + t裕度，且不小于规程最小值"
     t_arc = max(k["t_arc_min"], t_min)
     if double:
-        far = [q for q in ctx.model["protections"] if q.get("line") == p["line"] and q["id"] != p["id"]]
+        far = [q for q in ctx.model["protections"] if q.get("line") == p["line"] and q["at"] == p["far"]]
         t_far = 0.0
         for q in far:
             for key in ("distance", "overcurrent"):
