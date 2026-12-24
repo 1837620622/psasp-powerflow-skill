@@ -26,7 +26,7 @@ class BatchTest(unittest.TestCase):
                             expected_input_hash=plan["input_hash"], require_trace=True)
         self.options = dict(plan=load(self.root / "plan/plan.json"), plan_hash=plan["plan_hash"])
 
-    def batch(self, *fixtures):
+    def batch(self, *fixtures, write_result=None):
         pending = iter(fixtures)
 
         def inject(*args, cwd, stdout, stderr, **kwargs):
@@ -47,7 +47,7 @@ class BatchTest(unittest.TestCase):
         with patch.object(native, "_executable", return_value=Path(__file__)), \
                 patch("pfkit.desktop._version", return_value="synthetic"), \
                 patch.object(native.subprocess, "run", side_effect=inject) as launch, \
-                patch.object(operations, "write_result") as write:
+                patch.object(operations, "write_result", side_effect=write_result) as write:
             result = operations.batch(self.src, dest, self.options, self.profile)
         self.assertEqual(launch.call_count, len(fixtures))
         self.assertEqual(write.call_count, sum(c.get("success", False) for c in fixtures))
@@ -164,3 +164,31 @@ class BatchTest(unittest.TestCase):
     def test_operator_interrupt_is_not_a_failed_solver_case(self):
         with self.assertRaises(KeyboardInterrupt):
             self.batch({"raise": KeyboardInterrupt()})
+
+    def test_input_change_during_staging_stops_before_any_launch(self):
+        stage_patch = native.stage_patch
+
+        def staged(*args):
+            receipt = stage_patch(*args)
+            _write(self.src, "LF.L6", _cards()["LF.L6"].replace("0.50", "0.48"))
+            return receipt
+
+        with patch.object(native, "stage_patch", side_effect=staged):
+            result = self.batch()
+        self.assertEqual(result["status_counts"]["FAILED"], 1)
+        self.assertIn("原始输入", result["rows"][0]["detail"])
+        self.assertEqual(result["unexecuted"], ["load-0.8", "load-0.7"])
+
+    def test_change_during_last_export_invalidates_case(self):
+        def export(folder, result):
+            if folder.name == "case-003":
+                _write(self.src, "LF.L6", _cards()["LF.L6"].replace("0.50", "0.48"))
+
+        cards = {k: v for k, v in _cards().items() if k in native.RESULTS}
+        result = self.batch(*[dict(cards=cards, success=True)] * 3, write_result=export)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status_counts"]["CONVERGED"], 2)
+        self.assertEqual(result["status_counts"]["FAILED"], 1)
+        self.assertEqual(result["rows"][-1]["status"], "FAILED")
+        self.assertNotIn("loss_mw", result["rows"][-1])
+        self.assertIn("原始输入", result["rows"][-1]["detail"])

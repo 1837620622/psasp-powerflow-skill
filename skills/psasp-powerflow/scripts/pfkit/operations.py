@@ -147,7 +147,15 @@ def expand_plan(folder, options):
     return initial, items
 
 
+def _check_original(folder, expected):
+    # The reviewed inputs have already passed the layout checks. Compare only
+    # their contents here, without opening any old solver outputs.
+    _, files = native._snapshot(folder, only_inputs=True)
+    check(native._input_hash(files) == expected, "运行时原始输入发生变化")
+
+
 def _compute_case(folder, before, sub, record, profile, timeout):
+    _check_original(folder, before)
     try:
         result = native.run_native(sub / "inputs", sub,
                                    dict(profile, expected_input_hash=record["input_hash"]),
@@ -156,9 +164,10 @@ def _compute_case(folder, before, sub, record, profile, timeout):
     except (native.NotConverged, native.Islanded) as exc:
         record.update(status=exc.status, detail=str(exc))
         result = None
-    check(native._input_hash(native._source(folder)[1]) == before, "运行时原始输入发生变化")
+    _check_original(folder, before)
     if result is not None:
         write_result(sub, result)
+        _check_original(folder, before)
         record.update(status="WARNING" if result["warnings"] else "CONVERGED",
                       detail=" / ".join(result["warnings"]), **result["summary"])
 
@@ -202,7 +211,7 @@ def batch(folder, dest, options, profile=None):
         if record["status"] == "FAILED":
             break
     if not execute:
-        check(native._input_hash(native._source(folder)[1]) == before, "运行时原始输入发生变化")
+        _check_original(folder, before)
     plan = dict(input_hash=before, cases=items)
     save(dest / "plan.json", plan)
     statuses = ("CONVERGED", "WARNING", "NOT_CONVERGED", "ISLANDED", "FAILED") if execute else ("PREPARED",)
