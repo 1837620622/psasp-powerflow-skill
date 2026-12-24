@@ -1,0 +1,64 @@
+"""Formula checks on synthetic relay results, including deliberately corrupted program columns."""
+import unittest
+from io import BytesIO
+
+from openpyxl import load_workbook
+
+from test_protection import _evaluate
+from pfkit.reporting import setting_sheet
+from pfkit.standards.coefficients import Coefficients
+
+
+def workbook(*entries, writer=setting_sheet.calculation_book):
+    stream = BytesIO()
+    writer(dict(settings=list(entries), coefficients=Coefficients().table()), stream)
+    return load_workbook(stream)
+
+
+def current(key, **kwargs):
+    return dict(stage=key, key=key, iset_ka=99, t_s=0, **kwargs)
+
+
+class CurrentFormulas(unittest.TestCase):
+    def test_current_selected_stage_is_not_guessed_from_label(self):
+        for kind, title, first, second, maximum in (
+            ("overcurrent", "电流保护", "I1", "I2", "Ik_max_ka"),
+            ("zero_sequence", "零序保护", "I01", "I02", "I0_max_ka"),
+        ):
+            with self.subTest(kind=kind):
+                end = current(first, values={maximum: 1.2})
+                local = current(second, partner=None, partner_stage=None,
+                                values=dict(Ik_max_ka=1.2, I0_min_ka=0.9, Ksen_required=1.5))
+                child = dict(id="Q", **{kind: dict(stages=[end, local])})
+                parent = dict(id="P", **{kind: dict(stages=[
+                    current(second, partner="Q", partner_stage=second, basis="改配合")
+                ])})
+                book = workbook(parent, child)
+                cell = _evaluate(book)
+                expected = 1.1 * 1.3 * 1.2 if second == "I2" else 0.6
+                self.assertAlmostEqual(cell(title, "G2"), 1.1 * expected)
+                self.assertGreater(cell(title, "I2"), 0)
+                self.assertIn("Ⅱ段", book[title]["F2"].value)
+                parent[kind]["stages"][0].update(partner_stage=first, basis="误含Ⅱ段配合")
+                self.assertAlmostEqual(_evaluate(workbook(parent, child))(title, "G2"), 1.1 * 1.3 * 1.2)
+
+    def test_zero_sequence_caps_use_ka_and_follow_input_changes(self):
+        book = workbook(dict(id="P", zero_sequence=dict(stages=[
+            current("I01", values=dict(I0_max_ka=1.0)),
+            current("I02", partner=None, values=dict(I0_min_ka=3.0, Ksen_required=1.5)),
+            current("I03")])))
+        ws = book["零序保护"]
+        self.assertIn("3I0", ws["F2"].value)
+        self.assertAlmostEqual(_evaluate(book)(ws.title, "G3"), 1.3)
+        self.assertAlmostEqual(_evaluate(book)(ws.title, "G4"), 0.3)
+        ws["E2"] = 0.1
+        self.assertAlmostEqual(_evaluate(book)(ws.title, "G4"), 0.104)
+
+    def test_transformer_low_side_and_missing_partner_are_different(self):
+        book = workbook(dict(id="P", overcurrent=dict(stages=[
+            current("I2", partner="T", partner_stage="LV", values=dict(Ik_lv_max_ka=0.8))])),
+            dict(id="R", overcurrent=dict(stages=[current("I2", partner="absent", partner_stage="I1")])))
+        self.assertAlmostEqual(_evaluate(book)("电流保护", "G2"), 1.3 * 0.8)
+        ws = book["电流保护"]
+        self.assertIsNone(ws["I3"].value)
+        self.assertIn("未复算", ws["F3"].value)
