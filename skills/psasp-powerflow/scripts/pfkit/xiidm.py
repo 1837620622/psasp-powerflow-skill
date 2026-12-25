@@ -103,10 +103,11 @@ def _safe_band(val, default):
     return (float(val[0]), float(val[1]))
 
 
-def from_lf_folder(folder: Path, dest: Path, options: dict | None = None) -> dict:
+def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
+                   slg_path: Path | None = None) -> dict:
     """Convert a pure-AC PSASP LF.L* folder into standard XIIDM 1.17 + comparison mapping."""
     opts = dict(options or {})
-    allowed = {"v_band_35kv", "v_band_20kv", "validate_load"}
+    allowed = {"v_band_35kv", "v_band_20kv", "validate_load", "slg"}
     check(set(opts) <= allowed, f"xiidm（LF 目录模式）只接受 {sorted(allowed)}")
     v35 = _safe_band(opts.get("v_band_35kv"), (0.95, 1.05))
     v20 = _safe_band(opts.get("v_band_20kv"), (0.93, 1.07))
@@ -315,7 +316,9 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None) -> dic
     for s_root, bus_list in sorted(substations.items()):
         sid = f"S{s_root}"
         sub_ids.append(sid)
-        xml.append(f'    <iidm:substation id="{sid}">')
+        top_bus = max(sorted(bus_list), key=lambda bid: (float(nodes[bid][1]), -bid))
+        sname = escape(str(nodes[top_bus][0]).strip() or sid)
+        xml.append(f'    <iidm:substation id="{sid}" name="{sname}">')
         for b in sorted(bus_list):
             vlid = f"VL{b}"
             vl_ids.append(vlid)
@@ -323,7 +326,7 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None) -> dic
             lo_v, hi_v = _voltage_band(nom_v, v35, v20)
             bname = escape(str(nodes[b][0]).strip() or f"Bus{b}")
             xml.append(
-                f'        <iidm:voltageLevel id="{vlid}" nominalV="{_fmt(nom_v)}" '
+                f'        <iidm:voltageLevel id="{vlid}" name="{bname}" nominalV="{_fmt(nom_v)}" '
                 f'lowVoltageLimit="{_fmt(lo_v)}" highVoltageLimit="{_fmt(hi_v)}" '
                 'topologyKind="BUS_BREAKER">'
             )
@@ -422,6 +425,45 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None) -> dic
     mapping_path = dest / "psasp_to_powsybl_mapping.json"
     save(mapping_path, mapping)
 
+    files_out = [xiidm_path.name, mapping_path.name]
+    positions_file = None
+    slg_matched = 0
+    if slg_path is not None:
+        from . import slg as slg_mod
+
+        pos_info = slg_mod.extract_bus_positions(Path(slg_path))
+        by_no = {int(p["bus_no"]): p for p in pos_info["positions"]}
+        by_name = {str(p["name"]).strip(): p for p in pos_info["positions"] if str(p["name"]).strip()}
+        matched_rows = []
+        for b in real_bus_ids:
+            bname = str(nodes[b][0]).strip()
+            src_pos = by_no.get(b) or by_name.get(bname)
+            if src_pos is not None:
+                matched_rows.append(dict(
+                    id=f"VL{b}",
+                    bus_no=b,
+                    name=bname or f"Bus{b}",
+                    x=src_pos["x"],
+                    y=src_pos["y"],
+                    legend_shift_x=src_pos["legend_shift_x"],
+                    legend_shift_y=src_pos["legend_shift_y"],
+                    legend_connection_shift_x=src_pos["legend_connection_shift_x"],
+                    legend_connection_shift_y=src_pos["legend_connection_shift_y"],
+                ))
+        if matched_rows:
+            pos_path = dest / "nad_positions.json"
+            save(pos_path, dict(
+                source="psasp-slg-geometry",
+                slg_name=Path(slg_path).name,
+                scale=pos_info["scale"],
+                matched_buses=len(matched_rows),
+                total_buses=len(real_bus_ids),
+                positions=matched_rows,
+            ))
+            positions_file = pos_path.name
+            slg_matched = len(matched_rows)
+            files_out.append(pos_path.name)
+
     loaded_ok, load_note = (False, None)
     if opts.get("validate_load", True):
         loaded_ok, load_note = _validate_with_powsybl(xml_text)
@@ -431,6 +473,8 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None) -> dic
         notes.append(slack_est_note)
     if virtual_ids:
         notes.append(f"已将 {len(tw3_entries)} 台三绕组变压器（虚拟星点 {virtual_ids}）无损合并为 IEC threeWindingsTransformer")
+    if positions_file:
+        notes.append(f"已从 {Path(slg_path).name} 提取 {slg_matched}/{len(real_bus_ids)} 条母线真实几何坐标写入 {positions_file}")
     if load_note:
         notes.append(load_note)
     return dict(
@@ -440,6 +484,8 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None) -> dic
         xiidm_file=xiidm_path.name,
         xiidm_sha256=digest(xiidm_path),
         mapping_file=mapping_path.name,
+        positions_file=positions_file,
+        slg_matched_buses=slg_matched,
         substation_ids=sub_ids,
         voltage_level_ids=vl_ids,
         slack_bus=f"B{slack_bus}" if slack_bus is not None else None,
@@ -454,7 +500,7 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None) -> dic
             shunts=sum(len(v) for v in shunts_by_bus.values()),
         ),
         powsybl_load_verified=loaded_ok,
-        files=[xiidm_path.name, mapping_path.name],
+        files=files_out,
         notes=notes,
         synthetic_diagrams_disabled=True,
     )
@@ -586,7 +632,9 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
     for s_root, blist in sorted(substations.items()):
         sid = _xml_id(f"S_{s_root}")
         sub_ids.append(sid)
-        xml.append(f'    <iidm:substation id="{sid}">')
+        top_bid = max(blist, key=lambda bid: float(buses[bid]["kv"]))
+        sname = escape(str(buses[top_bid]["name"]))
+        xml.append(f'    <iidm:substation id="{sid}" name="{sname}">')
         for bid in blist:
             xid = _xml_id(bid)
             vlid = f"VL_{xid}"
@@ -595,7 +643,7 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
             lo_v, hi_v = _voltage_band(nom_v, v35, v20)
             bname = escape(str(buses[bid]["name"]))
             xml.append(
-                f'        <iidm:voltageLevel id="{vlid}" nominalV="{_fmt(nom_v)}" '
+                f'        <iidm:voltageLevel id="{vlid}" name="{bname}" nominalV="{_fmt(nom_v)}" '
                 f'lowVoltageLimit="{_fmt(lo_v)}" highVoltageLimit="{_fmt(hi_v)}" '
                 'topologyKind="BUS_BREAKER">'
             )

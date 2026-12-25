@@ -173,7 +173,9 @@ class MCPTests(unittest.TestCase):
                     bal = await invoke("balance", run=base["run"])
                     self.assertIn("total_pg_mw", bal)
                     rep = await invoke("report", run=base["run"], title="MCP 学术测试报告")
-                    self.assertEqual(len(rep["files"]), 2)
+                    self.assertEqual(set(rep["files"]),
+                                     {"潮流计算分析报告.docx", "潮流计算汇总表.xlsx", "潮流计算三线表.tex"})
+                    self.assertEqual(rep["latex_file"], "潮流计算三线表.tex")
                     (root / "sample-note.txt").write_text("clean mcp delivery\n", encoding="utf-8")
                     pkg = await invoke("package_delivery", reports=["sample-note.txt"], archive_name="mcp-clean.zip")
                     self.assertTrue(pkg["delivery_verified"] and pkg["zero_python_verified"])

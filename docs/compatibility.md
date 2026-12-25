@@ -19,6 +19,8 @@ v2.6.1 精修验证：扩展盘点 17 个 PSASP 7.4.1 官方模块（补充 `WMC
 
 v2.7.0 无头出图与复杂项目核验：新增 `xiidm` 纯标准库转换器（PSASP 纯交流 `LF.L*` / `grid.json` → IEC `XIIDM 1.17`），结合可选 `pypowsybl==1.16.1` 在不启动任何桌面 GUI 条件下完成无头求解、导出真实 `NAD` / `SLD` / `MATRIX` SVG 与自动逐读数/逐箭头校验（`diagram-verification.json`）。在真实 PSASP 7.4.1 纯交流 8 母线 16 支路工程副本（含双回线、非标准变比变压器、并联电容器与 PV/PQ/平衡节点）上实测：`xiidm` 修正了 `LF.L5` 控制码（`ctrl<=0` 为 Vθ/PV、`ctrl>0` 为 PQ）、`LF.L2` 并联电容负电抗表示以及 `LF.L3` 变压器变比与二次侧阻抗 `tap²` 折算，在 `distributed_slack=false` 单平衡模式下两引擎 8 母线最大电压偏差 ≤ **0.00005 p.u.**、最大相角偏差 ≤ **0.001°**，无头导出的 4 张矢量图（56 处读数与箭头）100% 校验通过。PE 级核实 PSASP 7.4.1 `PSASP.exe` / `SLGUiLib.dll` / `curve.exe` 为 32 位 Qt4 GUI 且无命令行导图开关，故两套路线边界清晰。
 
+v2.8.0 科研出版全栈与多专业实机适配：结合本机 PSASP 7.4.1 官方 `system_slg.xml`、`AppInOutFile.xml`、`SCCalc.dll`/`MSCalc.conf` 及官方 `TESTPRO` 实机验证——① 无头 PowSyBl 出图支持官方 `style="psasp"` 电压等级原厂配色（500/220/110/35/10 kV）、中文母线名、`.slg` 母线几何坐标注入 NAD 固定布局以及系统无头 Edge/Chrome 300/600 DPI 白底 PNG 无损光栅化；② 学术报告升级为 GB/T 7713 五号三线表 Word + 带公式 Excel + LaTeX `booktabs` 三线表（内置双工况对比、调压/无功补偿前后对比与 N-1 静态安全越限矩阵）；③ 修正 `mscnew.exe` 为真短路核心、`wmms.exe` 为马达启动模块；④ 实机 `WMLFRTMsg.exe` 求解官方 `TESTPRO` 交直流算例（含 `LF.L1` `NULL1` 占位、`LF.L4`/`LF.NL4` 及 58 字段 `LF.NP4`），直流双极电流 `1.2 kA`、直流损耗 `57.2544 MW`，全网有功闭合误差 `-0.00004 MW`；⑤ 实测解析官方 `TESTPRO` 13 列 `STANA.DAT` 与 `STCRIT.RES`（201 步暂稳极值与低电压持续时长），并增强 `SST.EG1` 小干扰振荡频段与关键阻尼比分析。
+
 自动化回归另外检查双工况卡片完整性、错误工况拦截、图纸来源记录、像素查重、临时脚本和截图遮挡处理。短路、暂态、小干扰及其他补丁的原生接口仍须在对应安装验证。
 
 ## 接口适用范围

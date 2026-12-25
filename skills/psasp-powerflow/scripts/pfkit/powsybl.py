@@ -18,14 +18,25 @@ from .common import Problem, _physical, check, digest, fingerprint, inside, load
 
 def _options(options, example):
     allowed = {"container", "containers", "matrix", "method", "nad", "checks",
-               "validation_threshold", "timeout", "distributed_slack"}
+               "validation_threshold", "timeout", "distributed_slack",
+               "style", "slg_positions", "export_png", "png_dpi"}
     check(isinstance(options, dict) and set(options) <= allowed, "未知的 PowSyBl 参数")
     timeout = options.get("timeout", 120)
     check(type(timeout) is int and 1 <= timeout <= 3600, "timeout 为 1 至 3600 的整数")
     method = options.get("method", "ac")
     check(method in ("ac", "dc"), "PowSyBl 只接受 ac 或 dc")
-    for key in ("nad", "checks", "distributed_slack"):
+    for key in ("nad", "checks", "distributed_slack", "export_png"):
         check(type(options.get(key, key == "distributed_slack")) is bool, f"{key} 须为布尔值")
+    style = options.get("style", "default")
+    check(style in ("default", "psasp"), "style 仅支持 default 或 psasp")
+    png_dpi = options.get("png_dpi", 300)
+    check(png_dpi in (150, 300, 600), "png_dpi 仅支持 150、300 或 600")
+    check("png_dpi" not in options or options.get("export_png"), "启用 export_png 后再指定 png_dpi")
+    if "slg_positions" in options and options["slg_positions"] is not None:
+        sp = options["slg_positions"]
+        check(isinstance(sp, str) and sp.strip() and sp.isprintable() and len(sp) <= 512,
+              "slg_positions 须为工作区内的有效相对路径")
+        check(options.get("nad"), "slg_positions 仅在 nad=true 时生效")
     check(not options.get("checks") or method == "ac", "交流结果校验不能用于直流潮流")
     threshold = options.get("validation_threshold", .01)
     check("validation_threshold" not in options or options.get("checks"), "启用 checks 后再指定校验容差")
@@ -277,18 +288,198 @@ def _verify_diagrams(dest: Path, diagrams: list[dict], frames: dict, levels_coun
     return report
 
 
-def _diagram(network, dest, container, index):
+def _psasp_voltage_style(nominal_kv: float) -> tuple[str, str, str]:
+    """Official PSASP 7.4.1 voltage-level palette (aligned with system_slg.xml <volrates>).
+
+    Returns (stroke_hex, light_fill_hex, width_px).
+    """
+    v = float(nominal_kv or 0.0)
+    if v > 450.0:
+        return ("#AA0000", "#FDECEC", "3.5px")  # 500/750/1000 kV
+    if v > 150.0:
+        return ("#AA007F", "#FBEAF5", "3px")    # 220/330 kV
+    if v > 50.0:
+        return ("#0000FF", "#EBF2FF", "2.5px")  # 110 kV
+    if v > 25.0:
+        return ("#00557F", "#E8F4FA", "2px")    # 35 kV
+    return ("#005500", "#EAF7EA", "2px")        # <= 10 kV
+
+
+def _build_psasp_nad_options(pp, frames: dict):
+    """Build official PowSyBl NadParameters & NadProfile using PSASP voltage colors & Chinese names."""
+    import pandas as pd
+
+    vl_map = frames["voltage-levels_map"]
+    vl_kv = {vid: float(row.get("nominal_v") or 0.0) for vid, row in vl_map.items()}
+    bus_style_rows = []
+    for row in frames["buses"]:
+        bid = str(row["id"])
+        edge, fill, width = _psasp_voltage_style(vl_kv.get(str(row["voltage_level_id"]), 0.0))
+        bus_style_rows.append({"id": bid, "fill": fill, "edge": edge, "edge-width": width})
+
+    edge_style_rows = []
+    for row in frames["lines"]:
+        c1, _, w1 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level1_id"]), 0.0))
+        c2, _, w2 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level2_id"]), 0.0))
+        edge_style_rows.append({
+            "id": str(row["id"]), "edge1": c1, "width1": w1, "dash1": "",
+            "edge2": c2, "width2": w2, "dash2": "",
+        })
+    for row in frames["transformers"]:
+        c1, _, w1 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level1_id"]), 0.0))
+        c2, _, w2 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level2_id"]), 0.0))
+        edge_style_rows.append({
+            "id": str(row["id"]), "edge1": c1, "width1": w1, "dash1": "",
+            "edge2": c2, "width2": w2, "dash2": "",
+        })
+
+    t3_style_rows = []
+    for row in frames.get("transformers3", []):
+        c1, _, w1 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level1_id"]), 0.0))
+        c2, _, w2 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level2_id"]), 0.0))
+        c3, _, w3 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level3_id"]), 0.0))
+        t3_style_rows.append({
+            "id": str(row["id"]), "edge1": c1, "width1": w1, "dash1": "",
+            "edge2": c2, "width2": w2, "dash2": "", "edge3": c3, "width3": w3, "dash3": "",
+        })
+
+    vl_desc_rows = []
+    for vid, row in vl_map.items():
+        raw_name = str(row.get("name") or "").strip() or vid
+        kv = float(row.get("nominal_v") or 0.0)
+        kv_txt = f"{kv:g}kV"
+        label = raw_name if kv_txt.lower() in raw_name.lower() else f"{raw_name} ({kv_txt})"
+        vl_desc_rows.append({"id": vid, "type": "HEADER", "description": label})
+
+    bus_df = pd.DataFrame(bus_style_rows).set_index("id") if bus_style_rows else None
+    edge_df = pd.DataFrame(edge_style_rows).set_index("id") if edge_style_rows else None
+    t3_df = pd.DataFrame(t3_style_rows).set_index("id") if t3_style_rows else None
+    desc_df = pd.DataFrame(vl_desc_rows).set_index("id") if vl_desc_rows else None
+    nad_params = pp.network.NadParameters(
+        id_displayed=False,
+        bus_legend=True,
+        edge_name_displayed=False,
+        power_value_precision=2,
+        voltage_value_precision=2,
+        angle_value_precision=1,
+        injections_added=True,
+    )
+    nad_profile = pp.network.NadProfile(
+        bus_node_styles=bus_df,
+        edge_styles=edge_df,
+        three_wt_styles=t3_df,
+        vl_descriptions=desc_df,
+    )
+    return nad_params, nad_profile
+
+
+def _build_psasp_sld_options(pp, network, frames: dict):
+    """Build official PowSyBl SldParameters & SldProfile using PSASP voltage colors & Chinese names."""
+    import pandas as pd
+
+    vl_map = frames["voltage-levels_map"]
+    vl_kv = {vid: float(row.get("nominal_v") or 0.0) for vid, row in vl_map.items()}
+    rows: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(elem_id: str, kv: float):
+        if elem_id in seen:
+            return
+        seen.add(elem_id)
+        color, _, width = _psasp_voltage_style(kv)
+        rows.append({"id": elem_id, "color": color, "bus_width": width, "width": width, "dash": ""})
+
+    for vid, kv in vl_kv.items():
+        _add(vid, kv)
+    for row in frames["buses"]:
+        _add(str(row["id"]), vl_kv.get(str(row["voltage_level_id"]), 0.0))
+    try:
+        bb = network.get_bus_breaker_view_buses()
+        for bid, b_row in bb.iterrows():
+            _add(str(bid), vl_kv.get(str(b_row["voltage_level_id"]), 0.0))
+    except Exception:
+        pass
+    for row in frames["lines"]:
+        _add(str(row["id"]), vl_kv.get(str(row["voltage_level1_id"]), 0.0))
+    for row in frames["transformers"]:
+        _add(str(row["id"]), vl_kv.get(str(row["voltage_level1_id"]), 0.0))
+
+    sld_params = pp.network.SldParameters(
+        use_name=True,
+        center_name=True,
+        nodes_infos=True,
+        topological_coloring=True,
+    )
+    style_df = pd.DataFrame(rows).set_index("id") if rows else None
+    sld_profile = pp.network.SldProfile(styles=style_df) if style_df is not None else None
+    return sld_params, sld_profile
+
+
+def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str]):
+    """Load PSASP .slg or nad_positions.json coordinates into a PowSyBl fixed_positions DataFrame."""
+    import pandas as pd
+
+    check(pos_path.is_file() and not pos_path.is_symlink(), "指定的坐标文件不存在")
+    if pos_path.suffix.lower() == ".slg":
+        from . import slg as slg_mod
+        raw_items = slg_mod.extract_bus_positions(pos_path)["positions"]
+    else:
+        payload = load(pos_path)
+        raw_items = payload.get("positions", payload) if isinstance(payload, dict) else payload
+        check(isinstance(raw_items, list), "坐标 JSON 须包含 positions 数组")
+    rows = []
+    seen = set()
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        vid = str(item.get("id") or "")
+        if vid not in valid_vl_ids or vid in seen:
+            continue
+        seen.add(vid)
+        rows.append({
+            "id": vid,
+            "x": float(item["x"]),
+            "y": float(item["y"]),
+            "legend_shift_x": float(item.get("legend_shift_x", 90.0)),
+            "legend_shift_y": float(item.get("legend_shift_y", -35.0)),
+            "legend_connection_shift_x": float(item.get("legend_connection_shift_x", 0.0)),
+            "legend_connection_shift_y": float(item.get("legend_connection_shift_y", 0.0)),
+        })
+    if not rows:
+        return None
+    return pd.DataFrame(rows).set_index("id")
+
+
+def _diagram(network, dest, container, index, *, nad_params=None, nad_profile=None,
+             fixed_positions=None, sld_params=None, sld_profile=None, style="default"):
     name = "network-area.svg" if container is None else (
         "single-line.svg" if index == 1 else f"single-line-{index:02d}.svg")
     path = dest / name
     check(not path.exists() and not path.is_symlink(), "导图目标已存在")
     if container is None:
-        network.write_network_area_diagram(str(path))
+        kwargs = {}
+        if nad_params is not None:
+            kwargs["nad_parameters"] = nad_params
+        if nad_profile is not None:
+            kwargs["nad_profile"] = nad_profile
+        if fixed_positions is not None:
+            kwargs["fixed_positions"] = fixed_positions
+        network.write_network_area_diagram(str(path), **kwargs)
     else:
-        network.write_single_line_diagram_svg(container, str(path))
+        kwargs = {}
+        if sld_params is not None:
+            kwargs["parameters"] = sld_params
+        if sld_profile is not None:
+            kwargs["sld_profile"] = sld_profile
+        network.write_single_line_diagram_svg(container, str(path), **kwargs)
     _read_svg(path)
-    return dict(kind="NAD" if container is None else "SLD", container=container,
-                file=name, sha256=digest(path))
+    out = dict(kind="NAD" if container is None else "SLD", container=container,
+               file=name, sha256=digest(path))
+    if style != "default":
+        out["style"] = style
+    if container is None and fixed_positions is not None:
+        out["fixed_positions_applied"] = len(fixed_positions)
+    return out
 
 
 def _read_svg(path):
@@ -303,11 +494,15 @@ def _read_svg(path):
     return svg
 
 
-def _matrix_diagram(network, dest, matrix):
+def _matrix_diagram(network, dest, matrix, *, sld_params=None, sld_profile=None, style="default"):
     svg, meta = dest / "multi-station.svg", dest / "multi-station.json"
     check(all(not p.is_symlink() and not p.exists() for p in (svg, meta)), "多站导图目标已存在")
-    network.write_matrix_multi_substation_single_line_diagram_svg(
-        matrix, str(svg), metadata_file=str(meta))
+    kwargs = {"metadata_file": str(meta)}
+    if sld_params is not None:
+        kwargs["parameters"] = sld_params
+    if sld_profile is not None:
+        kwargs["sld_profile"] = sld_profile
+    network.write_matrix_multi_substation_single_line_diagram_svg(matrix, str(svg), **kwargs)
     tree = _read_svg(svg)
     data = load(meta)
     check(isinstance(data, dict) and all(isinstance(data.get(k), list)
@@ -315,10 +510,13 @@ def _matrix_diagram(network, dest, matrix):
     svg_ids = {e.attrib["id"] for e in tree.iter() if "id" in e.attrib}
     check(all(isinstance(item, dict) and item.get("id") in svg_ids for item in data["feederInfos"]),
           "多站图与原生馈线元数据不一致")
-    return dict(kind="MATRIX", container=None, file=svg.name, sha256=digest(svg),
-                metadata_file=meta.name, metadata_sha256=digest(meta), matrix=matrix,
-                nodes=len(data["nodes"]), wires=len(data["wires"]),
-                feeder_infos=len(data["feederInfos"]))
+    out = dict(kind="MATRIX", container=None, file=svg.name, sha256=digest(svg),
+               metadata_file=meta.name, metadata_sha256=digest(meta), matrix=matrix,
+               nodes=len(data["nodes"]), wires=len(data["wires"]),
+               feeder_infos=len(data["feederInfos"]))
+    if style != "default":
+        out["style"] = style
+    return out
 
 
 def _worker_key(approval, dest):
@@ -428,18 +626,50 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
         table(dest / (name + ".csv"), frames[name])
     frames["voltage-levels_map"] = {str(r["id"]): r for r in frames["voltage-levels"]}
     validation = _validation(pp, network, frames, threshold, dest) if options.get("checks") else None
-    diagrams = [_diagram(network, dest, target, i) for i, target in enumerate(ids, 1)]
+    style = options.get("style", "default")
+    nad_params = nad_profile = sld_params = sld_profile = None
+    if style == "psasp":
+        if options.get("nad"):
+            nad_params, nad_profile = _build_psasp_nad_options(pp, frames)
+        if ids or matrix:
+            sld_params, sld_profile = _build_psasp_sld_options(pp, network, frames)
+    fixed_positions = None
+    if options.get("nad") and options.get("slg_positions"):
+        pos_file = inside(service.root, options["slg_positions"])
+        fixed_positions = _load_fixed_positions(pos_file, set(frames["voltage-levels_map"]))
+    diagrams = [
+        _diagram(network, dest, target, i, sld_params=sld_params, sld_profile=sld_profile, style=style)
+        for i, target in enumerate(ids, 1)
+    ]
     if options.get("nad"):
-        diagrams.append(_diagram(network, dest, None, 0))
+        diagrams.append(_diagram(
+            network, dest, None, 0, nad_params=nad_params, nad_profile=nad_profile,
+            fixed_positions=fixed_positions, style=style,
+        ))
     if matrix:
-        diagrams.append(_matrix_diagram(network, dest, matrix))
+        diagrams.append(_matrix_diagram(
+            network, dest, matrix, sld_params=sld_params, sld_profile=sld_profile, style=style,
+        ))
+    if options.get("export_png") and diagrams:
+        from . import deliver
+        dpi = int(options.get("png_dpi", 300))
+        for item in diagrams:
+            svg_path = dest / item["file"]
+            png_bytes, png_info = deliver.render_svg_to_png(svg_path.read_bytes(), dpi=dpi)
+            png_name = svg_path.with_suffix(".png").name
+            (dest / png_name).write_bytes(png_bytes)
+            item["png_file"] = png_name
+            item["png_sha256"] = png_info["sha256"]
+            item["png_dpi"] = png_info["dpi"]
+            item["png_width"] = png_info["width"]
+            item["png_height"] = png_info["height"]
     table(dest / "diagrams.csv", diagrams)
     diagram_verification = None
     if options.get("checks") and diagrams:
         diagram_verification = _verify_diagrams(dest, diagrams, frames, len(levels), stations)
     counts = {name.replace("-", "_"): len(rows) for name, rows in frames.items()
               if name != "voltage-levels_map"}
-    item = dict(source="powsybl-native", engine=provider, method=method,
+    item = dict(source="powsybl-native", engine=provider, method=method, style=style,
                 network=network_id, binding_version=importlib.metadata.version("pypowsybl"),
                 converged=True, states=states, **counts, validation=validation,
                 diagram_verification=diagram_verification,

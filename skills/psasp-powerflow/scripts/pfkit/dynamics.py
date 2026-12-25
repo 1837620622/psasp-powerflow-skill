@@ -21,6 +21,7 @@ _INPUTS = INPUTS | {f"ST.S{i}" for i in (0, 1, 2, 3, 5, 6, 7, 11)} | {
 }
 _ST_FIELDS = ("time_raw", "group", "gen_amax_raw", "gen_amin_raw", "angle_raw",
               "bus_vmin_raw", "vmin_raw", "gen_wmin_raw", "wmin_raw")
+_ST_FIELDS_13 = _ST_FIELDS + ("bus_vmax_raw", "vmax_raw", "gen_wmax_raw", "wmax_raw")
 
 
 def _inventory(folder, names):
@@ -118,12 +119,14 @@ def _time_checks(pair, files, local, age):
     return latest is not None
 
 
-def _transient(rows):
+def _transient(rows, width: int):
+    fields = _ST_FIELDS_13 if width == 13 else _ST_FIELDS
+    num_keys = ("time_raw", "angle_raw", "vmin_raw", "wmin_raw") + (("vmax_raw", "wmax_raw") if width == 13 else ())
     previous = {}
     for line, row in enumerate(rows, 1):
-        check(len(row) == 9, f"STANA.DAT 第 {line} 条应为 9 列")
-        record = dict(zip(_ST_FIELDS, row, strict=True))
-        for key in ("time_raw", "angle_raw", "vmin_raw", "wmin_raw"):
+        check(len(row) == width, f"STANA.DAT 第 {line} 条应为 {width} 列")
+        record = dict(zip(fields, row, strict=True))
+        for key in num_keys:
             record[key] = _numeric(record[key])
         group = record["group"] = _int(row[1])
         t = record["time_raw"]
@@ -131,6 +134,107 @@ def _transient(rows):
               f"STANA.DAT 第 {line} 条分组或时间顺序异常")
         previous[group] = t
         yield dict(record_no=line, **record)
+
+
+def _transient_metrics(records: list[dict], width: int, low_v_threshold: float) -> dict:
+    """Compute research-grade transient stability curve indices from STANA.DAT records."""
+    by_group: dict[int, list[dict]] = {}
+    for r in records:
+        by_group.setdefault(int(r["group"]), []).append(r)
+    primary = by_group.get(0) or records
+    times = [float(r["time_raw"]) for r in primary]
+    dts = [times[i] - times[i - 1] for i in range(1, len(times)) if times[i] > times[i - 1]]
+    step_est = round(sorted(dts)[len(dts) // 2], 6) if dts else None
+
+    peak_angle = max(records, key=lambda r: float(r["angle_raw"]))
+    first_180 = next((r for r in records if float(r["angle_raw"]) > 180.0), None)
+    low_v = min(records, key=lambda r: float(r["vmin_raw"]))
+    low_w = min(records, key=lambda r: float(r["wmin_raw"]))
+
+    # Integrate duration where bus minimum voltage stays below low_v_threshold (e.g. 0.80 p.u.).
+    low_v_dur = 0.0
+    for grp_rows in by_group.values():
+        grp_dur = 0.0
+        for i in range(1, len(grp_rows)):
+            prev_r, curr_r = grp_rows[i - 1], grp_rows[i]
+            if float(prev_r["vmin_raw"]) < low_v_threshold or float(curr_r["vmin_raw"]) < low_v_threshold:
+                if float(prev_r["vmin_raw"]) < low_v_threshold and float(curr_r["vmin_raw"]) < low_v_threshold:
+                    grp_dur += float(curr_r["time_raw"]) - float(prev_r["time_raw"])
+                else:
+                    grp_dur += 0.5 * (float(curr_r["time_raw"]) - float(prev_r["time_raw"]))
+        low_v_dur = max(low_v_dur, grp_dur)
+
+    high_v = max(records, key=lambda r: float(r["vmax_raw"])) if width == 13 else None
+    high_w = max(records, key=lambda r: float(r["wmax_raw"])) if width == 13 else None
+    max_w_dev = abs(float(low_w["wmin_raw"]) - 1.0)
+    if high_w is not None:
+        max_w_dev = max(max_w_dev, abs(float(high_w["wmax_raw"]) - 1.0))
+
+    return dict(
+        layout_columns=width,
+        sample_count=len(records),
+        group_count=len(by_group),
+        t_start_s=round(min(times), 5) if times else None,
+        t_end_s=round(max(times), 5) if times else None,
+        step_s_est=step_est,
+        max_angle_deg=round(float(peak_angle["angle_raw"]), 4),
+        t_max_angle_s=round(float(peak_angle["time_raw"]), 5),
+        max_angle_pair=[str(peak_angle["gen_amax_raw"]), str(peak_angle["gen_amin_raw"])],
+        angle_exceeded_180=first_180 is not None,
+        t_first_exceed_180_s=round(float(first_180["time_raw"]), 5) if first_180 else None,
+        min_voltage_pu=round(float(low_v["vmin_raw"]), 5),
+        t_min_voltage_s=round(float(low_v["time_raw"]), 5),
+        min_voltage_bus=str(low_v["bus_vmin_raw"]),
+        low_voltage_threshold_pu=low_v_threshold,
+        low_voltage_duration_s=round(low_v_dur, 5),
+        max_voltage_pu=round(float(high_v["vmax_raw"]), 5) if high_v else None,
+        t_max_voltage_s=round(float(high_v["time_raw"]), 5) if high_v else None,
+        max_voltage_bus=str(high_v["bus_vmax_raw"]) if high_v else None,
+        min_speed_pu=round(float(low_w["wmin_raw"]), 5),
+        t_min_speed_s=round(float(low_w["time_raw"]), 5),
+        max_speed_pu=round(float(high_w["wmax_raw"]), 5) if high_w else None,
+        max_freq_dev_hz=round(max_w_dev * 50.0, 4),
+    )
+
+
+def _read_stcrit(folder: Path) -> dict | None:
+    """Optionally parse PSASP 7.x STCRIT.RES summary when present alongside STANA.DAT."""
+    cand = None
+    for p in folder.iterdir():
+        if p.name.upper() == "STCRIT.RES" and p.is_file() and not p.is_symlink():
+            cand = p
+            break
+    if cand is None or cand.stat().st_size == 0 or cand.stat().st_size > 1_048_576:
+        return None
+    try:
+        rows = _records(cand.read_bytes(), "STCRIT.RES", 64)
+        out = dict(file=cand.name, rows=rows)
+        if len(rows) >= 4 and len(rows[0]) >= 3 and len(rows[1]) >= 3 and len(rows[2]) >= 2 and len(rows[3]) >= 2:
+            out.update(
+                criterion_flag=_int(rows[0][0]),
+                criterion_time_s=_numeric(rows[0][1]),
+                max_angle_pair=[rows[1][0], rows[1][1]],
+                max_angle_deg=_numeric(rows[1][2]),
+                min_voltage_bus=rows[2][0],
+                min_voltage_pu=_numeric(rows[2][1]),
+                min_speed_gen=rows[3][0],
+                min_speed_pu=_numeric(rows[3][1]),
+            )
+        return out
+    except (Problem, ValueError, OSError):
+        return None
+
+
+def _oscillation_band(hz: float) -> str:
+    if hz <= 1e-9:
+        return "非振荡/单调"
+    if hz < 0.1:
+        return "超低频(<0.1Hz)"
+    if hz < 0.7:
+        return "区间模式(0.1~0.7Hz)"
+    if hz <= 2.5:
+        return "局部模式(0.7~2.5Hz)"
+    return "高频/次同步(>2.5Hz)"
 
 
 def _modes(rows, threshold):
@@ -144,16 +248,68 @@ def _modes(rows, threshold):
         norm = math.hypot(real, imag)
         check(math.isfinite(norm), "特征值模超出范围")
         ratio = -real / norm if norm else None
+        hz = abs(imag) / math.tau
         yield dict(record_no=line, mode=mode, real_per_s=real, imag_rad_per_s=imag,
-                   participation_raw=participation, oscillation_hz=abs(imag) / math.tau,
-                   damping_ratio=ratio, positive_real=real > 0,
+                   participation_raw=participation, oscillation_hz=hz,
+                   damping_ratio=ratio, band=_oscillation_band(hz),
+                   positive_real=real > 0,
                    low_damping=bool(imag and real <= 0 and ratio < threshold))
+
+
+def _small_signal_metrics(records: list[dict], threshold: float) -> dict:
+    """Summarize oscillation frequency bands, weak/negative damping and top critical modes."""
+    band_counts = {
+        "ultralow_lt_0_1hz": 0,
+        "interarea_0_1_to_0_7hz": 0,
+        "local_0_7_to_2_5hz": 0,
+        "subsynchronous_gt_2_5hz": 0,
+        "aperiodic_zero_hz": 0,
+    }
+    monotonic_unstable = []
+    ranked = []
+    for r in records:
+        hz = float(r["oscillation_hz"])
+        if hz <= 1e-9:
+            band_counts["aperiodic_zero_hz"] += 1
+            if r["positive_real"]:
+                monotonic_unstable.append(r["mode"])
+        elif hz < 0.1:
+            band_counts["ultralow_lt_0_1hz"] += 1
+        elif hz < 0.7:
+            band_counts["interarea_0_1_to_0_7hz"] += 1
+        elif hz <= 2.5:
+            band_counts["local_0_7_to_2_5hz"] += 1
+        else:
+            band_counts["subsynchronous_gt_2_5hz"] += 1
+
+        if r["damping_ratio"] is not None:
+            status = "负阻尼" if r["positive_real"] else ("弱阻尼" if r["low_damping"] else "正常")
+            ranked.append(dict(
+                mode=r["mode"],
+                real_per_s=round(float(r["real_per_s"]), 5),
+                imag_rad_per_s=round(float(r["imag_rad_per_s"]), 5),
+                oscillation_hz=round(hz, 4),
+                damping_ratio_pct=round(float(r["damping_ratio"]) * 100.0, 3),
+                participation_raw=round(float(r["participation_raw"]), 4),
+                band=r["band"],
+                status=status,
+            ))
+    ranked.sort(key=lambda item: (item["damping_ratio_pct"], -abs(item["participation_raw"])))
+    min_zeta = ranked[0]["damping_ratio_pct"] / 100.0 if ranked else None
+    return dict(
+        total_modes=len(records),
+        threshold_pct=round(threshold * 100.0, 2),
+        min_damping_ratio=round(min_zeta, 5) if min_zeta is not None else None,
+        band_counts=band_counts,
+        monotonic_unstable_modes=monotonic_unstable[:20],
+        critical_modes=ranked[:10],
+    )
 
 
 def inspect(folder: Path, dest: Path, options: dict) -> dict:
     """Inventory by default. Require locally checked status and field semantics for export."""
     allowed = {"kind", "max_age_hours", "confirmed", "success_code", "eigenvalue_unit",
-               "min_damping_ratio", "expected_snapshot"}
+               "min_damping_ratio", "low_voltage_threshold_pu", "expected_snapshot"}
     check(isinstance(options, dict) and set(options) <= allowed, "存在未知的动态结果参数")
     kind = options.get("kind", "auto")
     check(kind in ("st", "sst", "auto"), "kind 仅支持 st、sst 或 auto")
@@ -169,8 +325,13 @@ def inspect(folder: Path, dest: Path, options: dict) -> dict:
     flag, local = _status(kind, cal)
     checked = _time_checks(pair, files, local, age)
     rows = _records(data[pair[1]], pair[1], 200000)
-    width = 9 if kind == "st" else 4
-    check(all(len(row) == width for row in rows), f"{pair[1]} 仅支持 {width} 列候选布局")
+    if kind == "st":
+        width = len(rows[0])
+        check(width in (9, 13) and all(len(row) == width for row in rows),
+              f"{pair[1]} 仅支持 9 列或 13 列（PSASP 7.x）候选布局")
+    else:
+        width = 4
+        check(all(len(row) == width for row in rows), f"{pair[1]} 仅支持 {width} 列候选布局")
     out = dict(ok=True, kind=kind, source="psasp-existing-files", runtime_verified=False,
                status="structure-only", exported=False, files=files, snapshot=snap,
                text_formats={name: textcodec.describe(blob) for name, blob in data.items()},
@@ -184,12 +345,37 @@ def inspect(folder: Path, dest: Path, options: dict) -> dict:
         return out
     check(type(options.get("success_code")) is int and options["success_code"] == flag,
           "须明确指定本机已核实的成功码，且与 CAL 首行完全匹配")
+    from .reporting import latex
+
+    tex_blocks: list[str] = []
     if kind == "st":
         check(not {"min_damping_ratio", "eigenvalue_unit"} & options.keys(),
               "暂态记录不能指定特征值参数")
+        low_v_th = number(options.get("low_voltage_threshold_pu", 0.80))
+        check(0.1 <= low_v_th <= 1.2, "low_voltage_threshold_pu 须在 0.1 至 1.2 之间")
         out["st_status_raw"] = cal[4]
-        records = list(_transient(rows))
+        records = list(_transient(rows, width))
+        metrics = _transient_metrics(records, width, low_v_th)
+        out["transient_metrics"] = metrics
+        stcrit = _read_stcrit(Path(folder))
+        if stcrit is not None:
+            out["stcrit_summary"] = stcrit
+        tex_rows = [
+            ["仿真时长 / s", f"{metrics['t_start_s']}–{metrics['t_end_s']}"],
+            ["最大相对功角差 / °", f"{metrics['max_angle_deg']:.3f}（t={metrics['t_max_angle_s']} s，机组 {'-'.join(metrics['max_angle_pair'])}）"],
+            ["功角超 180°", "是" if metrics["angle_exceeded_180"] else "否"],
+            ["最低母线电压 / p.u.", f"{metrics['min_voltage_pu']:.4f}（t={metrics['t_min_voltage_s']} s，母线 {metrics['min_voltage_bus']}）"],
+            [f"低于 {low_v_th:g} p.u. 持续时长 / s", f"{metrics['low_voltage_duration_s']:.4f}"],
+            ["最低转速 / p.u.", f"{metrics['min_speed_pu']:.5f}（最大频偏 {metrics['max_freq_dev_hz']:.3f} Hz）"],
+        ]
+        if metrics["max_voltage_pu"] is not None:
+            tex_rows.insert(4, ["最高母线电压 / p.u.", f"{metrics['max_voltage_pu']:.4f}（t={metrics['t_max_voltage_s']} s，母线 {metrics['max_voltage_bus']}）"])
+        tex_blocks.append(latex.booktabs_table(
+            ["暂态稳定指标", "统计结果"], tex_rows,
+            caption="暂态稳定曲线极值与安全指标统计", label="tab:transient_metrics", colspec="ll",
+        ))
     else:
+        check("low_voltage_threshold_pu" not in options, "小干扰记录不能指定暂态电压阈值参数")
         check(options.get("eigenvalue_unit") == "1/s", "请确认连续时间特征值单位为 1/s，虚部为 rad/s")
         threshold = number(options.get("min_damping_ratio", 0.05))
         check(0 <= threshold <= 1, "阻尼比阈值须在 0 至 1 之间")
@@ -198,6 +384,18 @@ def inspect(folder: Path, dest: Path, options: dict) -> dict:
         for field in ("positive_real", "low_damping"):
             modes = [r["mode"] for r in records if r[field]]
             out[field] = dict(count=len(modes), first_modes=modes[:20])
+        ssm = _small_signal_metrics(records, threshold)
+        out["small_signal_metrics"] = ssm
+        if ssm["critical_modes"]:
+            tex_blocks.append(latex.booktabs_table(
+                ["模态", "实部/(1/s)", "虚部/(rad/s)", "频率/Hz", "阻尼比/%", "频段", "判别"],
+                [[m["mode"], f"{m['real_per_s']:.4f}", f"{m['imag_rad_per_s']:.4f}",
+                  f"{m['oscillation_hz']:.3f}", f"{m['damping_ratio_pct']:.2f}", m["band"], m["status"]]
+                 for m in ssm["critical_modes"]],
+                caption="小干扰稳定关键模态特征值与阻尼比分析", label="tab:sst_modes",
+                colspec="crrrrlc",
+                note=f"弱阻尼判定阈值取 {ssm['threshold_pct']:.2f}%。",
+            ))
     dest = Path(dest)
     check(dest.is_dir() and not dest.is_symlink() and dest.resolve() != Path(folder).resolve(),
           "请使用独立的输出目录")
@@ -206,5 +404,9 @@ def inspect(folder: Path, dest: Path, options: dict) -> dict:
         writer = csv.writer(f)
         writer.writerow(records[0])
         writer.writerows([cell(x) for x in row.values()] for row in records)
-    out.update(exported=True, status="confirmed-layout", csv=filename)
+    tex_name = None
+    if tex_blocks:
+        tex_name = "dynamics_booktabs.tex"
+        latex.write_tex_bundle(tex_blocks, dest / tex_name, title="PSASP 动态稳定分析三线表")
+    out.update(exported=True, status="confirmed-layout", csv=filename, latex_file=tex_name)
     return out

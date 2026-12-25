@@ -167,14 +167,18 @@ def _input_hash(files):
     return fingerprint({k: v["sha256"] for k, v in files.items() if k in INPUTS})
 
 
-def _header(data):
+def _header(data, *, allow_dc: bool = False):
     header = _rows(data, "LF.L0")
     check(len(header) >= 2 and len(header[0]) >= 3 and len(header[1]) >= 4,
           "LF.L0 未匹配两行式数量与参数卡")
     counts = [_int(x) for x in header[0][:3]]
     check(counts[0] > 0 and min(counts) >= 0, "LF.L0 设备数量错误")
+    dc_count = 0
     if len(header[0]) > 3 and header[0][3]:
-        check(_int(header[0][3]) == 0, "LF.L0 包含直流设备，普通交流适配不支持")
+        dc_count = _int(header[0][3])
+        check(dc_count >= 0, "LF.L0 直流设备数量错误")
+        if not allow_dc:
+            check(dc_count == 0, "LF.L0 包含直流设备，普通交流适配不支持")
     base, tol = number(header[1][0]), number(header[1][3])
     check(0 < base <= 1e6 and 0 < tol < 1, "LF.L0 基准容量或精度错误")
     name, no = None, None
@@ -185,7 +189,8 @@ def _header(data):
         if len(tail) == 2 and re.fullmatch(r"-?\d+", tail[0]):
             no, name = _int(tail[0]), tail[1].strip("'\" ")
     return dict(case_name=name, case_no=no, base_mva=base, tolerance_pu=tol,
-                bus_count=counts[0], line_count=counts[1], transformer_count=counts[2])
+                bus_count=counts[0], line_count=counts[1], transformer_count=counts[2],
+                dc_count=dc_count)
 
 
 def _key(row, col, field):
@@ -195,11 +200,14 @@ def _key(row, col, field):
     return i, j, circuit
 
 
-def _topology(data, info):
+def _topology(data, info, *, allow_dc: bool = False):
     nodes, elements = {}, {}
     for n, r in enumerate(_rows(data, "LF.L1"), 1):
         check(len(r) >= 2 and bool(r[0]), f"LF.L1 第 {n} 行缺名称或基准电压")
         base = number(r[1])
+        # PSASP 7.x keeps deleted bus slots as 'NULL*' with Vbase == 0.0 in some projects (e.g. TESTPRO).
+        if allow_dc and base == 0.0 and r[0].upper().startswith("NULL"):
+            continue
         check(base > 0, f"LF.L1 第 {n} 行基准电压非法")
         nodes[n] = r[0], base
     check(len(nodes) == info["bus_count"], "LF.L1 母线数量与 LF.L0 不符")
@@ -283,23 +291,24 @@ def _solver_clock(rows):
     return None
 
 
-def _diagnose(data, files, max_age_h=168, *, age_as_warning=False):
+def _diagnose(data, files, max_age_h=168, *, age_as_warning=False, allow_dc: bool = False):
     problems, notes = [], []
     output = dict(files=files, issues=problems, warnings=notes, input_hash=_input_hash(files),
-                  profile="lf-ac-csv-candidate", trace=[], case={}, ready_to_run=False)
+                  profile="lf-acdc-csv-candidate" if allow_dc else "lf-ac-csv-candidate",
+                  trace=[], case={}, ready_to_run=False)
     for k in ("LF.L0", "LF.L1"):
         if not data.get(k):
             problems.append("缺少输入 " + k)
-    if any(_has_text(data.get(k)) for k in NON_AC & INPUTS):
+    if not allow_dc and any(_has_text(data.get(k)) for k in NON_AC & INPUTS):
         problems.append("发现直流或多端设备输入卡，仅支持纯交流适配")
     if not problems:
         try:
-            case = output["case"] = _header(data)
-            _topology(data, case)
+            case = output["case"] = _header(data, allow_dc=allow_dc)
+            _topology(data, case, allow_dc=allow_dc)
             output["ready_to_run"] = True
         except (ValueError, IndexError) as exc:
             problems.append(f"输入结构 {exc}")
-    if any(_has_text(data.get(k)) for k in NON_AC & RESULTS):
+    if not allow_dc and any(_has_text(data.get(k)) for k in NON_AC & RESULTS):
         problems.append("发现直流或多端设备结果卡")
     required = ["LF.CAL", "LF.LP1"]
     case = output["case"]
@@ -307,6 +316,9 @@ def _diagnose(data, files, max_age_h=168, *, age_as_warning=False):
         required.append("LF.LP2")
     if case.get("transformer_count"):
         required.append("LF.LP3")
+    if allow_dc and case.get("dc_count"):
+        if not (_has_text(data.get("LF.NP4")) or _has_text(data.get("LF.LP4"))):
+            problems.append("缺失或空白直流结果 LF.NP4 / LF.LP4")
     for k in required:
         if not _has_text(data.get(k)):
             problems.append("缺失或空白结果 " + k)
@@ -374,42 +386,49 @@ def _diagnose(data, files, max_age_h=168, *, age_as_warning=False):
     return output
 
 
-def inspect_temp(folder: Path, max_age_hours=168) -> dict:
+def inspect_temp(folder: Path, max_age_hours=168, *, allow_dc: bool = False) -> dict:
     """Only age since archival is advisory. Mixed or future-dated cards still fail."""
     age = number(max_age_hours)
     check(0 < age <= 876000, "归档时效范围无效")
     try:
         data, files = _snapshot(folder)
-        report = _diagnose(data, files, age, age_as_warning=True)
+        report = _diagnose(data, files, age, age_as_warning=True, allow_dc=allow_dc)
         if report["ready_to_run"]:
             # Inspect each result family independently. A broken voltage
             # card must not hide a complete set of zero branch flows.
-            nodes, elements = _topology(data, report["case"])
+            nodes, elements = _topology(data, report["case"], allow_dc=allow_dc)
             indexed = {str(n): dict(pg=None, qg=None, pd=None, qd=None) for n in nodes}
-            for reader, args in ((_voltage_rows, (nodes,)), (_branch_rows, (elements,)),
+            for reader, args in ((_voltage_rows, (nodes, allow_dc)), (_branch_rows, (elements,)),
                                  (_source_rows, (indexed, 1))):
                 try:
                     reader(data, *args)
                 except (ValueError, IndexError) as exc:
                     report["issues"].append(f"结果结构 {exc}")
+            if allow_dc and report["case"].get("dc_count"):
+                try:
+                    _dc_rows(data, report["case"]["base_mva"], report["case"]["dc_count"], nodes)
+                except (ValueError, IndexError) as exc:
+                    report["issues"].append(f"直流结果结构 {exc}")
         report["ok"] = not report["issues"]
         return report
     except (ValueError, OSError, IndexError) as exc:
         return dict(ok=False, ready_to_run=False, issues=[str(exc)], warnings=[], files={})
 
 
-def _parse_rows(data, case, *, power_tokens=None):
-    nodes, elements = _topology(data, case)
-    voltages = _voltage_rows(data, nodes)
+def _parse_rows(data, case, *, power_tokens=None, allow_dc: bool = False):
+    nodes, elements = _topology(data, case, allow_dc=allow_dc)
+    voltages = _voltage_rows(data, nodes, allow_dc)
     lines = _branch_rows(data, elements, power_tokens=power_tokens)
     return nodes, voltages, lines
 
 
-def _voltage_rows(data, nodes):
+def _voltage_rows(data, nodes, allow_dc: bool = False):
     voltages = {}
     for index, row in enumerate(_rows(data, "LF.LP1")):
         # 部分原生版本把创建时间写作首条 0 号说明记录，正常母线仍从 1 开始。
         if index == 0 and row[0] == "0" and len(row) >= 2 and not any(row[2:]):
+            if allow_dc and not row[1].strip():
+                continue
             stamp = re.fullmatch(r"LF Result File Created on (\d{8}) at (\d\d:\d\d:\d\d)", row[1])
             if stamp:
                 try:
@@ -427,6 +446,82 @@ def _voltage_rows(data, nodes):
         check(voltages[n][0] > 0, "LF.LP1 电压为零或为负，请核对作业、停运状态和结果时间")
     check(nodes.keys() == voltages.keys(), "LF.LP1 与输入的母线集合不一致")
     return voltages
+
+
+def _dc_rows(data, base_mva: float, expected_count: int, nodes: dict) -> list[dict]:
+    """Decode PSASP 7.x LF.NP4 58-field HVDC result records (verified against AppInOutFile.xml & TESTPRO)."""
+    if expected_count <= 0:
+        return []
+    check(_has_text(data.get("LF.NP4")), "直流工况缺少 LF.NP4 结果卡")
+    tokens: list[str] = []
+    for row in _rows(data, "LF.NP4"):
+        cleaned = list(row)
+        while cleaned and cleaned[-1] == "":
+            cleaned.pop()
+        tokens.extend(cleaned)
+    field_count = 58
+    check(len(tokens) >= expected_count * field_count and len(tokens) % field_count == 0,
+          f"LF.NP4 字段总数 {len(tokens)} 与预期直流回线数 {expected_count}（每回 {field_count} 字段）不符")
+    dc_list = []
+    for rec_idx in range(len(tokens) // field_count):
+        rec = tokens[rec_idx * field_count:(rec_idx + 1) * field_count]
+        i_bus, j_bus, circuit = _int(rec[0]), _int(rec[1]), _int(rec[2])
+        check(i_bus in nodes and j_bus in nodes, f"LF.NP4 第 {rec_idx + 1} 回引用未知交流母线 ({i_bus}, {j_bus})")
+        dc_name = rec[4].strip("'\" ") or f"DC{i_bus}_{j_bus}_{circuit}"
+        op_mode = _int(rec[5])
+        id1_pu, id2_pu, vac_i, vac_j = (number(rec[k]) for k in (6, 7, 8, 9))
+        pd1_i, qd1_i, vd1_i_pu, tk1_i, alpha1_deg = (number(rec[k]) for k in (10, 11, 12, 13, 14))
+        pd1_j, qd1_j, vd1_j_pu, tk1_j = (number(rec[k]) for k in (16, 17, 18, 19))
+        pd2_i, qd2_i, vd2_i_pu, tk2_i, alpha2_deg = (number(rec[k]) for k in (21, 22, 23, 24, 25))
+        pd2_j, qd2_j, vd2_j_pu, tk2_j = (number(rec[k]) for k in (27, 28, 29, 30))
+        vbi_kv, vbj_kv, vdb_kv, idb_ka = (number(rec[k]) for k in (32, 33, 34, 35))
+        p1_i_mw, q1_i_mvar = pd1_i * base_mva, qd1_i * base_mva
+        p1_j_mw, q1_j_mvar = pd1_j * base_mva, qd1_j * base_mva
+        p2_i_mw, q2_i_mvar = pd2_i * base_mva, qd2_i * base_mva
+        p2_j_mw, q2_j_mvar = pd2_j * base_mva, qd2_j * base_mva
+        p_i_mw = p1_i_mw + p2_i_mw
+        p_j_mw = p1_j_mw + p2_j_mw
+        loss_mw = -(p_i_mw + p_j_mw)
+        check(loss_mw >= -0.05, f"直流线路 {dc_name} 有功损耗为负 ({loss_mw:.4f} MW)")
+        dc_list.append(dict(
+            id=dc_name,
+            i=str(i_bus),
+            j=str(j_bus),
+            circuit=circuit,
+            op_mode=op_mode,
+            vbase_ac_i_kv=vbi_kv,
+            vbase_ac_j_kv=vbj_kv,
+            vbase_dc_kv=vdb_kv,
+            ibase_dc_ka=idb_ka,
+            vac_i_pu=vac_i,
+            vac_j_pu=vac_j,
+            id1_ka=round(id1_pu * idb_ka, 6),
+            id2_ka=round(id2_pu * idb_ka, 6),
+            vd1_i_kv=round(vd1_i_pu * vdb_kv, 4),
+            vd1_j_kv=round(vd1_j_pu * vdb_kv, 4),
+            vd2_i_kv=round(vd2_i_pu * vdb_kv, 4),
+            vd2_j_kv=round(vd2_j_pu * vdb_kv, 4),
+            alpha1_deg=alpha1_deg,
+            alpha2_deg=alpha2_deg,
+            tap1_i=tk1_i,
+            tap1_j=tk1_j,
+            tap2_i=tk2_i,
+            tap2_j=tk2_j,
+            p1_i_mw=round(p1_i_mw, 4),
+            q1_i_mvar=round(q1_i_mvar, 4),
+            p1_j_mw=round(p1_j_mw, 4),
+            q1_j_mvar=round(q1_j_mvar, 4),
+            p2_i_mw=round(p2_i_mw, 4),
+            q2_i_mvar=round(q2_i_mvar, 4),
+            p2_j_mw=round(p2_j_mw, 4),
+            q2_j_mvar=round(q2_j_mvar, 4),
+            p_i_mw=round(p_i_mw, 4),
+            q_i_mvar=round(q1_i_mvar + q2_i_mvar, 4),
+            p_j_mw=round(p_j_mw, 4),
+            q_j_mvar=round(q1_j_mvar + q2_j_mvar, 4),
+            loss_mw=round(max(0.0, loss_mw), 4),
+        ))
+    return dc_list
 
 
 def _branch_rows(data, elements, *, power_tokens=None):
@@ -459,7 +554,7 @@ def _branch_rows(data, elements, *, power_tokens=None):
 def _check_profile(p):
     check(isinstance(p, dict), "需要提供适配配置 JSON")
     allowed = {"voltage", "angle", "power", "j_end", "base_mva", "title", "expected_case",
-               "expected_input_hash", "max_age_hours", "vmin", "vmax", "require_trace"}
+               "expected_input_hash", "max_age_hours", "vmin", "vmax", "require_trace", "allow_dc"}
     check(all(isinstance(key, str) for key in p), "配置键需为字符串")
     check(not set(p) - allowed, f"未知适配字段 {sorted(set(p) - allowed)}")
     for k, options in (("voltage", ("pu", "kV")), ("angle", ("deg", "rad")),
@@ -469,6 +564,7 @@ def _check_profile(p):
     check(0 < number(p.get("vmin", 0.9)) < number(p.get("vmax", 1.1)) < 3, "电压限值错误")
     check(0 < number(p.get("max_age_hours", 168)) <= 876000, "归档时效范围无效")
     check(isinstance(p.get("require_trace", False), bool), "require_trace 必须为布尔值")
+    check(isinstance(p.get("allow_dc", False), bool), "allow_dc 必须为布尔值")
     for k in ("expected_case", "title"):
         if k in p:
             check(isinstance(p[k], str) and p[k].strip() and p[k].isprintable(),
@@ -552,12 +648,14 @@ def read_result(folder: Path, profile: dict) -> dict:
 
 
 def _read_result(data, files, profile):
-    state = _diagnose(data, files, number(profile.get("max_age_hours", 168)))
+    allow_dc = bool(profile.get("allow_dc", False))
+    state = _diagnose(data, files, number(profile.get("max_age_hours", 168)), allow_dc=allow_dc)
     check(state["ok"], " | ".join(state["issues"]))
     case = state["case"]
     _identity(case, files, profile)
     power_tokens = []
-    nodes, voltages, lines = _parse_rows(data, case, power_tokens=power_tokens)
+    nodes, voltages, lines = _parse_rows(data, case, power_tokens=power_tokens, allow_dc=allow_dc)
+    dc_lines = _dc_rows(data, case["base_mva"], case.get("dc_count", 0), nodes) if allow_dc else []
     notes, trace = state["warnings"], state["trace"]
     check(trace or not profile.get("require_trace"), "要求迭代记录，但无法核验 LFCAL.LIS 或 LFREPORT.LIS")
     if "expected_case" not in profile and "expected_input_hash" not in profile:
@@ -606,24 +704,31 @@ def _read_result(data, files, profile):
     if shunts:
         notes.append(f"{len(shunts)} 条同母线并联支路另列在 shunts，不参与跨节点统计")
     real = [b["vm"] for b in buses if not b["virtual"]]
+    dc_loss = math.fsum(dc["loss_mw"] for dc in dc_lines) if dc_lines else None
     summary = dict(loss_mw=math.fsum(e["loss"] for e in edges),
                    shunt_mw=math.fsum(e["loss"] for e in shunts) if shunts else None,
                    min_vm=min(real), max_vm=max(real), residual_mw=None,
                    iterations=trace[-1]["iteration"] if trace else None,
                    max_mismatch_pu=trace[-1]["mismatch_pu"] if trace else None)
-    return dict(source="psasp-import", converged=True, base_mva=case["base_mva"],
-                title=profile.get("title") or case["case_name"] or "PSASP 交流潮流",
-                input_hash=state["input_hash"], buses=buses, branches=edges, shunts=shunts,
-                summary=summary, warnings=notes, trace=trace, q_limits=[],
-                evidence=dict(profile=profile, case=case, files=files,
-                              solver_local_time=state.get("solver_local_time")))
+    if dc_loss is not None:
+        summary["dc_loss_mw"] = round(dc_loss, 4)
+    out = dict(source="psasp-import", converged=True, base_mva=case["base_mva"],
+               title=profile.get("title") or case["case_name"] or ("PSASP 交直流潮流" if dc_lines else "PSASP 交流潮流"),
+               input_hash=state["input_hash"], buses=buses, branches=edges, shunts=shunts,
+               summary=summary, warnings=notes, trace=trace, q_limits=[],
+               evidence=dict(profile=profile, case=case, files=files,
+                             solver_local_time=state.get("solver_local_time")))
+    if dc_lines:
+        out["dc_lines"] = dc_lines
+    return out
 
 
-def _source(folder):
+def _source(folder, *, allow_dc: bool = False):
     data, files = _snapshot(folder, only_inputs=True)
-    check(not any(_has_text(data.get(k)) for k in NON_AC), "暂不支持直流卡")
-    case = _header(data)
-    _topology(data, case)
+    if not allow_dc:
+        check(not any(_has_text(data.get(k)) for k in NON_AC), "暂不支持直流卡")
+    case = _header(data, allow_dc=allow_dc)
+    _topology(data, case, allow_dc=allow_dc)
     return data, files, case
 
 
@@ -745,8 +850,9 @@ def _check_run_reports(data, files, out, err):
 def _execute(folder, dest, profile, timeout, expected_hash):
     """Launch the configured solver without a shell or pre-existing results."""
     check(type(timeout) is int and 1 <= timeout <= 1800, "timeout 必须在 1 至 1800 秒之间")
+    allow_dc = bool(profile.get("allow_dc", False)) if profile is not None else False
     exe = _executable()
-    cards, files, case = _source(folder)
+    cards, files, case = _source(folder, allow_dc=allow_dc)
     if profile is None:
         check(_input_hash(files) == expected_hash, "输入指纹已变化")
     else:
@@ -772,7 +878,7 @@ def _execute(folder, dest, profile, timeout, expected_hash):
             log["exit_hex"] = f"0x{proc.returncode & 0xFFFFFFFF:08X}"
             check(proc.returncode == 0, f"原生程序返回 {proc.returncode}，请核查工作目录日志")
             data, current = _snapshot(work)
-            check(log["input_hash"] == _input_hash(current) == _input_hash(_source(folder)[1]),
+            check(log["input_hash"] == _input_hash(current) == _input_hash(_source(folder, allow_dc=allow_dc)[1]),
                   "运行中输入发生变化，结果不予采信")
             check(all(v["mtime_ns"] >= started_ns - 2_000_000_000
                       for k, v in current.items() if k in RESULTS and v["bytes"]),

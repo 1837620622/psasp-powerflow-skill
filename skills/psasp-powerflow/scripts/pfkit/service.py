@@ -172,6 +172,7 @@ def _detect(req):
 
 
 def _temp(req):
+    check(set(req.opt) <= {"max_age_hours", "allow_dc"}, "temp 只接受 max_age_hours 和 allow_dc")
     return summarize(native.inspect_temp(req.src, **req.opt))
 
 
@@ -333,13 +334,18 @@ def _audit(req):
 
 def _slg(req):
     from . import slg
-    check(set(req.opt) <= {"action", "lf_folder", "output", "beautify_options"},
-          "slg 只接受 action、lf_folder、output、beautify_options")
+    check(set(req.opt) <= {"action", "lf_folder", "output", "beautify_options", "target_spacing"},
+          "slg 只接受 action、lf_folder、output、beautify_options、target_spacing")
     action = req.opt.get("action", "inspect")
-    check(action in ("inspect", "beautify"), "slg action 须为 inspect 或 beautify")
+    check(action in ("inspect", "beautify", "positions"), "slg action 须为 inspect、beautify 或 positions")
     if action == "inspect":
         lf = req.service.resolve(req.opt["lf_folder"]) if req.opt.get("lf_folder") else None
         return slg.inspect_slg(req.src, lf_folder=lf)
+    if action == "positions":
+        pos = slg.extract_bus_positions(req.src, target_spacing=req.opt.get("target_spacing", 280.0))
+        out_path = req.dest / "nad_positions.json"
+        save(out_path, pos)
+        return dict(pos, positions_file=out_path.name)
     out_name = req.opt.get("output") or (req.src.stem + "_beautified.slg")
     check("/" not in out_name and "\\" not in out_name and ".." not in out_name and out_name.lower().endswith(".slg"),
           "output 须为单个 .slg 文件名")
@@ -356,8 +362,9 @@ def _balance(req):
 
 def _report(req):
     from .reporting.powerflow_report import build_powerflow_report
-    check(set(req.opt) <= {"title", "cases", "drawings", "v_limits", "load_limit_pct"},
-          "report 只接受 title、cases、drawings、v_limits、load_limit_pct")
+    check(set(req.opt) <= {"title", "cases", "drawings", "v_limits", "load_limit_pct",
+                           "comparison_mode", "n1_results", "drawing_dpi"},
+          "report 只接受 title、cases、drawings、v_limits、load_limit_pct、comparison_mode、n1_results、drawing_dpi")
     raw_cases = req.opt.get("cases")
     if raw_cases:
         check(isinstance(raw_cases, list) and all(isinstance(c, dict) and "run" in c for c in raw_cases),
@@ -371,12 +378,30 @@ def _report(req):
     for item in req.opt.get("drawings") or []:
         check(isinstance(item, dict) and "path" in item, "drawings 项须含 path")
         drawings.append(dict(path=req.service.resolve(item["path"]), caption=item.get("caption")))
+    n1_items = None
+    if req.opt.get("n1_results") is not None:
+        raw_n1 = req.opt["n1_results"]
+        check(isinstance(raw_n1, list), "n1_results 须为列表")
+        n1_items = []
+        for entry in raw_n1:
+            check(isinstance(entry, dict), "n1_results 每项须为字典")
+            if "run" in entry and entry["run"]:
+                n1_items.append(dict(
+                    outage=entry.get("outage") or entry.get("label") or Path(entry["run"]).name,
+                    converged=True,
+                    result=checked_result(req.service.resolve(entry["run"])),
+                ))
+            else:
+                n1_items.append(entry)
     return build_powerflow_report(
         cases, req.dest,
         title=req.opt.get("title") or "电力系统潮流计算分析报告",
         drawings=drawings,
         v_limits=req.opt.get("v_limits"),
         load_limit_pct=req.opt.get("load_limit_pct", 80.0),
+        comparison_mode=req.opt.get("comparison_mode", "auto"),
+        n1_results=n1_items,
+        drawing_dpi=req.opt.get("drawing_dpi", 300),
     )
 
 
@@ -399,7 +424,8 @@ def _xiidm(req):
     from . import xiidm
     check(req.src is not None and req.src.exists(), "请指定 PSASP 纯交流 LF 目录或电网模型文件")
     if req.src.is_dir() and any(p.name.upper() == "LF.L1" for p in req.src.iterdir()):
-        return xiidm.from_lf_folder(req.src, req.dest, req.opt)
+        slg_path = req.service.resolve(req.opt["slg"]) if req.opt.get("slg") else None
+        return xiidm.from_lf_folder(req.src, req.dest, req.opt, slg_path=slg_path)
     return xiidm.from_grid_model(req.src, req.dest, req.opt)
 
 

@@ -361,10 +361,10 @@ def server(root, *, profile=None, only=None):
         return svc.call("simulate", model, options={**(options or {}), "events": events})
 
     @tool(annotations=NEW)
-    def psasp_slg(path: str, action: Literal["inspect", "beautify"] = "inspect",
+    def psasp_slg(path: str, action: Literal["inspect", "beautify", "positions"] = "inspect",
                   lf_folder: str | None = None, output: str | None = None,
                   beautify_options: dict | None = None) -> dict[str, Any]:
-        """Parse, aesthetically audit or write a topology-preserving beautified copy of a PSASP 7.x .slg diagram."""
+        """Parse, audit, extract NAD bus coordinates or write a topology-preserving beautified copy of a PSASP 7.x .slg diagram."""
         opts: dict[str, Any] = {"action": action}
         if lf_folder is not None:
             opts["lf_folder"] = lf_folder
@@ -385,15 +385,21 @@ def server(root, *, profile=None, only=None):
     @tool(annotations=NEW)
     def psasp_report(run: str | None = None, title: str = "电力系统潮流计算分析报告",
                      cases: list[dict] | None = None, drawings: list[dict] | None = None,
-                     v_limits: dict | None = None, load_limit_pct: float = 80.0) -> dict[str, Any]:
-        """Generate academic three-line-table Word and Excel power-flow reports (native PNG figures only)."""
-        opts: dict[str, Any] = {"title": title, "load_limit_pct": load_limit_pct}
+                     v_limits: dict | None = None, load_limit_pct: float = 80.0,
+                     comparison_mode: Literal["auto", "compensation", "none"] = "auto",
+                     n1_results: list[dict] | None = None,
+                     drawing_dpi: Literal[150, 300, 600] = 300) -> dict[str, Any]:
+        """Generate GB/T 7713 academic Word, formula Excel and LaTeX booktabs reports (native PNG/EMF/SVG figures only)."""
+        opts: dict[str, Any] = {"title": title, "load_limit_pct": load_limit_pct,
+                                "comparison_mode": comparison_mode, "drawing_dpi": drawing_dpi}
         if cases is not None:
             opts["cases"] = cases
         if drawings is not None:
             opts["drawings"] = drawings
         if v_limits is not None:
             opts["v_limits"] = v_limits
+        if n1_results is not None:
+            opts["n1_results"] = n1_results
         return svc.call("report", run, options=opts)
 
     @tool(annotations=NEW)
@@ -416,9 +422,13 @@ def server(root, *, profile=None, only=None):
         return svc.call("cleanup", options={"dry_run": dry_run, "include_legacy_tmp": include_legacy_tmp})
 
     @tool(annotations=NEW)
-    def psasp_xiidm(path: str, mode: str | None = None) -> dict[str, Any]:
-        """Convert a pure-AC PSASP LF folder or grid model to IEC XIIDM 1.17 for headless PowSyBl studies and SVG export."""
-        opts: dict[str, Any] = {} if mode is None else {"mode": mode}
+    def psasp_xiidm(path: str, mode: str | None = None, slg: str | None = None) -> dict[str, Any]:
+        """Convert a pure-AC PSASP LF folder or grid model to IEC XIIDM 1.17 (optionally exporting .slg NAD bus coordinates)."""
+        opts: dict[str, Any] = {}
+        if mode is not None:
+            opts["mode"] = mode
+        if slg is not None:
+            opts["slg"] = slg
         return svc.call("xiidm", path, options=opts)
 
     @app.resource("psasp://guide/sop", mime_type="text/markdown")

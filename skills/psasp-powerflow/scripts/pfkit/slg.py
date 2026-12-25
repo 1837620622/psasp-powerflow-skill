@@ -526,3 +526,60 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
         after=after_audit,
         changes=changes,
     )
+
+
+def extract_bus_positions(source: Path | bytes, *, target_spacing: float = 280.0) -> dict:
+    """Read-only extraction of PSASP .slg bus geometry mapped to PowSyBl NAD fixed_positions."""
+    check(type(target_spacing) in (int, float) and 60.0 <= float(target_spacing) <= 2000.0,
+          "target_spacing 须在 60 至 2000 之间")
+    raw = source if isinstance(source, (bytes, bytearray)) else Path(source).read_bytes()
+    doc = parse_slg(bytes(raw))
+    buses = [el for el in doc["elements"] if el["kind"] == "bus"]
+    check(buses, "SLG 文件不包含任何母线坐标")
+    cx = sum(float(b["x"]) for b in buses) / len(buses)
+    cy = sum(float(b["y"]) for b in buses) / len(buses)
+
+    nn_dists: list[float] = []
+    for i, a in enumerate(buses):
+        best = None
+        for j, b in enumerate(buses):
+            if i == j:
+                continue
+            d = ((float(a["x"]) - float(b["x"])) ** 2 + (float(a["y"]) - float(b["y"])) ** 2) ** 0.5
+            if d > 1e-3 and (best is None or d < best):
+                best = d
+        if best is not None:
+            nn_dists.append(best)
+    nn_dists.sort()
+    ref_dist = nn_dists[len(nn_dists) // 2] if nn_dists else 100.0
+    scale = max(0.25, min(8.0, float(target_spacing) / max(ref_dist, 1.0)))
+
+    positions = []
+    seen_ids: set[str] = set()
+    for b in sorted(buses, key=lambda item: (item["num"], item["rid"])):
+        vl_id = f"VL{b['num']}"
+        if vl_id in seen_ids:
+            continue
+        seen_ids.add(vl_id)
+        nx = round((float(b["x"]) - cx) * scale, 2)
+        ny = round((float(b["y"]) - cy) * scale, 2)
+        positions.append(dict(
+            id=vl_id,
+            bus_no=int(b["num"]),
+            name=str(b["name"]),
+            raw_x=int(b["x"]),
+            raw_y=int(b["y"]),
+            x=nx,
+            y=ny,
+            legend_shift_x=90.0,
+            legend_shift_y=-35.0,
+            legend_connection_shift_x=0.0,
+            legend_connection_shift_y=0.0,
+        ))
+    return dict(
+        ok=True,
+        magic=doc["magic"],
+        bus_count=len(positions),
+        scale=round(scale, 4),
+        positions=positions,
+    )
