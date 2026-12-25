@@ -100,12 +100,32 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 核心能力（v2.8.2）
 
-| 能力模块 | 核心实现与验收标准 |
-| --- | --- |
-| **零 AI 原生出图** | 彻底移除 `diagrams.py` 及全部自绘 SVG 逻辑并设静态防回退测试。支持两条真实软件出图路线：① **PowSyBl 无头出图**：`style="psasp"` 对齐 PSASP 7.4.1 五档电压配色（500/220/110/35/10 kV），采用宋体 + Times New Roman 字体栈、白底圆角图例卡片、多象限防碰撞排布与三绕组变净距保护，经本机无头 Edge/Chrome 导出 300/600 DPI 白底 PNG 并逐读数、逐箭头自动核验；② **PSASP 界面导图**：原生导出 `EMF`/`BMP`/`PNG`/`DXF`，其中 `EMF` 经 Windows GDI+ 无损输出 150/300/600 DPI 白底 PNG。 |
-| **PSASP 7.4.1 适配** | `desktop.py` 新增只读 Qt 4.5 风险检测，默认跳过跨进程 MSAA 枚举（避免 `qtaccessiblewidgets4.dll` 触发 `0xc0000005`）；`WMLFRTMsg.exe` 默认附加 `-nw` 无弹窗参数；全链路支持交直流潮流（`allow_dc=true` 解析 `LF.L4`/`LF.NL4`/`LF.NP4`）；修正短路核心为 `mscnew.exe`（移出马达启动 `wmms.exe`）并依官方 `AppInOutFile.xml` 补全 `ST.SCC`/`ST.S14`/`ST.S11` 等输入卡；支持 13 列 `STANA.DAT` + `STCRIT.RES` 暂稳曲线指标与 `SST.EG1` 小干扰阻尼分析；支持原生 `.slg` 全字节无损往返、元件避让、多段折线共享拐点拉直与 Qt4 字号升级，拓扑连接 100% 守恒。 |
-| **全栈学术报告** | 输出国标 GB/T 7713 五号/小五号三线表 Word（消除 `-0.0000` 负零、两行“物理量/单位”表头、动态表号、宽表列宽归一化与表头/表注防拆页）、规范数字格式公式 Excel、以及 IEEE/SCI 可直接引用的 LaTeX `booktabs` 三线表（`.tex`）；内置双工况对比、调压/无功补偿前后对比、交直流独立表与 N-1 静态安全越限矩阵。 |
-| **零源码洁净交付** | 过程脚本统一收口至 `_psasp_tmp/<用途>/`；交付前经 `packagedelivery` 强拦截 `.py`/缓存/日志/本机隐私路径（含 `.docx`/`.xlsx`/`.svg` 内嵌扫描）并独立解压复验（放行 `.tex`、官方 `SC.TMP` 与安全纯文本原生 `.svg`）；授权链路绑定 `slg_positions_sha256` 防止授权后篡改坐标文件；收尾由 `cleanup` 递归清空临时残余。 |
+<table>
+<thead>
+<tr>
+<th width="19%">能力模块</th>
+<th width="81%">核心实现与验收标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>零 AI 原生出图</strong></td>
+<td>彻底移除 <code>diagrams.py</code> 及全部自绘 SVG 逻辑并设静态防回退测试。支持两条真实软件出图路线：① <strong>PowSyBl 无头出图</strong>：<code>style="psasp"</code> 对齐 PSASP 7.4.1 五档电压配色（500/220/110/35/10 kV），采用宋体 + Times New Roman 字体栈、白底圆角图例卡片、多象限防碰撞排布与三绕组变净距保护，经本机无头 Edge/Chrome 导出 300/600 DPI 白底 PNG 并逐读数、逐箭头自动核验；② <strong>PSASP 界面导图</strong>：原生导出 <code>EMF</code>/<code>BMP</code>/<code>PNG</code>/<code>DXF</code>，其中 <code>EMF</code> 经 Windows GDI+ 无损输出 150/300/600 DPI 白底 PNG。</td>
+</tr>
+<tr>
+<td><strong>PSASP 7.4.1 适配</strong></td>
+<td><code>desktop.py</code> 新增只读 Qt 4.5 风险检测，默认跳过跨进程 MSAA 枚举（避免 <code>qtaccessiblewidgets4.dll</code> 触发 <code>0xc0000005</code>）；<code>WMLFRTMsg.exe</code> 默认附加 <code>-nw</code> 无弹窗参数；全链路支持交直流潮流（<code>allow_dc=true</code> 解析 <code>LF.L4</code>/<code>LF.NL4</code>/<code>LF.NP4</code>）；修正短路核心为 <code>mscnew.exe</code>（移出马达启动 <code>wmms.exe</code>）并依官方 <code>AppInOutFile.xml</code> 补全 <code>ST.SCC</code>/<code>ST.S14</code>/<code>ST.S11</code> 等输入卡；支持 13 列 <code>STANA.DAT</code> + <code>STCRIT.RES</code> 暂稳曲线指标与 <code>SST.EG1</code> 小干扰阻尼分析；支持原生 <code>.slg</code> 全字节无损往返、元件避让、多段折线共享拐点拉直与 Qt4 字号升级，拓扑连接 100% 守恒。</td>
+</tr>
+<tr>
+<td><strong>全栈学术报告</strong></td>
+<td>输出国标 GB/T 7713 五号/小五号三线表 Word（消除 <code>-0.0000</code> 负零、两行“物理量/单位”表头、动态表号、宽表列宽归一化与表头/表注防拆页）、规范数字格式公式 Excel、以及 IEEE/SCI 可直接引用的 LaTeX <code>booktabs</code> 三线表（<code>.tex</code>）；内置双工况对比、调压/无功补偿前后对比、交直流独立表与 N-1 静态安全越限矩阵。</td>
+</tr>
+<tr>
+<td><strong>零源码洁净交付</strong></td>
+<td>过程脚本统一收口至 <code>_psasp_tmp/&lt;用途&gt;/</code>；交付前经 <code>packagedelivery</code> 强拦截 <code>.py</code>/缓存/日志/本机隐私路径（含 <code>.docx</code>/<code>.xlsx</code>/<code>.svg</code> 内嵌扫描）并独立解压复验（放行 <code>.tex</code>、官方 <code>SC.TMP</code> 与安全纯文本原生 <code>.svg</code>）；授权链路绑定 <code>slg_positions_sha256</code> 防止授权后篡改坐标文件；收尾由 <code>cleanup</code> 递归清空临时残余。</td>
+</tr>
+</tbody>
+</table>
 
 ```mermaid
 flowchart TB
