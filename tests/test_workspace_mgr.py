@@ -59,3 +59,27 @@ class WorkspaceMgrTests(unittest.TestCase):
         self.assertTrue(res["ok"] and res["delivery_verified"] and res["zero_python_verified"])
         self.assertEqual(res["checks"]["models_checked"], 1)
         self.assertFalse(any(p.endswith(".py") for p in res["included"]))
+
+    def test_cleanup_removes_readonly_files_and_delivery_verifies_lf_cards(self):
+        import os
+        import stat
+        # Read-only file inside _psasp_tmp must be unlocked and cleaned safely
+        saved = workspace_mgr.stage_script(self.root, "ro", "helper.py", b"print(1)\n")
+        ro_file = Path(saved["file"])
+        os.chmod(ro_file, stat.S_IREAD)
+        done = workspace_mgr.cleanup_workspace(self.root, dry_run=False)
+        self.assertTrue(done["ok"] and done["clean"], done)
+        self.assertFalse((self.root / "_psasp_tmp").exists())
+
+        # Zeroed/broken LF result card folder inside delivered project must be rejected
+        proj = self.root / "bad_proj"
+        tmp_dir = proj / "Temp"
+        tmp_dir.mkdir(parents=True)
+        (proj / "bad.psasp").write_text("[Project]\nname=bad\nversion=7.4104\n", encoding="gbk")
+        (tmp_dir / "LF.L1").write_text("1, 'A', 110, 1\n", encoding="gbk")
+        (tmp_dir / "LF.LP1").write_text("0, 0, 0\n", encoding="gbk")
+        with self.assertRaisesRegex(Problem, "潮流结果卡片校验未通过"):
+            workspace_mgr.package_delivery(
+                self.root, self.root / "out_bad",
+                dict(project_dir="bad_proj", archive_name="bad_lf.zip"),
+            )

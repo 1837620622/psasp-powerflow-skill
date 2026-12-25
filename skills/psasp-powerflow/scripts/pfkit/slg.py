@@ -28,6 +28,7 @@ _SPECS = (
 _KNOWN_COUNT_OFFSETS = frozenset({s[0] for s in _SPECS} | {3504})
 _WIRE_COUNT_OFFSET = 3504
 _FONT_SIZE_OFFSET = 3634 - 8  # <int32 size><int32 style><GBK font name>
+_VALID_FONTS = frozenset({"宋体", "黑体", "仿宋", "楷体", "微软雅黑", "Times New Roman", "Arial"})
 
 
 def _read_cstr(buf: bytes, start: int, maxlen: int = 64) -> str:
@@ -67,8 +68,23 @@ def _seg_hits_rect(p1: tuple[int, int], p2: tuple[int, int], r: tuple[float, flo
 def _decode_header_font(header: bytes) -> dict:
     size, style = struct.unpack_from("<ii", header, _FONT_SIZE_OFFSET)
     font_name = _read_cstr(header, _FONT_SIZE_OFFSET + 8, 32)
-    valid = (6 <= size <= 36 and font_name in {"宋体", "黑体", "仿宋", "楷体", "微软雅黑", "Times New Roman", "Arial"})
+    valid = (6 <= size <= 36 and font_name in _VALID_FONTS)
     return dict(size=size, style=style, name=font_name, editable=valid)
+
+
+def _decode_label_font(rec: bytearray, text_offset: int) -> dict:
+    """Decode per-label Qt4 QFont fields stored at [text_offset - 91 .. text_offset - 19]."""
+    if text_offset < 91:
+        return dict(font_name="", font_size=None, font_weight=None, font_editable=False)
+    font_name = _read_cstr(rec, text_offset - 91, 64)
+    font_size, font_weight = struct.unpack_from("<ii", rec, text_offset - 27)
+    valid = (font_name in _VALID_FONTS and 6 <= font_size <= 36 and 1 <= font_weight <= 99)
+    return dict(
+        font_name=font_name,
+        font_size=font_size if valid else None,
+        font_weight=font_weight if valid else None,
+        font_editable=valid,
+    )
 
 
 def parse_slg(data: bytes) -> dict:
@@ -103,7 +119,8 @@ def parse_slg(data: bytes) -> dict:
                     txt = _read_cstr(rec, a, 64)
                     dx, dy = struct.unpack_from("<ii", rec, a + 78)
                     tx, ty = struct.unpack_from("<ii", rec, a + 113)
-                    labels.append(dict(index=j, offset=a, text=txt, dx=dx, dy=dy, tx=tx, ty=ty))
+                    lf = _decode_label_font(rec, a)
+                    labels.append(dict(index=j, offset=a, text=txt, dx=dx, dy=dy, tx=tx, ty=ty, **lf))
             name = labels[0]["text"] if labels and labels[0]["text"] else f"{kind}_{num}"
             entry = dict(kind=kind, rid=rid, num=num, seq=seq, name=name,
                          x=x, y=y, width=width, direction=direction,
@@ -146,6 +163,8 @@ def serialize_slg(doc: dict) -> bytes:
             a = lb["offset"]
             struct.pack_into("<ii", rec, a + 78, lb["dx"], lb["dy"])
             struct.pack_into("<ii", rec, a + 113, lb["tx"], lb["ty"])
+            if lb.get("font_editable") and lb.get("font_size") is not None:
+                struct.pack_into("<i", rec, a - 27, int(lb["font_size"]))
         chunks.append(bytes(rec))
     for w in doc["wires"]:
         head = bytearray(w["head"])
@@ -163,22 +182,21 @@ def _connectivity(doc: dict) -> set[tuple[int, int, int]]:
     return {(w["elem_id"], w["term"], w["bus_id"]) for w in doc["wires"]}
 
 
+def _label_font_pt(doc: dict, lb: dict) -> int:
+    if lb.get("font_editable") and lb.get("font_size"):
+        return int(lb["font_size"])
+    return doc["font"]["size"] if doc["font"]["editable"] else 10
+
+
 def _active_labels(doc: dict) -> list[tuple[dict, dict, tuple[float, float, float, float]]]:
-    font_pt = doc["font"]["size"] if doc["font"]["editable"] else 10
     active = []
     for el in doc["elements"]:
         for lb in el["labels"]:
-            # Skip empty or placeholder numeric zero labels that PSASP hides unless configured.
-            if not lb["text"] or (el["kind"] != "bus" and lb["index"] == 1 and lb["text"] == "0"):
+            txt = lb["text"]
+            # Skip empty labels and unused circuit-number placeholders ("0") on non-bus elements.
+            if not txt or (el["kind"] != "bus" and txt == "0"):
                 continue
-            # Keep primary bus name, voltage, and main device impedance/power tags.
-            if el["kind"] in ("acline", "transformer_2w") and lb["index"] not in (0, 2):
-                continue
-            if el["kind"] == "load" and lb["index"] not in (0, 2):
-                continue
-            if el["kind"] == "pcap" and lb["index"] not in (0, 2, 3):
-                continue
-            active.append((el, lb, _text_bbox(lb["tx"], lb["ty"], lb["text"], font_pt)))
+            active.append((el, lb, _text_bbox(lb["tx"], lb["ty"], txt, _label_font_pt(doc, lb))))
     return active
 
 
@@ -251,11 +269,27 @@ def _score(doc: dict) -> dict:
         issues.append(dict(code="tight_margin", severity="info",
                            message=f"图元过于贴近画布左上边界 (min_x={min_x}, min_y={min_y})"))
 
-    # 5. Small font size
-    if doc["font"]["editable"] and doc["font"]["size"] < 11:
+    # 5. Small font size (header default + per-label Qt4 QFont sizes)
+    elem_sizes = sorted(
+        lb["font_size"]
+        for el in doc["elements"]
+        for lb in el["labels"]
+        if lb.get("font_editable") and lb.get("font_size") and lb["text"]
+    )
+    elem_font_min = elem_sizes[0] if elem_sizes else None
+    elem_font_max = elem_sizes[-1] if elem_sizes else None
+    elem_font_median = elem_sizes[len(elem_sizes) // 2] if elem_sizes else None
+    small_header = doc["font"]["editable"] and doc["font"]["size"] < 11
+    small_elem = elem_font_median is not None and elem_font_median < 11
+    if small_header or small_elem:
         score -= 5
+        detail = []
+        if small_header:
+            detail.append(f"默认 {doc['font']['size']} pt")
+        if small_elem:
+            detail.append(f"元件标注中位 {elem_font_median} pt（范围 {elem_font_min}–{elem_font_max} pt）")
         issues.append(dict(code="small_font", severity="info",
-                           message=f"单线图默认字号为 {doc['font']['size']} pt，科研论文建议 11–12 pt"))
+                           message=f"单线图字号偏小（{'、'.join(detail)}），科研论文建议 11–12 pt"))
 
     # 6. Crowded element centers (< 36 px)
     crowded = 0
@@ -282,6 +316,8 @@ def _score(doc: dict) -> dict:
         labels_on_wire=on_wire,
         non_orthogonal_wires=slanted,
         crowded_elements=crowded,
+        element_font_min=elem_font_min,
+        element_font_max=elem_font_max,
         bounds=dict(min_x=min_x, min_y=min_y, max_x=max_x, max_y=max_y),
         counts=counts,
         issues=issues,
@@ -333,24 +369,39 @@ def _candidate_offsets(el: dict, lb: dict, font_pt: int) -> list[tuple[int, int]
     scale = max(font_pt, 8) / 10.0
     bw = len(lb["text"]) * (11.5 if any(ord(c) > 127 for c in lb["text"]) else 6.8) * scale
     bw = max(24, int(bw))
+    idx = lb["index"]
     base = [(lb["dx"], lb["dy"])]
     kind = el["kind"]
     if kind == "bus":
         hw = el["width"] // 2
-        if lb["index"] == 0:
-            base += [(-hw + 8, -22), (-hw - bw - 10, 5), (-hw + 8, 22), (-hw - 8, -22)]
+        if idx == 0:
+            base += [(-hw + 8, -22), (-hw - bw - 10, 5), (-hw + 8, 22), (-hw - 8, -22), (-hw + 8, -40)]
         else:
-            base += [(hw - bw - 8, -22), (hw + 10, 5), (hw - bw - 8, 22), (hw - bw - 8, -22)]
+            base += [(hw - bw - 8, -22), (hw + 10, 5), (hw - bw - 8, 22), (hw - bw - 8, -22), (hw - bw - 8, 40)]
     elif kind == "generator":
-        base += [(-bw // 2, -32), (-bw // 2, 26), (22, -6), (-bw - 22, -6), (-bw // 2, -46), (-bw // 2, 40)]
+        base += [(-bw // 2, -32), (-bw // 2, 26), (22, -6), (-bw - 22, -6), (-bw // 2, -48), (-bw // 2, 42)]
     elif kind == "load":
-        base += [(-bw // 2, 26), (18, 6), (-bw - 18, 6), (-bw // 2, 42)]
+        ring = [(-bw // 2, 26), (18, 6), (-bw - 18, 6), (-bw // 2, -24), (-bw // 2, 44), (22, 28)]
+        base += ring[idx % len(ring):] + ring[:idx % len(ring)]
     elif kind == "pcap":
-        base += [(-bw // 2, 26), (-bw // 2, 44), (20, 6), (-bw - 20, 6)]
+        ring = [(-bw // 2, 26), (-bw // 2, 44), (20, 6), (-bw - 20, 6), (20, 28), (-bw - 20, 28)]
+        base += ring[idx % len(ring):] + ring[:idx % len(ring)]
+    elif kind == "transformer_3w":
+        # Stagger 10 winding/flow label slots across distinct quadrants and two rings.
+        ring = [
+            (-bw - 36, -54), (36, -54), (56, -12), (56, 22), (-bw - 56, 22),
+            (-bw - 56, -12), (-bw // 2, -74), (-bw // 2, 54), (62, -42), (-bw - 62, 54),
+            (62, 56), (-bw - 62, -42), (0, -94), (0, 74),
+        ]
+        base += ring[idx % len(ring):] + ring[:idx % len(ring)]
     else:
-        # Line / Transformer
-        base += [(18, -8), (-bw - 18, -8), (-bw // 2, 22), (-bw // 2, -22),
-                 (22, 16), (-bw - 22, 16), (22, -22), (-bw - 22, -22)]
+        # AC line / 2W transformer: stagger name, circuit, I-end flow, J-end flow, and loss slots.
+        ring = [
+            (-bw // 2, -24), (20, -10), (-bw // 2, 24), (-bw - 20, -10),
+            (22, 20), (-bw - 22, 20), (22, -30), (-bw - 22, -30),
+            (-bw // 2, 44), (-bw // 2, -44), (26, 42), (-bw - 26, 42),
+        ]
+        base += ring[idx % len(ring):] + ring[:idx % len(ring)]
     return base
 
 
@@ -370,15 +421,27 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
     before_audit = _score(doc)
     changes = []
 
-    # 1. Optional font size upgrade (only if verified editable header font block)
+    # 1. Optional font size upgrade (header default + every editable per-label Qt4 QFont block)
     target_font = opts.get("font_size")
     if target_font is not None:
         check(type(target_font) is int and 9 <= target_font <= 16, "font_size 须为 9 至 16 的整数")
+        header_changed = False
         if doc["font"]["editable"] and doc["font"]["size"] != target_font:
-            old_pt = doc["font"]["size"]
             struct.pack_into("<i", doc["header"], _FONT_SIZE_OFFSET, target_font)
             doc["font"]["size"] = target_font
-            changes.append(f"字号从 {old_pt} pt 调整为 {target_font} pt")
+            header_changed = True
+        label_fonts_changed = 0
+        for el in doc["elements"]:
+            for lb in el["labels"]:
+                if lb.get("font_editable") and lb.get("font_size") != target_font:
+                    lb["font_size"] = target_font
+                    label_fonts_changed += 1
+        if header_changed and label_fonts_changed:
+            changes.append(f"同步调整头部及 {label_fonts_changed} 处元件标注字号为 {target_font} pt")
+        elif header_changed:
+            changes.append(f"调整头部默认字号为 {target_font} pt")
+        elif label_fonts_changed:
+            changes.append(f"同步调整 {label_fonts_changed} 处元件标注字号为 {target_font} pt")
 
     # 2. Optional micro-slant orthogonalization (snap <= tolerance px)
     tol = opts.get("snap_tolerance", 3)
@@ -407,12 +470,12 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
 
     # 3. Conflict-free label placement (zero overlap, zero wire hit)
     if opts.get("reposition_labels", True):
-        font_pt = doc["font"]["size"] if doc["font"]["editable"] else 10
         segs = _segments(doc)
         placed: list[tuple[float, float, float, float]] = []
         moved = 0
         active = _active_labels(doc)
         for el, lb, cur_box in active:
+            font_pt = _label_font_pt(doc, lb)
             cur_dx, cur_dy = lb["dx"], lb["dy"]
             def _penalty(box, dx, dy, base_dx=cur_dx, base_dy=cur_dy):
                 ov = sum(1 for pb in placed if _rect_overlap(box, pb, pad=1.0))

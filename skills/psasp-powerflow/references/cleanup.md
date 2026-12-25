@@ -1,6 +1,6 @@
 # 任务结束时的目录与清理规则
 
-## 托管临时目录与洁净交付（v2.6.0 推荐）
+## 托管临时目录与洁净交付（v2.6.1 推荐）
 
 - 所有新建的过程辅助脚本统一收口至工作区 `_psasp_tmp/<用途>/`，执行时自动隔离 `cwd` 与 `TEMP`/`TMP`/`TMPDIR`，正常退出、报错或超时立即清理子进程垃圾。
 - 正式给客户交付前必须使用 `packagedelivery`（MCP：`psasp_package_delivery`）按白名单打包，内置零泄露黑名单强拦截 `.py`/`.pyc`/`__pycache__`/`runs/`/`_psasp_tmp`/`临时文件`/`scratch-*`/`.log`/`support.zip`/本机隐私路径，并自动在独立临时目录解压复验 CRC、SHA-256、工程/SLG/图纸完整性。

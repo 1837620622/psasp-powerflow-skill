@@ -79,3 +79,51 @@ class AcademicReportTests(unittest.TestCase):
             self.assertEqual(out["embedded_native_drawings"], 1)
             for name in out["files"]:
                 self.assertTrue((Path(tmp) / "out" / name).is_file())
+            # Dual-case Word doc uses a single section-4 heading plus 4.1 / 4.2 subheadings
+            with zipfile.ZipFile(Path(tmp) / "out" / "潮流计算分析报告.docx") as z:
+                body = z.read("word/document.xml").decode("utf-8")
+                self.assertIn("四、各工况详细潮流结果", body)
+                self.assertIn("4.1 最大负荷", body)
+                self.assertIn("4.2 最小负荷", body)
+
+    def test_native_result_kv_fallback_virtual_star_shunts_and_gbt12325_bands(self):
+        # Simulate native.read_result() payload: kv omitted on bus 1, virtual 3W star node, shunt loss
+        res = dict(
+            source="psasp-import",
+            input_hash="deadbeef12345678",
+            converged=True,
+            buses=[
+                dict(id="1", name="H-110", base_kv=110.0, vm=1.06, deg=0.0, virtual=False, pg=103.0, qg=20.0, pd=0.0, qd=0.0),
+                dict(id="2", name="M-10", base_kv=10.0, kv=None, vm=1.06, deg=-1.0, virtual=False, pg=0.0, qg=0.0, pd=100.0, qd=20.0),
+                dict(id="-1", name="STAR", base_kv=None, kv=None, vm=1.20, deg=-0.5, virtual=True, pg=None, qg=None, pd=None, qd=None),
+            ],
+            branches=[
+                dict(id="L1_2_1", kind="line", i="1", j="2", circuit=1, pi=103.0, qi=20.0, pj=-101.0, qj=-19.0, loss=2.0, load_pct=50.0),
+            ],
+            shunts=[
+                dict(id="L2_2_1", kind="line", i="2", j="2", circuit=1, pi=1.0, qi=0.0, pj=0.0, qj=0.0, loss=1.0),
+            ],
+        )
+        bal = powerflow_report.audit_balance(res)
+        # 110kV uses ±5% (0.95..1.05) -> 1.06 violates; 10kV uses ±7% (0.93..1.07) -> 1.06 passes; virtual excluded
+        self.assertEqual(bal["bus_count"], 2)
+        self.assertEqual(bal["virtual_bus_count"], 1)
+        self.assertEqual(bal["shunt_count"], 1)
+        self.assertAlmostEqual(bal["shunt_loss_mw"], 1.0, places=4)
+        self.assertAlmostEqual(bal["balance_error_mw"], 0.0, places=4)
+        self.assertAlmostEqual(bal["voltage_pass_rate_pct"], 50.0, places=2)
+        self.assertEqual(len(bal["voltage_violations"]), 1)
+        self.assertEqual(bal["voltage_violations"][0]["name"], "H-110")
+        self.assertEqual(bal["voltage_violations"][0]["band"], [0.95, 1.05])
+        # Override 110kV band to ±7% -> both real buses pass
+        bal_ov = powerflow_report.audit_balance(res, v_limits={"110": [0.93, 1.07]})
+        self.assertTrue(bal_ov["ok"])
+        self.assertAlmostEqual(bal_ov["voltage_pass_rate_pct"], 100.0, places=2)
+        # Word report computes U/kV from base_kv * vm when kv is None
+        with tempfile.TemporaryDirectory() as tmp:
+            powerflow_report.build_powerflow_report([dict(label="单工况", result=res)], Path(tmp))
+            with zipfile.ZipFile(Path(tmp) / "潮流计算分析报告.docx") as z:
+                body = z.read("word/document.xml").decode("utf-8")
+                self.assertIn("116.600", body)  # 110.0 * 1.06
+                self.assertIn("10.600", body)   # 10.0 * 1.06
+                self.assertIn("（虚拟星点）", body)

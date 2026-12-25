@@ -10,15 +10,39 @@ from .word import Document
 
 
 def _default_voltage_band(kv_base: float, overrides: dict | None = None) -> tuple[float, float]:
-    """GB/T 12325-2008 / IEEE typical acceptable steady-state voltage bands (p.u.)."""
+    """GB/T 12325-2008 steady-state voltage deviation reference bands (p.u.).
+
+    - 35 kV and above: |delta+| + |delta-| <= 10%, symmetric engineering check uses ±5% (0.95–1.05).
+    - 20 kV and below (three-phase, e.g. 10 kV / 6 kV / 0.38 kV): ±7% (0.93–1.07).
+    - 0.22 kV single-phase: −10% to +7% (0.90–1.07).
+    Callers may override any voltage level (e.g. {"110": [0.93, 1.07]}) or {"default": [...]}.
+    """
     if overrides:
-        for key in (str(kv_base), str(int(kv_base)) if kv_base.is_integer() else ""):
-            if key and key in overrides:
+        keys = [str(kv_base)]
+        if kv_base.is_integer():
+            keys.append(str(int(kv_base)))
+        keys.append("default")
+        for key in keys:
+            if key in overrides:
                 lo, hi = overrides[key]
                 return float(lo), float(hi)
     if kv_base >= 35.0:
-        return 0.93, 1.07  # +/-7% (20kV/35kV/110kV/220kV/500kV nominal reference)
+        return 0.95, 1.05
+    if 0.0 < kv_base <= 0.3:
+        return 0.90, 1.07
     return 0.93, 1.07
+
+
+def _bus_kv(bus: dict) -> float | None:
+    """Return bus voltage in kV, computing base_kv * vm when `kv` is omitted."""
+    kv = bus.get("kv")
+    if isinstance(kv, (int, float)):
+        return float(kv)
+    base_kv = bus.get("base_kv")
+    vm = bus.get("vm")
+    if isinstance(base_kv, (int, float)) and isinstance(vm, (int, float)):
+        return round(float(base_kv) * float(vm), 4)
+    return None
 
 
 def _num(val, digits: int = 3) -> str:
@@ -33,7 +57,10 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
     check(type(load_limit_pct) in (int, float) and 0 < load_limit_pct <= 200, "load_limit_pct 须在 (0, 200] 内")
     buses = result.get("buses") or []
     branches = result.get("branches") or []
+    shunts = result.get("shunts") or []
     check(buses, "潮流结果缺少母线数据")
+    real_buses = [b for b in buses if not b.get("virtual")]
+    virtual_bus_count = len(buses) - len(real_buses)
 
     total_pg = sum(float(b.get("pg") or 0.0) for b in buses)
     total_qg = sum(float(b.get("qg") or 0.0) for b in buses)
@@ -67,26 +94,43 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
                 overloaded.append(rec)
     loading_rows.sort(key=lambda r: r["load_pct"], reverse=True)
 
-    # Active power closure: sum(Pg) - sum(Pd) - sum(branch_loss)
-    balance_err_mw = total_pg - total_pd - branch_loss_mw
-    loss_pct = (branch_loss_mw / total_pg * 100.0) if abs(total_pg) > 1e-9 else 0.0
+    shunt_loss_mw = 0.0
+    shunt_loss_mvar = 0.0
+    for sh in shunts:
+        pi, pj = sh.get("pi"), sh.get("pj")
+        qi, qj = sh.get("qi"), sh.get("qj")
+        sp = sh.get("loss")
+        if sp is None and pi is not None and pj is not None:
+            sp = float(pi) + float(pj)
+        if sp is not None:
+            shunt_loss_mw += float(sp)
+        if qi is not None and qj is not None:
+            shunt_loss_mvar += float(qi) + float(qj)
 
-    # Voltage profile & compliance
+    # Active power closure: sum(Pg) - sum(Pd) - sum(branch_loss) - sum(shunt_loss)
+    balance_err_mw = total_pg - total_pd - branch_loss_mw - shunt_loss_mw
+    total_loss_mw = branch_loss_mw + shunt_loss_mw
+    total_loss_mvar = branch_loss_mvar + shunt_loss_mvar
+    loss_pct = (total_loss_mw / total_pg * 100.0) if abs(total_pg) > 1e-9 else 0.0
+
+    # Voltage profile & compliance (exclude virtual 3-winding transformer star nodes)
     v_violations = []
     vm_list = []
-    for b in buses:
+    for b in real_buses:
         vm = b.get("vm")
         if vm is None:
             continue
         vm_f = float(vm)
-        kv_base = float(b.get("base_kv") or b.get("kv") or 0.0)
+        kv_base = float(b.get("base_kv") or 0.0)
+        if kv_base <= 0.0 and isinstance(b.get("kv"), (int, float)) and abs(vm_f) > 1e-9:
+            kv_base = float(b["kv"]) / vm_f
         lo, hi = _default_voltage_band(kv_base, v_limits)
         dev_pct = (vm_f - 1.0) * 100.0
         ok = lo <= vm_f <= hi
         vm_list.append((b, vm_f, dev_pct, ok, lo, hi))
         if not ok:
             v_violations.append(dict(
-                id=b.get("id"), name=b.get("name"), base_kv=kv_base,
+                id=b.get("id"), name=b.get("name"), base_kv=round(kv_base, 3),
                 vm=round(vm_f, 5), dev_pct=round(dev_pct, 3), band=[lo, hi],
             ))
     vm_max = max(vm_list, key=lambda x: x[1]) if vm_list else None
@@ -99,14 +143,19 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
         source=result.get("source"),
         input_hash=result.get("input_hash"),
         converged=result.get("converged"),
-        bus_count=len(buses),
+        bus_count=len(real_buses),
+        virtual_bus_count=virtual_bus_count,
         branch_count=len(branches),
+        shunt_count=len(shunts),
         total_pg_mw=round(total_pg, 4),
         total_qg_mvar=round(total_qg, 4),
         total_pd_mw=round(total_pd, 4),
         total_qd_mvar=round(total_qd, 4),
-        total_loss_mw=round(branch_loss_mw, 4),
-        total_loss_mvar=round(branch_loss_mvar, 4),
+        branch_loss_mw=round(branch_loss_mw, 4),
+        shunt_loss_mw=round(shunt_loss_mw, 4),
+        shunt_loss_mvar=round(shunt_loss_mvar, 4),
+        total_loss_mw=round(total_loss_mw, 4),
+        total_loss_mvar=round(total_loss_mvar, 4),
         loss_rate_pct=round(loss_pct, 3),
         balance_error_mw=round(balance_err_mw, 5),
         balance_ok=balance_ok,
@@ -117,7 +166,8 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
         top_loaded_branches=loading_rows[:10],
         overloaded_branches=overloaded,
         load_limit_pct=float(load_limit_pct),
-        note="有功闭合误差 = 总发电 − 总负荷 − 支路损耗；未计入未建模并联电导时可能存在小幅差额。",
+        voltage_standard="GB/T 12325-2008（35 kV 及以上 ±5%；20 kV 及以下三相 ±7%；0.22 kV 单相 −10%～+7%；支持 v_limits 覆盖）",
+        note="有功闭合误差 = 总发电 − 总负荷 − 支路损耗 − 并联支路损耗；三绕组虚拟星点不计入真实母线及电压合格率。",
     )
 
 
@@ -167,6 +217,7 @@ def build_powerflow_report(
     )
 
     doc.heading("三、母线电压水平与偏移评估", 1)
+    doc.paragraph("电压限值依据 GB/T 12325-2008（35 kV 及以上按对称 ±5% 校核，20 kV 及以下三相按 ±7% 校核，0.22 kV 单相按 −10%～+7% 校核；三绕组变压器虚拟星点不纳入统计，支持通过 v_limits 覆盖）。")
     doc.table(
         ["工况名称", "最高电压母线", "最高/p.u.", "最低电压母线", "最低/p.u.", "合格率/%", "越限母线数"],
         [[lbl,
@@ -177,13 +228,19 @@ def build_powerflow_report(
           _num(a["voltage_pass_rate_pct"], 2),
           len(a["voltage_violations"])]
          for lbl, _, a in audits],
-        caption="母线电压质量统计（GB/T 12325 参考限值）",
+        caption="母线电压质量统计（GB/T 12325-2008 参考限值）",
     )
 
-    for lbl, res, a in audits:
-        doc.heading(f"四、{lbl}详细潮流结果", 1 if len(audits) == 1 else 2)
+    if len(audits) == 1:
+        doc.heading("四、详细潮流结果", 1)
+    else:
+        doc.heading("四、各工况详细潮流结果", 1)
+    for idx, (lbl, res, a) in enumerate(audits, 1):
+        if len(audits) > 1:
+            doc.heading(f"4.{idx} {lbl}", 2)
         bus_rows = [
-            [b.get("name") or b.get("id"), _num(b.get("kv"), 3), _num(b.get("vm"), 4),
+            [(str(b.get("name") or b.get("id")) + ("（虚拟星点）" if b.get("virtual") else "")),
+             _num(_bus_kv(b), 3), _num(b.get("vm"), 4),
              _num(b.get("deg"), 2), _num(b.get("pg"), 3), _num(b.get("qg"), 3),
              _num(b.get("pd"), 3), _num(b.get("qd"), 3)]
             for b in (res.get("buses") or [])[:120]
@@ -211,27 +268,33 @@ def build_powerflow_report(
     doc_path = dest / "潮流计算分析报告.docx"
     doc.save(doc_path)
 
-    # Excel summary workbook with live SUM formulas on the balance sheet
+    # Excel summary workbook with live formulas on the balance sheet
     book = excel.new_book()
     bal_ws = book.create_sheet("功率平衡汇总")
-    bal_ws.append(["工况", "总发电 MW", "总负荷 MW", "网损 MW", "网损率 %", "平衡误差 MW",
-                   "电压合格率 %", "越限母线数", "重载支路数", "结论"])
+    bal_ws.append([
+        "工况", "总发电 MW", "总负荷 MW", "支路网损 MW", "并联损耗 MW", "网损率 %", "平衡误差 MW",
+        "总发电无功 Mvar", "总负荷无功 Mvar", "无功损耗 Mvar",
+        "电压合格率 %", "越限母线数", "重载支路数", "结论",
+    ])
     for r_idx, (lbl, _, a) in enumerate(audits, 2):
         bal_ws.append([
-            lbl, a["total_pg_mw"], a["total_pd_mw"], a["total_loss_mw"],
-            f"=IF(ABS(B{r_idx})>0.000001, D{r_idx}/B{r_idx}*100, 0)",
-            f"=B{r_idx}-C{r_idx}-D{r_idx}",
+            lbl, a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"], a["shunt_loss_mw"],
+            f"=IF(ABS(B{r_idx})>0.000001, (D{r_idx}+E{r_idx})/B{r_idx}*100, 0)",
+            f"=B{r_idx}-C{r_idx}-D{r_idx}-E{r_idx}",
+            a["total_qg_mvar"], a["total_qd_mvar"], a["total_loss_mvar"],
             a["voltage_pass_rate_pct"], len(a["voltage_violations"]), len(a["overloaded_branches"]),
             "通过" if a["ok"] else "需复核",
         ])
-    excel.finish(bal_ws, formula_columns=("E", "F"))
+    excel.finish(bal_ws, formula_columns=("F", "G"))
 
     for lbl, res, a in audits:
         safe = lbl[:20].replace("/", "_").replace("\\", "_")
+        bus_excel_rows = [dict(b, kv=_bus_kv(b)) for b in (res.get("buses") or [])]
         excel.sheet(book, f"{safe}_母线", [
             ("编号", "id"), ("名称", "name"), ("电压 pu", "vm"), ("电压 kV", "kv"),
-            ("相角 °", "deg"), ("Pg MW", "pg"), ("Qg Mvar", "qg"), ("Pd MW", "pd"), ("Qd Mvar", "qd"),
-        ], res.get("buses") or [])
+            ("相角 °", "deg"), ("虚拟星点", "virtual"),
+            ("Pg MW", "pg"), ("Qg Mvar", "qg"), ("Pd MW", "pd"), ("Qd Mvar", "qd"),
+        ], bus_excel_rows)
         excel.sheet(book, f"{safe}_支路", [
             ("支路", "id"), ("类型", "kind"), ("首端", "i"), ("末端", "j"), ("回路", "circuit"),
             ("Pi MW", "pi"), ("Qi Mvar", "qi"), ("Pj MW", "pj"), ("Qj Mvar", "qj"),

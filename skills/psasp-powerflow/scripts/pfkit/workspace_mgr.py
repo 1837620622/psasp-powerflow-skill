@@ -143,9 +143,16 @@ def _privacy_check(path: Path) -> None:
 def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[str], reports: list[str]) -> list[tuple[Path, str]]:
     entries: list[tuple[Path, str]] = []
     if project_dir:
+        from . import native
         proj = inside(root, project_dir)
         check(proj.is_dir(), "project_dir 必须是工作区内的目录")
         proj_name = proj.name
+        for l1 in sorted(proj.rglob("LF.L1")):
+            lf_dir = l1.parent
+            if (lf_dir / "LF.LP1").is_file() and not _is_blocked_rel(lf_dir.relative_to(proj).parts, True):
+                src_state = native.inspect_temp(lf_dir, max_age_hours=87600)
+                check(not src_state["issues"],
+                      f"待交付工程潮流结果卡片校验未通过：{lf_dir.relative_to(proj).as_posix()}（{'；'.join(src_state['issues'])}）")
         for item in sorted(proj.rglob("*")):
             rel = item.relative_to(proj)
             reason = _is_blocked_rel(rel.parts, item.is_dir())
@@ -178,20 +185,28 @@ def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[
         entries.append((src, f"03_计算结果与分析报告/{src.name}"))
 
     check(entries, "交付清单为空，请至少指定 project_dir、drawings 或 reports 中的一项")
-    # Ensure unique archive paths
-    arc_names = [a for _, a in entries]
-    check(len(arc_names) == len(set(arc_names)), "交付包内存在重名文件")
+    # Ensure unique archive paths with explicit duplicate report
+    seen_arc: set[str] = set()
+    dups: list[str] = []
+    for _, arc in entries:
+        if arc in seen_arc:
+            dups.append(arc)
+        seen_arc.add(arc)
+    check(not dups, f"交付包内存在重名文件：{', '.join(sorted(set(dups)))}")
     return entries
 
 
 def _verify_extracted(extract_dir: Path, expected_hashes: dict[str, str]) -> dict:
-    from . import deliver, slg
-    checks: dict = dict(crc_ok=True, sha256_ok=True, models_checked=0, slg_checked=0, drawings_checked=0, notes=[])
+    from . import deliver, native, slg
+    checks: dict = dict(
+        crc_ok=True, sha256_ok=True, models_checked=0, slg_checked=0,
+        lf_dirs_checked=0, lf_dirs=[], drawings_checked=0, notes=[],
+    )
     for arc_name, expected in expected_hashes.items():
         fp = extract_dir / arc_name
         check(fp.is_file() and digest(fp) == expected, f"解压核验失败：{arc_name}")
 
-    # Verify PSASP projects (.psasp + optional .slg)
+    # Verify PSASP projects (.psasp + optional .slg + solved LF card folders)
     for psasp_file in sorted(extract_dir.rglob("*.psasp")):
         text = psasp_file.read_text("gb18030", errors="replace")
         check("[Project]" in text, f"工程文件头异常：{psasp_file.name}")
@@ -205,6 +220,19 @@ def _verify_extracted(extract_dir: Path, expected_hashes: dict[str, str]) -> dic
             info = slg.inspect_slg(slg_file)
             check(info["roundtrip_exact"], f"SLG 结构异常：{slg_file.name}")
             checks["slg_checked"] += 1
+        for l1 in sorted(proj_root.rglob("LF.L1")):
+            lf_dir = l1.parent
+            if (lf_dir / "LF.LP1").is_file():
+                state = native.inspect_temp(lf_dir, max_age_hours=87600)
+                rel_lf = lf_dir.relative_to(extract_dir).as_posix()
+                # ZIP extraction resets file mtimes to extraction order (2-second precision),
+                # so ignore only mtime-ordering notices on extracted archives while still
+                # enforcing convergence, non-zero output and card-integrity checks.
+                real_issues = [msg for msg in state["issues"] if "早于最近输入" not in msg]
+                check(not real_issues,
+                      f"潮流结果卡片校验未通过：{rel_lf}（{'；'.join(real_issues)}）")
+                checks["lf_dirs_checked"] += 1
+                checks["lf_dirs"].append(dict(path=rel_lf, ok=True, warnings=len(state.get("warnings") or [])))
 
     # Verify native drawings (format signatures + non-empty)
     draw_root = extract_dir / "02_原生导出图纸"
@@ -272,6 +300,11 @@ def package_delivery(root: str | Path, dest: Path, options: dict) -> dict:
         included=sorted(expected_hashes),
         checks=checks,
     )
+
+
+def _remove_readonly(func, path, _exc):
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
 
 
 def _dir_size(path: Path) -> int:
@@ -349,9 +382,16 @@ def cleanup_workspace(root: str | Path, *, dry_run: bool = True, include_legacy_
             st = _physical(path)
             check(st is not None and not os.path.ismount(path), "拒绝跨挂载点清理")
             if stat.S_ISDIR(st.st_mode):
-                shutil.rmtree(path)
+                if sys.version_info >= (3, 12):
+                    shutil.rmtree(path, onexc=_remove_readonly)
+                else:
+                    shutil.rmtree(path, onerror=_remove_readonly)
             else:
-                path.unlink()
+                try:
+                    path.unlink()
+                except PermissionError:
+                    os.chmod(path, stat.S_IWRITE)
+                    path.unlink()
             removed.append(dict(path=rel, reason=reason, bytes=size, action="removed"))
             bytes_freed += size
         except (OSError, ValueError, RuntimeError) as exc:
