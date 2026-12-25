@@ -1,0 +1,9 @@
+{
+  "source": "powsybl-native",
+  "engine": "OpenLoadFlow",
+  "style": "psasp",
+  "network": "CN-5V-Ring (500/220/110/35/10.5 kV)",
+  "diagram_file": "grid5-psasp-matrix.svg",
+  "diagram_sha256": "6dfdc2808cc8b7d1d79d5f477456de70b28f2dae80b9ce77f54c0b762b07742a",
+  "verification_ok": true
+}

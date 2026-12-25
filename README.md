@@ -17,6 +17,66 @@ Windows · Linux　/　CLI · MCP · Python API
 
 面向科研论文、学位课题与电力工程分析，在 PSASP 中检查潮流收敛、批量运行工况、核对导出表并留存原生图纸。**严禁使用任何 AI 或 Python 自绘电网图与示意图**，所有正式图与预览图均由真实电力仿真软件原生导出。日常优先用 CLI，44 条 CLI 命令按次执行；显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别，已在 Windows 实机完成两套作业求解、工程复开、软件直接导图及高清 PNG 转存核验。详见[查看版本与软件范围](docs/compatibility.md)与[实机核对记录](docs/compatibility.md#已完成的实机核对)。
 
+## 实测效果画廊（100% 真实软件原生导出，零 AI 重绘）
+
+> 以下全部电网图与报告页面均由本机真实仿真引擎（**PSASP 7.4.1 `WMLFRTMsg.exe -nw`**、**OpenLoadFlow + PowSyBl**）与本技能原生生成并经逐读数、逐箭头自动核验，未做任何人工或 AI 重绘。
+
+<p align="center">
+  <a href="docs/media/grid5-psasp-matrix.svg"><img width="940" src="docs/media/grid5-psasp-matrix.svg" alt="五级电压中文环网（500/220/110/35/10.5 kV）原生多站单线图，采用 PSASP 7.4.1 原厂五档电压配色"></a>
+  <br>
+  <strong>五级电压中文环网全景原生单线图　·　500 / 220 / 110 / 35 / 10.5 kV</strong><br>
+  <sub>PSASP LF 卡 → <code>xiidm</code> → PowSyBl（<code>style="psasp"</code>）原生直出矢量 SVG　/　三绕组变三色绕组、双回联络线、无功电容与有功/无功双色潮流箭头</sub><br>
+  <sub><a href="docs/media/grid5-psasp-matrix.svg">查看 4K 无损原始 SVG</a>　·　<a href="docs/media/grid5-psasp-matrix.json">校验摘要与 SHA-256</a></sub>
+</p>
+
+<table>
+<tr>
+<td width="62%" align="center" valign="top">
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/ieee30-psasp-nad.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/ieee30-psasp-nad.png" alt="IEEE 30 节点复杂环网全网潮流分布图（PSASP 配色，300 DPI 无头直出）"></a>
+  <br>
+  <strong>IEEE 30 节点复杂环网全网潮流图（300 DPI）</strong><br>
+  <sub>PSASP 配色 + 多象限防碰撞白底图例卡片　/　零遮挡、零压线、零 <code>NaN</code></sub>
+</td>
+<td width="38%" align="center" valign="top">
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/cn-5v-ring-nad.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/cn-5v-ring-nad.png" alt="五级电压中文环网全网潮流分布图（500/220/110/35/10.5 kV，300 DPI）"></a>
+  <br>
+  <strong>五级电压中文环网全网潮流图（300 DPI）</strong><br>
+  <sub>500 kV 暗红 / 220 kV 紫红 / 110 kV 宝蓝 / 35 kV 青蓝 / 10.5 kV 深绿</sub>
+</td>
+</tr>
+<tr>
+<td align="center" valign="top">
+  <a href="docs/media/ieee30-s6-psasp.svg"><img src="docs/media/ieee30-s6-psasp.svg" alt="IEEE 30 节点 S6 枢纽变电站三电压等级（132/33/1 kV）原生矢量单线图"></a>
+  <br>
+  <strong>IEEE 30 枢纽站 S6 三电压等级原生单线图（矢量 SVG）</strong><br>
+  <sub>132 / 33 / 1 kV 跨压变与并联无功补偿　·　<a href="docs/media/ieee30-s6-psasp.svg">原图 SVG</a> · <a href="docs/media/ieee30-s6-psasp.json">校验摘要</a></sub>
+</td>
+<td align="center" valign="top">
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/ieee14-psasp-nad.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/ieee14-psasp-nad.png" alt="IEEE 14 节点标准系统全网潮流分布图（PSASP 配色，300 DPI）"></a>
+  <br>
+  <strong>IEEE 14 标准系统全网潮流图（PSASP 配色，300 DPI）</strong><br>
+  <sub>OpenLoadFlow 交流潮流原生直出　/　宋体 + Times New Roman 学术字体</sub>
+</td>
+</tr>
+</table>
+
+<p align="center"><strong>PSASP 7.4.1 官方 <code>TESTPRO</code> 交直流混联电网实机求解 → GB/T 7713 五号三线表 Word 报告原页实拍</strong></p>
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/psasp741-testpro-report-p1.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/psasp741-testpro-report-p1.png" alt="PSASP 7.4.1 官方 TESTPRO 实机交直流潮流学术 Word 报告第 1 页"></a>
+  <br>
+  <sub><strong>报告第 1 页原貌</strong>：<code>WMLFRTMsg.exe -nw</code> 实机求解　/　有功闭合残差 <code>0.0000 MW</code>（含直流损耗 57.254 MW）</sub>
+</td>
+<td width="50%" align="center" valign="top">
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/psasp741-testpro-report-p2.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/psasp741-testpro-report-p2.png" alt="PSASP 7.4.1 官方 TESTPRO 实机交直流潮流学术 Word 报告第 2 页"></a>
+  <br>
+  <sub><strong>报告第 2 页原貌</strong>：两行物理量表头　/　母线电压、交流支路与独立直流线路表（<code>DC222</code> 双极 1.2000 kA）</sub>
+</td>
+</tr>
+</table>
+
 ## 核心能力（v2.8.2）
 
 | 能力模块 | 核心实现与验收标准 |
@@ -24,7 +84,20 @@ Windows · Linux　/　CLI · MCP · Python API
 | **零 AI 出图 · 顶刊级零遮挡原生图** | 彻底移除 `diagrams.py` 及全部自绘 SVG 逻辑并设静态防回退测试。支持两条真实软件出图路线：① **PowSyBl 无头出图**：`style="psasp"` 对齐 PSASP 7.4.1 五档电压配色（500/220/110/35/10 kV），采用宋体 + Times New Roman 字体栈、白底圆角图例卡片、多象限防碰撞排布与三绕组变净距保护，经本机无头 Edge/Chrome 导出 300/600 DPI 白底 PNG 并逐读数、逐箭头自动核验；② **PSASP 界面导图**：原生导出 `EMF`/`BMP`/`PNG`/`DXF`，其中 `EMF` 经 Windows GDI+ 无损输出 150/300/600 DPI 白底 PNG。 |
 | **PSASP 7.4.1 防崩溃与多专业实机适配** | `desktop.py` 新增只读 Qt 4.5 风险检测，默认跳过跨进程 MSAA 枚举（避免 `qtaccessiblewidgets4.dll` 触发 `0xc0000005`）；`WMLFRTMsg.exe` 默认附加 `-nw` 无弹窗参数；全链路支持交直流潮流（`allow_dc=true` 解析 `LF.L4`/`LF.NL4`/`LF.NP4`）；修正短路核心为 `mscnew.exe`（移出马达启动 `wmms.exe`）并依官方 `AppInOutFile.xml` 补全 `ST.SCC`/`ST.S14`/`ST.S11` 等输入卡；支持 13 列 `STANA.DAT` + `STCRIT.RES` 暂稳曲线指标与 `SST.EG1` 小干扰阻尼分析；支持原生 `.slg` 全字节无损往返、元件避让、端点拉直与 Qt4 字号升级，拓扑连接 100% 守恒。 |
 | **去 AI 味全栈学术报告** | 输出国标 GB/T 7713 五号/小五号三线表 Word（消除 `-0.0000` 负零、两行“物理量/单位”表头、动态表号、宽表固定列宽与短表/图文防拆页）、规范数字格式公式 Excel、以及 IEEE/SCI 可直接引用的 LaTeX `booktabs` 三线表（`.tex`）；内置双工况对比、调压/无功补偿前后对比与 N-1 静态安全越限矩阵。 |
-| **零源码洁净交付与一键清理** | 过程脚本统一收口至 `_psasp_tmp/<用途>/`；交付前经 `packagedelivery` 强拦截 `.py`/缓存/日志/本机隐私路径并独立解压复验（放行 `.tex` 与安全纯文本原生 `.svg`）；授权链路绑定 `slg_positions_sha256` 防止授权后篡改坐标文件；收尾由 `cleanup` 一键清空临时残余。 |
+| **零源码洁净交付与一键清理** | 过程脚本统一收口至 `_psasp_tmp/<用途>/`；交付前经 `packagedelivery` 强拦截 `.py`/缓存/日志/本机隐私路径（含 `.docx`/`.xlsx`/`.svg` 内嵌扫描）并独立解压复验（放行 `.tex`、官方 `SC.TMP` 与安全纯文本原生 `.svg`）；授权链路绑定 `slg_positions_sha256` 防止授权后篡改坐标文件；收尾由 `cleanup` 递归清空临时残余。 |
+
+```mermaid
+flowchart LR
+    A["自然语言任务<br/>route / psasp_route"] --> B{"计算与出图路线"}
+    B -->|"PSASP 7.4.1 原生"| C["WMLFRTMsg.exe -nw<br/>隔离求解 + 交直流核验"]
+    C --> D["slg 美化拓扑守恒<br/>原生导出 EMF / PNG"]
+    B -->|"无头出图 / 跨引擎"| E["xiidm 转换 IEC 1.17<br/>三绕组星点统一基准"]
+    E --> F["PowSyBl OpenLoadFlow<br/>style='psasp' 零遮挡出图"]
+    D --> G["学术报告三件套<br/>GB/T 7713 Word · 公式 Excel · LaTeX"]
+    F --> G
+    G --> H["packagedelivery<br/>零源码/隐私拦截 + 独立解压复验"]
+    H --> I["cleanup<br/>清空 _psasp_tmp 与缓存"]
+```
 
 ## 把这段发给电脑上的 Codex 或 Claude Code
 
