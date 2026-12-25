@@ -1,5 +1,22 @@
 # 版本记录
 
+## 2.8.2
+
+### 物理建模精度与无头出图全链路修复
+
+- **三绕组变压器星点统一基准修复（`pfkit/xiidm.py`）**：将三绕组变压器各绕组阻抗统一折算至星点基准电压 `rated_u0 = max(u_kv)`（`z_base0 = rated_u0² / base_mva`），精确区分 `i < 0`（星点在 I 侧）与 `j < 0`（实母线在 I 侧）的 `ratedU` 与 `tap²` 系数，经 OpenLoadFlow 与显式星点母线网络对账误差 `≤ 1e-6`（双绕组公式经官方 `TESTPRO` 真机复核误差 `≤ 1e-7`）；新增 `_UniqueIdAllocator` 杜绝 ID 碰撞；支持 `LF.L5` 真实 `Qmax/Qmin/Pmax/Pmin` 及 5 列卡 `l5_layout`；跨压 `LF.L2` 晋升为 `TL{i}_{j}_{cid}` 保留电纳与限额；支持 `D` 指数限额解析与唯一名称安全回退。
+- **NAD/SLD 避碰与光栅化加固（`pfkit/powsybl.py`、`pfkit/deliver.py`、`pfkit/slg.py`）**：修复 `_optimize_nad_layout` 斜向矩形按方向符号外推与极短连接线 `NaN` 防护；补全 SLD `transformers3` 五档配色与全树 `NaN` 扫描；`_find_headless_browser` 放行实体可执行文件的符号链接；`render_svg_to_png` 显式锁定 `<svg>` 像素宽高防 `width="100%"` 塌缩、追加 `--run-all-compositor-stages-before-draw` 与安全临时目录清理；`slg.py` 修复多段折线正交拉直同步更新共享拐点不撕裂端点、支持竖直母线与 `新宋体`/`SimSun`/`NSimSun`/`Tahoma`、一致性校验剔除虚拟星点。
+
+### 路由、MCP Schema、多专业核心与交直流全链路闭环
+
+- **意图路由与 MCP 参数严格对齐（`intent.py`、`route.py`、`mcp_server.py`、`service.py`）**：修复 `cleanup` 路由漏传 `dry_run=True`、补全 `xiidm` 专属路由并放行 `psasp` + `powsybl` 协同、提前拦截只读/复核语句防误触 `report`、放宽 `slg` 正则并回填 `action`、自动透传 `allow_dc`；MCP 为 `psasp_temp`/`psasp_detect`/`psasp_diagnose` 暴露 `allow_dc`，为 `psasp_slg` 暴露 `target_spacing`，为 `psasp_xiidm` 暴露 `validate_load`/`l5_layout`；`checked_result` 支持读取 `batch` 子工况目录。
+- **核心解析与多专业健壮性（`native.py`、`operations.py`、`protocol.py`、`field.py`、`audit.py`、`dynamics.py`、`short_circuit/native_sc.py`、`short_circuit/sequence.py`）**：`native.py` 解耦 `NULL*` 与 `allow_dc`、按首字符解析混合引号、严格校验 `LF.NP4` 58 字段并遵循 `pscale`、`stage_patch` 支持 `allow_dc` 且放宽上限至 2000；`operations.write_result` 与 `audit.workbook` 同步输出 `dc_lines.csv` 与 `DC-Lines` 页；`audit.database()` 修复 MyISAM 删除位 `(buf[0] & 1) == 0` 与 `\x00` 截断；`dynamics.py` 支持故障瞬间同时间戳 `t-`/`t+`、`STCRIT.RES` 纳入快照指纹与 `nominal_hz`；`native_sc.py` 安全归类二进制输出并对 `"0 errors"`/`"无异常"`/`"许可证验证成功"` 免疫误杀；`sequence.py` 支持同一线路关联多组互感的全量拆分。
+
+### 学术报告精修、零泄露交付门禁与安装器恢复
+
+- **Word / Excel / LaTeX 全栈排版精修（`word.py`、`powerflow_report.py`、`excel.py`、`latex.py`、`calculation_book.py`、`setting_sheet.py`、`theoretical.py`、`invariants.py`）**：Word `_column_pcts` 迭代归一化保证任意列数和均精确等于 `5000`，表头/表注强制防跨页分离，`wp:docPr` 与 `pic:cNvPr` 分配全局唯一 ID；Excel 清洗非法表名并自动去重、修复 `δu(pu)`/`δu(%)`/`相对偏差` 数字格式与 `-0.0` 归零；交直流报告独立输出直流线路表与 `"直流损耗 MW"` 动态公式列；补偿对比动态切换“降低/增加”并支持原生 `.bmp` 无损内嵌；LaTeX 补全 `Ω`/`μ`/`≤`/`≥`/`×`/`²`/`³`/`∞`/`[`/`]` 转义、宽表自动 `\small` 与多行标题安全注释；整定计算书补全全部表题与动态节号、修复重合闸空值逗号、规范负虚部 `- j...` 与 `∞`。
+- **零泄露门禁与安装升级加固（`workspace_mgr.py`、`tools/auto_install.py`、`install.py`、`cc_switch.py`、`04-update.cmd`、`01-install.sh`）**：修复 `cleanup_workspace(dry_run=True)` 准确报告 `clean=False` 并递归清扫子目录 `__pycache__`/`.pyc`；`package_delivery` 解包扫描 `.docx`/`.xlsx` 内部 XML 与 `.svg` 拦截中文 Windows/POSIX 路径与密钥、拦截 `.ipynb`/`.env`/`~$*`、放行官方 `SC.TMP`、大小写不敏感判重并安全拒绝 junction；`auto_install.py` 允许从初次崩溃回执（`version: null`）修复重装并补全必需资产校验；`install.py` 支持识别 `--profile <group>` 与跨文件系统原子建档；`cc_switch.py` 兼容 Windows 解释器文件名大小写与 UTF-8 输出。
+
 ## 2.8.1
 
 ### 根治 PSASP 7.4.1 Qt4 崩溃隐患与引擎纠偏

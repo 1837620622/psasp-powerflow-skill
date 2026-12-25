@@ -86,13 +86,13 @@ def _intent(text):
         return "cleanup"
     if has(r"打包交付|客户交付|交付包|package\s*delivery"):
         return "packagedelivery"
-    if has(r"美化.{0,8}(?:单线图|接线图|slg)|slg.{0,6}(?:检查|体检|美化|排版)"):
+    if has(r"美化.{0,8}(?:单线图|接线图|slg)|(?:单线图|接线图|slg).{0,8}(?:检查|体检|美化|排版)|(?:提取|导出).{0,8}slg.{0,6}坐标"):
         return "slg"
     if has(r"无头出图|不启动软件.*出图|转\s*xiidm|xiidm|powsybl.*出图|headless.*(?:diagram|svg|plot)"):
         return "xiidm"
     if has(r"功率平衡|网损核算|电压合格率|voltage compliance"):
         return "balance"
-    if has(r"潮流.{0,8}(?:报告|分析书|三线表)|生成.{0,6}潮流报告"):
+    if not has(_REVIEW) and not has(_NO_RUN) and has(r"(?:生成|导出|制作|编写|出具|输出).{0,10}(?:潮流.{0,8}(?:报告|分析书|三线表)|三线表)|潮流.{0,8}(?:分析报告|分析书|三线表)"):
         return "report"
     if has(r"保护动作仿真|动作时序|动作过程|保护.{0,6}仿真|跳闸.{0,6}重合|protection (?:operation|simulation)"):
         return "simulate"
@@ -271,8 +271,19 @@ def _protect(root, path, text, result):
     return steps
 
 
-def _inspect(result, source):
-    state = operations.diagnose(source)
+def _wants_dc(text, path=None):
+    if re.search(r"交直流|直流(?:线路|系统|卡|潮流)|ac\s*/?\s*dc|\bhvdc\b|lf\.(?:l4|nl4|np4|lp4)", text):
+        return True
+    if path is not None and path.is_dir():
+        try:
+            return any(p.name.upper() in native.NON_AC and p.is_file() for p in path.iterdir())
+        except OSError:
+            return False
+    return False
+
+
+def _inspect(result, source, *, allow_dc: bool = False):
+    state = operations.diagnose(source, allow_dc=allow_dc)
     trace = state.get("trace", [])
     result["inspection"] = dict(ok=state["ok"], input_hash=state["input_hash"],
                                 last_iteration=trace[-1] if trace else None,
@@ -290,16 +301,62 @@ def _choose(root, path, text, result, named):
     if task == "discover":
         return [_step("discover")]
     if task == "cleanup":
-        return [_step("cleanup", options={"dry_run": True})]
+        return [_step("cleanup", dry_run=True)]
     if task == "packagedelivery":
-        needs.append("请明确指定 project_dir、drawings 或 reports 白名单，交付包将自动拦截 Python 代码与日志并解压复验")
-        return [_step("packagedelivery")]
+        args = {}
+        if path and path.is_dir():
+            args["project_dir"] = path.relative_to(root).as_posix()
+        else:
+            needs.append("请明确指定 project_dir、drawings 或 reports 白名单，交付包将自动拦截 Python 代码与日志并解压复验")
+        return [_step("packagedelivery", **args)]
     if task == "slg":
+        slg_action = "positions" if re.search(r"坐标|position", text) else (
+            "beautify" if re.search(r"美化|排版|整理|优化", text) else "inspect"
+        )
         if path and path.is_file() and path.suffix.lower() == ".slg":
-            return [_step("slg", path=path.relative_to(root).as_posix())]
+            return [_step("slg", path=path.relative_to(root).as_posix(), action=slg_action)]
         needs.append("请指定工作区内的 .slg 单线图文件路径")
-        return [_step("slg")]
+        return [_step("slg", action=slg_action)]
+    if task == "xiidm":
+        if path and path.is_file() and path.suffix.lower() == ".xiidm":
+            rel = path.relative_to(root).as_posix()
+            result.update(application="powsybl", path=rel)
+            if re.search(_NO_RUN, text):
+                needs.append("已要求不运行求解器，请先核对已有 XIIDM 或原生导出文件")
+                return []
+            return [_step("bridge", engine="powsybl", path=rel)]
+        if path and ((path.is_file() and path.suffix.lower() in _MODEL_SUFFIX)
+                     or (path.is_dir() and any(p.suffix.lower() == ".csv" for p in path.iterdir()))):
+            rel = path.relative_to(root).as_posix()
+            result.update(application="psasp", path=rel)
+            return [_step("xiidm", path=rel)]
+        source, choices = _select(root, path, text)
+        if choices:
+            result["jobs"] = choices[:20]
+            result["job_count"] = len(choices)
+            needs.append("有多份作业，请指明本次工程，不能按修改时间自动选择")
+            return []
+        if source and source.is_file() and source.name.upper() in _CARDS:
+            source = source.parent
+        if source and source.is_dir():
+            rel = source.relative_to(root).as_posix()
+            result.update(application="psasp", path=rel)
+            xiidm_args = {"path": rel}
+            slgs = [p for p in source.iterdir() if p.is_file() and p.suffix.lower() == ".slg"]
+            if not slgs and source.parent != root and source.name.casefold() == "temp":
+                slgs = [p for p in source.parent.iterdir() if p.is_file() and p.suffix.lower() == ".slg"]
+            if len(slgs) == 1:
+                xiidm_args["slg"] = slgs[0].relative_to(root).as_posix()
+            steps = [_step("xiidm", **xiidm_args)]
+            if not re.search(_NO_RUN, text) and re.search(r"出图|powsybl|svg|png|headless|diagram", text):
+                needs.append("先由 xiidm 转换为 IEC XIIDM 1.17，再经本机单次确认调用 PowSyBl 无头求解与原生 SVG/PNG 出图")
+            return steps
+        needs.append("请指定工作区内的纯交流 PSASP LF 目录、模型文件（JSON/Excel）或已有 .xiidm 文件")
+        return [_step("xiidm")]
     if task in ("balance", "report"):
+        if path and (path.is_dir() or path.name == "result.json"):
+            target = path.parent if path.name == "result.json" else path
+            return [_step(task, run=target.relative_to(root).as_posix())]
         needs.append("请指定已核对的潮流结果运行目录（runs/...）")
         return [_step(task)]
     if task in ("capture", "export") and app in route.GUI_APPLICATIONS:
@@ -352,7 +409,8 @@ def _choose(root, path, text, result, named):
     if not source:
         needs.append("请指定工作区内的作业副本")
         return [_step("discover")] if app == "psasp" else []
-    info = route.plan(source)
+    allow_dc = _wants_dc(text, source)
+    info = route.plan(source, allow_dc=allow_dc)
     if info["candidates"] and info["candidates"] != ["psasp"]:
         needs.append("现场文件与任务软件不一致或含有多个软件的算例，请明确选择")
         return []
@@ -374,7 +432,7 @@ def _choose(root, path, text, result, named):
     if task == "dynamics":
         kind = "sst" if re.search(r"小干扰|小信号|特征值|sst\.|small[ -]signal", text) else "st"
         return [_step("dynamics", folder=folder, options={"kind": kind})]
-    _inspect(result, source)
+    _inspect(result, source, allow_dc=allow_dc)
     if any("冲突" in msg for msg in info.get("warnings", [])):
         needs.append("安装或工程家族冲突，先核对版本")
         return []
@@ -402,7 +460,10 @@ def _choose(root, path, text, result, named):
         else:
             steps = [_step("native" if task == "solve" else "fieldtest", folder=folder)]
     else:
-        steps = [_step(task, folder=folder)]
+        step_args = {"folder": folder}
+        if allow_dc and task in ("diagnose", "temp"):
+            step_args["allow_dc"] = True
+        steps = [_step(task, **step_args)]
     if names and task in ("solve", "batch", "fieldtest"):
         steps.append(_step("collect"))
     return steps
@@ -447,7 +508,7 @@ def select(root, path, request):
             + _NAMES[named[0]] + r")", text):
         result["application"] = None
         result["needs"].append("已排除指定软件，请明确本次使用的软件与算例")
-    elif len(named) > 1:
+    elif len(named) > 1 and not (task == "xiidm" and set(named) == {"psasp", "powsybl"}):
         result["needs"].append("涉及多个软件，请明确各自的输入和用途")
     else:
         if task in ("capture", "export", "discover") and not named:

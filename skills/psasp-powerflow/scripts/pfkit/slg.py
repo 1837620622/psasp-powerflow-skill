@@ -28,7 +28,10 @@ _SPECS = (
 _KNOWN_COUNT_OFFSETS = frozenset({s[0] for s in _SPECS} | {3504})
 _WIRE_COUNT_OFFSET = 3504
 _FONT_SIZE_OFFSET = 3634 - 8  # <int32 size><int32 style><GBK font name>
-_VALID_FONTS = frozenset({"宋体", "黑体", "仿宋", "楷体", "微软雅黑", "Times New Roman", "Arial"})
+_VALID_FONTS = frozenset({
+    "宋体", "新宋体", "黑体", "仿宋", "楷体", "微软雅黑",
+    "SimSun", "NSimSun", "Times New Roman", "Arial", "Tahoma",
+})
 
 
 def _read_cstr(buf: bytes, start: int, maxlen: int = 64) -> str:
@@ -200,12 +203,19 @@ def _active_labels(doc: dict) -> list[tuple[dict, dict, tuple[float, float, floa
     return active
 
 
+def _bus_vertical(el: dict) -> bool:
+    return el.get("direction", 0) in (1, 3)
+
+
 def _segments(doc: dict) -> list[tuple[str, tuple[int, int], tuple[int, int]]]:
     segs = []
     for el in doc["elements"]:
         if el["kind"] == "bus":
             hw = el["width"] // 2
-            segs.append((f"bus:{el['name']}", (el["x"] - hw, el["y"]), (el["x"] + hw, el["y"])))
+            if _bus_vertical(el):
+                segs.append((f"bus:{el['name']}", (el["x"], el["y"] - hw), (el["x"], el["y"] + hw)))
+            else:
+                segs.append((f"bus:{el['name']}", (el["x"] - hw, el["y"]), (el["x"] + hw, el["y"])))
     for i, w in enumerate(doc["wires"]):
         pts = w["pts"]
         for p in range(0, len(pts) - 1, 2):
@@ -329,7 +339,8 @@ def _check_lf_consistency(doc: dict, lf_folder: Path) -> dict:
     data, _ = native._snapshot(lf_folder, only_inputs=True)
     header = native._header(data)
     nodes, _ = native._topology(data, header)
-    lf_buses = {name.strip() for name, _ in nodes.values()}
+    # Exclude virtual 3-winding transformer star nodes (n < 0) which have no busbar in .slg.
+    lf_buses = {name.strip() for n, (name, _) in nodes.items() if n > 0}
     slg_buses = {el["name"].strip() for el in doc["elements"] if el["kind"] == "bus"}
     return dict(
         matched=lf_buses == slg_buses,
@@ -395,7 +406,12 @@ def _candidate_offsets(el: dict, lb: dict, font_pt: int) -> list[tuple[int, int]
     kind = el["kind"]
     if kind == "bus":
         hw = el["width"] // 2
-        if idx == 0:
+        if _bus_vertical(el):
+            if idx == 0:
+                base += [(16, -hw + 12), (-bw - 16, -hw + 12), (16, 0), (-bw - 16, 0), (16, -hw - 16)]
+            else:
+                base += [(16, hw - 12), (-bw - 16, hw - 12), (16, 16), (-bw - 16, 16), (16, hw + 18)]
+        elif idx == 0:
             base += [(-hw + 8, -22), (-hw - bw - 10, 5), (-hw + 8, 22), (-hw - 8, -22), (-hw + 8, -40)]
         else:
             base += [(hw - bw - 8, -22), (hw + 10, 5), (hw - bw - 8, 22), (hw - bw - 8, -22), (hw - bw - 8, 40)]
@@ -474,16 +490,53 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
         snapped = 0
         for w in doc["wires"]:
             pts = list(w["pts"])
-            for p in range(0, len(pts) - 1, 2):
+            n_pts = len(pts)
+            for p in range(0, n_pts - 1, 2):
                 x1, y1 = pts[p]
                 x2, y2 = pts[p + 1]
-                if x1 != x2 and y1 != y2:
+                if x1 == x2 or y1 == y2:
+                    continue
+                is_single = (n_pts == 2)
+                is_last = (p + 2 >= n_pts)
+                if is_single:
+                    # Single-segment wire: align end point to busbar-side start point.
                     if abs(x1 - x2) <= tol:
-                        # 对齐母线侧第一端点，避免把连接端扯离母线
                         pts[p + 1] = (x1, y2)
                         snapped += 1
                     elif abs(y1 - y2) <= tol:
                         pts[p + 1] = (x2, y1)
+                        snapped += 1
+                elif not is_last:
+                    # Multi-segment polyline: only move shared internal corner (p+1 and p+2 together)
+                    # so busbar start (pts[0]), terminal end (pts[-1]) and corners never tear apart.
+                    joined = (pts[p + 2] == pts[p + 1])
+                    if abs(x1 - x2) <= tol:
+                        new_pt = (x1, y2)
+                        pts[p + 1] = new_pt
+                        if joined:
+                            pts[p + 2] = new_pt
+                        snapped += 1
+                    elif abs(y1 - y2) <= tol:
+                        new_pt = (x2, y1)
+                        pts[p + 1] = new_pt
+                        if joined:
+                            pts[p + 2] = new_pt
+                        snapped += 1
+                else:
+                    # Final segment of multi-segment polyline: snap internal start (p) to fixed terminal end (p+1)
+                    # while keeping previous segment corner (p-1) joined.
+                    joined_prev = (p >= 2 and pts[p - 1] == pts[p])
+                    if abs(x1 - x2) <= tol:
+                        new_pt = (x2, y1)
+                        pts[p] = new_pt
+                        if joined_prev:
+                            pts[p - 1] = new_pt
+                        snapped += 1
+                    elif abs(y1 - y2) <= tol:
+                        new_pt = (x1, y2)
+                        pts[p] = new_pt
+                        if joined_prev:
+                            pts[p - 1] = new_pt
                         snapped += 1
             w["pts"] = pts
         if snapped:
@@ -511,6 +564,8 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
             if best_cost[0] > 0:
                 for cdx, cdy in _candidate_offsets(el, lb, font_pt):
                     ctx, cty = el["x"] + cdx, el["y"] + cdy
+                    if ctx < 0 or cty < 12:
+                        continue
                     cbox = _text_bbox(ctx, cty, lb["text"], font_pt)
                     cost = _penalty(cbox, cdx, cdy)
                     if cost < best_cost:

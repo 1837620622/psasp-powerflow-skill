@@ -37,10 +37,21 @@ def review(ctx, entries):
     return rows
 
 
+def _fmt_limit(limit) -> str:
+    if isinstance(limit, float):
+        if math.isinf(limit):
+            return "∞" if limit > 0 else "-∞"
+        if limit == 0.0:
+            return "0"
+        if 1e-4 <= abs(limit) < 1e9:
+            return f"{limit:.6f}".rstrip("0").rstrip(".")
+    return f"{limit:.12g}"
+
+
 def check(rows, entry, block, stage, name, actual, op, limit, basis):
     passed = {"<": actual < limit, ">": actual > limit, "<=": actual <= limit}[op]
     rows.append(dict(protection=entry["id"], kind=block["name"], stage=stage["stage"], key=stage["key"],
-                     check=name, value=actual, actual=actual, threshold=limit, required=f"{op}{limit:.12g}",
+                     check=name, value=actual, actual=actual, threshold=limit, required=f"{op}{_fmt_limit(limit)}",
                      ok=passed, basis=basis))
     if not passed:
         block["ok"] = False

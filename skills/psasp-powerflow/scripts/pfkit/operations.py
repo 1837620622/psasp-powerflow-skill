@@ -47,7 +47,7 @@ def diagnose(folder, max_age_hours=168, allow_dc=False):
         data, files = native._snapshot(folder)
         case = state["case"]
         check(state["files"] == files, "诊断期间输入或结果已改变")
-        nodes, elements = native._topology(data, case, allow_dc=allow_dc)
+        nodes, elements = native._topology(data, case)
         graph = {n: set() for n in nodes}
         for k, entries in elements.items():
             for (i, j, circuit), (flag, row) in entries.items():
@@ -97,6 +97,8 @@ def write_result(dest: Path, result: dict):
     save(dest / "result.json", result)
     for key in ("buses", "branches", "shunts", "trace"):
         table(dest / (key + ".csv"), result.get(key, []))
+    if result.get("dc_lines"):
+        table(dest / "dc_lines.csv", result["dc_lines"])
     workbook(dest, result)
     return dict(source=result["source"], summary=result["summary"], converged=True,
                 warnings=result["warnings"], input_hash=result["input_hash"],
@@ -106,8 +108,10 @@ def write_result(dest: Path, result: dict):
 
 def expand_plan(folder, options):
     """Create explicit, reviewable LF edits. No load flow is calculated here."""
-    check(set(options) <= {"load_factors", "n1", "cases", "outages"} and options, "批量配置不完整")
-    data, files, info = native._source(folder)
+    check(set(options) <= {"load_factors", "n1", "cases", "outages", "allow_dc"} and options, "批量配置不完整")
+    allow_dc = bool(options.get("allow_dc", False))
+    check(type(options.get("allow_dc", False)) is bool, "allow_dc 必须为布尔值")
+    data, files, info = native._source(folder, allow_dc=allow_dc)
     initial = native._input_hash(files)
     items = []
     for case in options.get("cases", []):
@@ -175,11 +179,12 @@ def _compute_case(folder, before, sub, record, profile, timeout):
 def batch(folder, dest, options, profile=None):
     from .common import fingerprint
     execute = profile is not None
+    allow_dc = bool(profile.get("allow_dc", False)) if execute else bool(options.get("allow_dc", False))
     if execute:
         check(set(options) <= {"plan", "timeout", "plan_hash"}, "执行参数只接受已复核计划")
         plan = options["plan"]
         check(options.get("plan_hash") == fingerprint(plan), "计划摘要不一致")
-        before = native._input_hash(native._source(folder)[1])
+        before = native._input_hash(native._source(folder, allow_dc=allow_dc)[1])
         check(before == plan["input_hash"], "输入已有变化，请重新制定计划")
         native._check_profile(profile)
         check(profile.get("expected_input_hash") == before, "批量计算需绑定本工况原始指纹")
@@ -193,7 +198,8 @@ def batch(folder, dest, options, profile=None):
         sub = dest / f"case-{num:03d}"
         record = dict(name=item["name"], folder=sub.name, status="PREPARED")
         try:
-            receipt = native.stage_patch(folder, sub, item["patches"])
+            receipt = (native.stage_patch(folder, sub, item["patches"], allow_dc=True)
+                       if allow_dc else native.stage_patch(folder, sub, item["patches"]))
             check(receipt["before_hash"] == before, "源工程已变动，请重新生成计划")
             record.update(input_hash=receipt["after_hash"], changes=len(receipt["patches"]))
             if execute:

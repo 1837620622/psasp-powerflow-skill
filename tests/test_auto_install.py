@@ -30,8 +30,10 @@ class ReleaseInstaller(unittest.TestCase):
         self.archive = self.root / (self.folder + ".zip")
         self.sums = self.root / "SHA256SUMS.txt"
         self.files = {name: b"synthetic" for name in (
-            "01-install.sh", "01-install.cmd", "02-test.cmd", "03-collect.cmd", "LICENSE",
-            "install.py", "selfcheck.py", "requirements.txt", "tools/bootstrap.ps1", "tools/clients.py",
+            "01-install.sh", "01-install.cmd", "02-test.cmd", "03-collect.cmd",
+            "04-update.cmd", "04-update.sh", "LICENSE",
+            "install.py", "selfcheck.py", "requirements.txt", "requirements-powsybl.txt",
+            "tools/auto_install.py", "tools/bootstrap.ps1", "tools/clients.py",
             "skills/psasp-powerflow/SKILL.md", "skills/psasp-powerflow/scripts/pf.py")}
         self.version = "skills/psasp-powerflow/scripts/pfkit/__init__.py"
         self.files[self.version] = f'VERSION = "{bootstrap.VERSION}"\n'.encode()

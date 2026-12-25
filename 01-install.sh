@@ -15,7 +15,7 @@ for dir in "$HOME" "$work" "$data"; do
         *) echo "Expected an absolute directory: $dir" >&2; exit 2 ;;
     esac
 done
-for required in install.py tools/clients.py selfcheck.py requirements.txt skills/psasp-powerflow/scripts/pf.py skills/psasp-powerflow/scripts/mcp_once.py; do
+for required in install.py tools/clients.py tools/auto_install.py selfcheck.py requirements.txt requirements-powsybl.txt 04-update.sh skills/psasp-powerflow/SKILL.md skills/psasp-powerflow/scripts/pf.py skills/psasp-powerflow/scripts/mcp_once.py skills/psasp-powerflow/scripts/mcp_server.py; do
     test -f "$src/$required" || { echo "Missing $required" >&2; exit 2; }
 done
 venv=$data/venv

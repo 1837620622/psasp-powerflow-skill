@@ -22,12 +22,34 @@ from ..common import Problem, _physical, check, digest, inside, save
 from ..scratch import child_environment
 
 MAX_FILE = 48 * 1024**2
+MAX_TOTAL = 160 * 1024**2
 DEFAULT_INPUTS = re.compile(
     r"^(?:LF\.(?:L\d|NL4|ML4)|ST\.(?:SCC|S\d{1,2}|L\d{1,2}|NS4)|SC\.(?:L\d{1,2}|DAT|TMP)|SCCAL\.DAT)$", re.I)
-_NAME = re.compile(r"^[A-Za-z0-9_]{1,16}\.[A-Za-z0-9]{1,4}$")
+_NAME = re.compile(r"^[A-Za-z0-9_-]{1,24}\.[A-Za-z0-9]{1,4}$")
 _SUCCESS = re.compile(r"短路计算(?:成功|完成|结束)|计算(?:成功|完成)|short[- ]circuit (?:calculation )?(?:completed|successful)",
                       re.I)
-_FAILURE = re.compile(r"失败|错误|异常|不收敛|未授权|许可|加密狗|error|fail|licen[cs]e|dongle|abort", re.I)
+_FAILURE = re.compile(
+    r"计算失败|运行失败|短路计算失败|未授权|(?:许可|授权|加密狗).{0,20}(?:失效|过期|错误|无效|失败|不存在|不足)|"
+    r"(?:无效|缺少|未找到).{0,16}(?:许可|授权|加密狗)|不收敛|未收敛|错误|异常|"
+    r"\b(?:fatal|abort(?:ed)?|failed|failure|error|dongle|licen[cs]e\s+(?:expired|invalid|error|failed|denied|not found))\b",
+    re.I,
+)
+_FAILURE_EXEMPT = re.compile(
+    r"(?:无(?:错误|异常|失败)|(?:错误|异常)数?\s*[:=：]?\s*0\b|\b0\s+errors?\b|\bno\s+errors?\b|"
+    r"(?:许可(?:证)?|授权)(?:验证)?(?:成功|有效|正常)|licen[cs]e(?: check)?\s+(?:ok|valid|granted|passed))",
+    re.I,
+)
+_ANSI_CTRL = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _decode_console(blob: bytes) -> str:
+    """Decode console stdout/stderr safely even when ANSI or backspace control bytes are present."""
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            return _ANSI_CTRL.sub("", blob.decode(enc))
+        except UnicodeDecodeError:
+            continue
+    return _ANSI_CTRL.sub("", blob.decode("gb18030", errors="replace"))
 
 
 def _executable():
@@ -47,6 +69,7 @@ def _executable():
 
 def _inventory(folder):
     out = {}
+    total = 0
     for item in sorted(Path(folder).iterdir()):
         if not _NAME.fullmatch(item.name):
             continue
@@ -54,6 +77,8 @@ def _inventory(folder):
         if not st or not stat.S_ISREG(st.st_mode):
             continue
         check(st.st_size <= MAX_FILE, f"文件过大 {item.name}")
+        total += st.st_size
+        check(total <= MAX_TOTAL, "短路作业目录总大小超出上限")
         check(item.name.upper() not in out, f"存在大小写同名文件 {item.name}")
         out[item.name.upper()] = dict(name=item.name, bytes=st.st_size, mtime_ns=st.st_mtime_ns,
                                       sha256=hashlib.sha256(item.read_bytes()).hexdigest())
@@ -117,7 +142,10 @@ def run(folder, dest, options, timeout=180, *, approval):
             check(proc.returncode == 0, f"短路程序返回 {proc.returncode}，请核查 native-sc 日志")
             out.seek(0)
             err.seek(0)
-            console = textcodec.decode(out.read(MAX_FILE))[0] + "\n" + textcodec.decode(err.read(MAX_FILE))[0]
+            out_blob = out.read(MAX_FILE + 1)
+            err_blob = err.read(MAX_FILE + 1)
+            check(len(out_blob) <= MAX_FILE and len(err_blob) <= MAX_FILE, "短路程序控制台日志超过读取上限")
+            console = _decode_console(out_blob) + "\n" + _decode_console(err_blob)
         after = _inventory(work)
         check(before.keys() <= after.keys(), "短路程序删除了输入卡，结果不予采信")
         changed = {}
@@ -130,15 +158,27 @@ def run(folder, dest, options, timeout=180, *, approval):
             check(meta["mtime_ns"] >= started - 2_000_000_000, f"{name} 早于本次计算")
             changed[name] = meta
         check(changed, "短路程序没有生成任何新文件")
-        text = console + "\n".join(textcodec.decode(inside(work, m["name"]).read_bytes())[0]
-                                   for m in changed.values() if m["bytes"] < 4_000_000)
-        failures = sorted({line.strip() for line in text.splitlines() if _FAILURE.search(line)})[:20]
+        text_parts = [console]
+        binary_outputs = []
+        for name, m in changed.items():
+            if m["bytes"] >= 4_000_000:
+                continue
+            raw_bytes = inside(work, m["name"]).read_bytes()
+            try:
+                text_parts.append(textcodec.decode(raw_bytes)[0])
+            except Problem:
+                binary_outputs.append(name)
+        text = "\n".join(text_parts)
+        failures = sorted({
+            line.strip() for line in text.splitlines()
+            if _FAILURE.search(line) and not _FAILURE_EXEMPT.search(line)
+        })[:20]
         success = bool(_SUCCESS.search(text))
-        log.update(outputs=changed, success_text=success, failure_lines=failures,
-                   ok=success and not failures)
+        log.update(outputs=changed, binary_outputs=binary_outputs, success_text=success,
+                   failure_lines=failures, ok=success and not failures)
         check(not failures, "短路程序输出含失败或许可提示：" + " | ".join(failures[:3]))
         return dict(source="psasp-sc-native-raw", ok=log["ok"], verified=False, success_text=success, outputs=changed,
-                    inputs=before, engine=log["engine"], engine_sha256=log["engine_sha256"],
+                    binary_outputs=binary_outputs, inputs=before, engine=log["engine"], engine_sha256=log["engine_sha256"],
                     next="在原软件或输出文件中核对短路结果，用 scimport 按明确映射导入后再与独立计算对比")
     except subprocess.TimeoutExpired as exc:
         log["error"] = "timeout"

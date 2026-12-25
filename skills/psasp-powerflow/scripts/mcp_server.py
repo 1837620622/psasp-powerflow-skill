@@ -118,9 +118,12 @@ def server(root, *, profile=None, only=None):
         return svc.call("scan", folder)
 
     @tool(annotations=READ)
-    def psasp_temp(folder: str, max_age_hours: float = 168) -> dict[str, Any]:
-        """Check one Temp folder for stale, absent, zero or nonconverged results."""
-        return svc.call("temp", folder, options={"max_age_hours": max_age_hours})
+    def psasp_temp(folder: str, max_age_hours: float = 168, allow_dc: bool = False) -> dict[str, Any]:
+        """Check one Temp folder for stale, absent, zero or nonconverged results (supports allow_dc for AC/DC)."""
+        opts: dict[str, Any] = {"max_age_hours": max_age_hours}
+        if allow_dc:
+            opts["allow_dc"] = True
+        return svc.call("temp", folder, options=opts)
 
     @tool(annotations=READ)
     def psasp_route(path: str | None = None, task: Literal["inspect", "solve", "capture", "export", "compare"] | None = None,
@@ -132,9 +135,12 @@ def server(root, *, profile=None, only=None):
         return svc.call("route", path, options={"task": task or "inspect"})
 
     @tool(annotations=READ)
-    def psasp_detect(folder: str) -> dict[str, Any]:
-        """Identify 6.x or 7.x evidence, LF schema, unit risks and installed versions."""
-        return svc.call("detect", folder)
+    def psasp_detect(folder: str, max_age_hours: float = 168, allow_dc: bool = False) -> dict[str, Any]:
+        """Identify 6.x or 7.x evidence, LF schema, unit risks and installed versions (supports allow_dc for AC/DC)."""
+        opts: dict[str, Any] = {"max_age_hours": max_age_hours}
+        if allow_dc:
+            opts["allow_dc"] = True
+        return svc.call("detect", folder, options=opts)
 
     @tool(annotations=NEW)
     def psasp_snapshot(folder: str) -> dict[str, Any]:
@@ -142,9 +148,12 @@ def server(root, *, profile=None, only=None):
         return svc.call("snapshot", folder)
 
     @tool(annotations=NEW)
-    def psasp_diagnose(folder: str, max_age_hours: float = 168) -> dict[str, Any]:
-        """Rank Temp problems, islanding, repeated labels and zero impedance warnings."""
-        return svc.call("diagnose", folder, options={"max_age_hours": max_age_hours})
+    def psasp_diagnose(folder: str, max_age_hours: float = 168, allow_dc: bool = False) -> dict[str, Any]:
+        """Rank Temp problems, islanding, repeated labels and zero impedance warnings (supports allow_dc for AC/DC)."""
+        opts: dict[str, Any] = {"max_age_hours": max_age_hours}
+        if allow_dc:
+            opts["allow_dc"] = True
+        return svc.call("diagnose", folder, options=opts)
 
     @tool(annotations=NEW)
     def psasp_calibrate(folder: str, reference: dict) -> dict[str, Any]:
@@ -363,7 +372,7 @@ def server(root, *, profile=None, only=None):
     @tool(annotations=NEW)
     def psasp_slg(path: str, action: Literal["inspect", "beautify", "positions"] = "inspect",
                   lf_folder: str | None = None, output: str | None = None,
-                  beautify_options: dict | None = None) -> dict[str, Any]:
+                  beautify_options: dict | None = None, target_spacing: float = 520.0) -> dict[str, Any]:
         """Parse, audit, extract NAD bus coordinates or write a topology-preserving beautified copy of a PSASP 7.x .slg diagram."""
         opts: dict[str, Any] = {"action": action}
         if lf_folder is not None:
@@ -372,6 +381,8 @@ def server(root, *, profile=None, only=None):
             opts["output"] = output
         if beautify_options is not None:
             opts["beautify_options"] = beautify_options
+        if action == "positions":
+            opts["target_spacing"] = target_spacing
         return svc.call("slg", path, options=opts)
 
     @tool(annotations=NEW)
@@ -422,13 +433,17 @@ def server(root, *, profile=None, only=None):
         return svc.call("cleanup", options={"dry_run": dry_run, "include_legacy_tmp": include_legacy_tmp})
 
     @tool(annotations=NEW)
-    def psasp_xiidm(path: str, mode: str | None = None, slg: str | None = None) -> dict[str, Any]:
+    def psasp_xiidm(path: str, mode: str | None = None, slg: str | None = None,
+                    validate_load: bool = True,
+                    l5_layout: Literal["auto", "4", "5"] | None = None) -> dict[str, Any]:
         """Convert a pure-AC PSASP LF folder or grid model to IEC XIIDM 1.17 (optionally exporting .slg NAD bus coordinates)."""
-        opts: dict[str, Any] = {}
+        opts: dict[str, Any] = {"validate_load": validate_load}
         if mode is not None:
             opts["mode"] = mode
         if slg is not None:
             opts["slg"] = slg
+        if l5_layout is not None:
+            opts["l5_layout"] = l5_layout
         return svc.call("xiidm", path, options=opts)
 
     @app.resource("psasp://guide/sop", mime_type="text/markdown")

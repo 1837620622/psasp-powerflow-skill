@@ -18,15 +18,17 @@ from urllib.request import build_opener, HTTPRedirectHandler
 from zipfile import BadZipFile, ZipFile, ZIP_STORED, ZIP_DEFLATED
 from zlib import error as ZipDataError
 
-VERSION = "2.8.1"
+VERSION = "2.8.2"
 RELEASES = "https://github.com/1837620622/psasp-powerflow-skill/releases"
 LATEST = "https://api.github.com/repos/1837620622/psasp-powerflow-skill/releases/latest"
 MAX_ARCHIVE = 16_000_000
 MAX_EXPANDED = 32_000_000
 VERSION_FILE = "skills/psasp-powerflow/scripts/pfkit/__init__.py"
 REQUIRED = {
-    "01-install.cmd", "01-install.sh", "02-test.cmd", "03-collect.cmd", "LICENSE",
-    "install.py", "selfcheck.py", "tools/bootstrap.ps1", "tools/clients.py", "requirements.txt",
+    "01-install.cmd", "01-install.sh", "02-test.cmd", "03-collect.cmd",
+    "04-update.cmd", "04-update.sh", "LICENSE",
+    "install.py", "selfcheck.py", "tools/auto_install.py", "tools/bootstrap.ps1", "tools/clients.py",
+    "requirements.txt", "requirements-powsybl.txt",
     "skills/psasp-powerflow/SKILL.md", "skills/psasp-powerflow/scripts/pf.py", VERSION_FILE,
 }
 
@@ -164,8 +166,12 @@ def local_state(*, updating=False):
     require(isinstance(info, dict) and type(info.get("ok")) is bool
             and info.get("mode") in ("runtime-only", "installed"), "请核对本机 install-check.json")
     require(not updating or info["ok"], "上次安装尚未完成，请检查 install-check.json，用同版 01-install 修复后再更新")
-    # A failed check does not prove that an older installation is safe to overwrite.
-    version = max(VERSION, info.get("version"), key=_version_key)
+    # Allow same-machine repair when a first install crashed before recording a version.
+    recorded_ver = info.get("version")
+    if not updating and not info["ok"] and recorded_ver is None:
+        return VERSION, info["mode"] == "runtime-only"
+    # A failed check with a recorded version does not prove that an older installation is safe to overwrite.
+    version = max(VERSION, recorded_ver, key=_version_key)
     return version, info["mode"] == "runtime-only"
 
 

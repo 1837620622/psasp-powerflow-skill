@@ -10,7 +10,10 @@ from ..short_circuit.batch import Study
 
 
 def _c(z):
-    return f"{z.real:.5f} + j{z.imag:.5f}"
+    re_v = 0.0 if abs(z.real) < 5e-6 else z.real
+    im_v = 0.0 if abs(z.imag) < 5e-6 else z.imag
+    sign = "+" if im_v >= 0 else "-"
+    return f"{re_v:.5f} {sign} j{abs(im_v):.5f}"
 
 
 def _path(model, mode, target):
@@ -64,8 +67,9 @@ def hand_calc(model, mode_name, bus, prefault_v=1.0):
     for s in on["sources"]:
         z = equipment.source(s, mode["source_level"], base)
         sk = s["sk_max_mva"] if mode["source_level"] == "max" else s["sk_min_mva"]
+        x0_txt = f"{abs(z['z0']):.5f}" if z["z0"] is not None else "∞"
         steps.append(f"系统电源 {s['id']}：X1 = SB/Sk = {base:g}/{sk:g} = {z['z1'].imag:.5f}，"
-                     f"X0 = {abs(z['z0']) if z['z0'] is not None else float('inf'):.5f}。")
+                     f"X0 = {x0_txt}。")
     for g in on["generators"]:
         z = equipment.generator(g, base)
         steps.append(f"发电机 {g['id']}：X1 = Xd''×SB/SN = {g['xd2']:g}×{base:g}/{g['sn_mva']:g} = {z['z1'].imag:.5f}。")
@@ -104,7 +108,8 @@ def hand_calc(model, mode_name, bus, prefault_v=1.0):
         err = abs(zp - z1) / abs(z1)
         check_row = dict(method="辐射网串联阻抗手算", path=names, z_path=_c(zp), z_matrix=_c(z1),
                          relative_error=err, ok=err < 1e-6)
-        steps.append(f"独立复核：沿 {' → '.join(names)} 串联求和 Z1 = {_c(zp)}，与矩阵结果相对误差 {err:.2e}。")
+        err_txt = "0.0000%" if err < 1e-12 else (f"{err * 100:.6f}%" if err >= 1e-8 else f"{err:.2e}")
+        steps.append(f"独立复核：沿 {' → '.join(names)} 串联求和 Z1 = {_c(zp)}，与矩阵结果相对误差 {err_txt}。")
     else:
         steps.append(f"独立复核：{reason}。")
     return dict(mode=mode_name, bus=bus, kv_base=kv, i_base_ka=ib, z1=_c(z1), z2=_c(z2),

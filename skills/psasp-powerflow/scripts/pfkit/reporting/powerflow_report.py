@@ -1,7 +1,9 @@
 """Academic power-flow balance audit, GB/T 12325 voltage assessment and full-stack Word/Excel/LaTeX report builder."""
 from __future__ import annotations
 
+import io
 import math
+import re
 from pathlib import Path
 
 from ..common import check
@@ -9,6 +11,24 @@ from . import excel, latex
 from .word import Document
 
 _CN_SECTION = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+_INVALID_SHEET_RE = re.compile(r"[:\\/?*\[\]]")
+
+
+def _safe_sheet_name(book, base_name: str, suffix: str) -> str:
+    """Sanitize and deduplicate an Excel sheet name within Excel's 31-character rules."""
+    cleaned = _INVALID_SHEET_RE.sub("_", str(base_name or "工况")).strip().strip("'") or "工况"
+    max_base = max(1, 31 - len(suffix))
+    cand = f"{cleaned[:max_base]}{suffix}"
+    existing = {s.casefold() for s in book.sheetnames}
+    if cand.casefold() not in existing:
+        return cand
+    for seq in range(2, 100):
+        tag = f"_{seq}"
+        limit = max(1, 31 - len(suffix) - len(tag))
+        alt = f"{cleaned[:limit]}{tag}{suffix}"
+        if alt.casefold() not in existing:
+            return alt
+    return cand[:31]
 
 
 def _sec_title(index: int, text: str) -> str:
@@ -334,22 +354,35 @@ def _summarize_n1(
     return rows
 
 
-def _prepare_native_drawing(src_path: Path, dest: Path, index: int, dpi: int) -> Path:
-    """Validate and prepare a real software-exported drawing (.png/.emf/.svg) for Word embedding."""
+def _prepare_native_drawing(src_path: Path, dest: Path, index: int, dpi: int) -> tuple[Path, bool]:
+    """Validate and prepare a real software-exported drawing (.png/.bmp/.emf/.svg) for Word embedding."""
     check(src_path.is_file(), f"插图文件不存在：{src_path.name}")
     ext = src_path.suffix.lower()
-    if ext == ".png":
-        return src_path
+    raw = src_path.read_bytes()
     from .. import deliver
-    if ext == ".emf":
-        png_bytes, _ = deliver.render_emf_to_png(src_path.read_bytes(), dpi=dpi)
+    if ext == ".png":
+        deliver._check_content(".png", raw)
+        return src_path, False
+    if ext == ".bmp":
+        deliver._check_content(".bmp", raw)
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise RuntimeError("将原生 BMP 转为 Word 内嵌 PNG 需安装 Pillow") from exc
+        with Image.open(io.BytesIO(raw)) as im:
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, format="PNG", dpi=(dpi, dpi))
+            png_bytes = buf.getvalue()
+        deliver._check_content(".png", png_bytes)
+    elif ext == ".emf":
+        png_bytes, _ = deliver.render_emf_to_png(raw, dpi=dpi)
     elif ext == ".svg":
-        png_bytes, _ = deliver.render_svg_to_png(src_path.read_bytes(), dpi=dpi)
+        png_bytes, _ = deliver.render_svg_to_png(raw, dpi=dpi)
     else:
-        raise ValueError(f"仅支持嵌入真实软件原生导出的 PNG、EMF 或 SVG 图纸，不支持 {ext}")
+        raise ValueError(f"仅支持嵌入真实软件原生导出的 PNG、BMP、EMF 或 SVG 图纸，不支持 {ext}")
     out = dest / f"figure-{index:02d}-{src_path.stem}.png"
     out.write_bytes(png_bytes)
-    return out
+    return out, True
 
 
 def build_powerflow_report(
@@ -417,7 +450,7 @@ def build_powerflow_report(
     doc.heading(_sec_title(sec, "全网功率平衡与网损核算"), 1)
     bal_brief = []
     for lbl, _, a in audits:
-        dc_note = f"（含直流损耗 {a['dc_loss_mw']:.3f} MW）" if a["dc_count"] else ""
+        dc_note = f"（含直流损耗 {_num(a['dc_loss_mw'], 3)} MW）" if a["dc_count"] else ""
         bal_brief.append(
             f"{lbl}工况总有功发电 {_num(a['total_pg_mw'], 3)} MW、总有功负荷 {_num(a['total_pd_mw'], 3)} MW，"
             f"全网有功网损 {_num(a['total_loss_mw'], 3)} MW{dc_note}（网损率 {_num(a['loss_rate_pct'], 2)}%），"
@@ -451,11 +484,11 @@ def build_powerflow_report(
         vmax = a["voltage_max"]
         if vmin and vmax:
             v_desc = (
-                f"{lbl}工况实体母线电压介于 {vmin['vm']:.4f} p.u.（{vmin['name']}）"
-                f"至 {vmax['vm']:.4f} p.u.（{vmax['name']}），合格率 {a['voltage_pass_rate_pct']:.2f}%"
+                f"{lbl}工况实体母线电压介于 {_num(vmin['vm'], 4)} p.u.（{vmin['name']}）"
+                f"至 {_num(vmax['vm'], 4)} p.u.（{vmax['name']}），合格率 {_num(a['voltage_pass_rate_pct'], 2)}%"
             )
             if a["voltage_violations"]:
-                bad = "、".join(f"{v['name']}（{v['vm']:.4f} p.u.，偏差 {v['dev_pct']:+.2f}%）"
+                bad = "、".join(f"{v['name']}（{_num(v['vm'], 4)} p.u.，偏差 {_signed(v['dev_pct'], 2)}%）"
                                 for v in a["voltage_violations"][:6])
                 v_desc += f"，越限 {len(a['voltage_violations'])} 处：{bad}"
             v_sentences.append(v_desc)
@@ -496,10 +529,10 @@ def build_powerflow_report(
         notes_line = []
         if a["top_loaded_branches"]:
             top = a["top_loaded_branches"][0]
-            notes_line.append(f"最重负载支路为 {top['id']}（负载率 {top['load_pct']:.2f}%）")
+            notes_line.append(f"最重负载支路为 {top['id']}（负载率 {_num(top['load_pct'], 2)}%）")
         if a["max_loss_branch"]:
             ml = a["max_loss_branch"]
-            notes_line.append(f"单支路最大有功损耗位于 {ml['id']}（{ml['loss_mw']:.4f} MW）")
+            notes_line.append(f"单支路最大有功损耗位于 {ml['id']}（{_num(ml['loss_mw'], 4)} MW）")
         if a["overloaded_branches"]:
             notes_line.append(f"负载率达到或超过 {load_limit_pct:g}% 的重载支路共 {len(a['overloaded_branches'])} 条")
         if notes_line:
@@ -542,6 +575,25 @@ def build_powerflow_report(
             note=f"仅摘录前 60 条，全量见配套 Excel（共 {len(branches_all)} 条）。" if len(branches_all) > 60 else None,
         ))
 
+        dc_all = res.get("dc_lines") or []
+        if dc_all:
+            dc_head = ["直流回路", "I 侧", "J 侧", "Pi_ac\n/MW", "Pj_ac\n/MW", "Id1\n/kA", "Id2\n/kA", "损耗\n/MW"]
+            dc_rows = [
+                [dc.get("id") or f"DC-{dc.get('i')}-{dc.get('j')}", dc.get("i"), dc.get("j"),
+                 _num(dc.get("pi_mw"), 3), _num(dc.get("pj_mw"), 3),
+                 _num(dc.get("id1_ka"), 4), _num(dc.get("id2_ka"), 4), _num(dc.get("loss_mw"), 4)]
+                for dc in dc_all[:120]
+            ]
+            dc_note = f"共 {len(dc_all)} 回直流，表中列出前 120 条，全量明细见配套 Excel。" if len(dc_all) > 120 else None
+            doc.table(dc_head, dc_rows, caption=f"{lbl}直流线路潮流与损耗",
+                      align=["left", "center", "center", "right", "right", "right", "right", "right"],
+                      note=dc_note)
+            tex_blocks.append(latex.booktabs_table(
+                dc_head, dc_rows[:60], caption=f"{lbl}直流线路潮流与损耗", label=f"tab:dc_{idx}",
+                colspec="lccrrrrr",
+                note=f"仅摘录前 60 条，全量见配套 Excel（共 {len(dc_all)} 条）。" if len(dc_all) > 60 else None,
+            ))
+
     # 5. 双工况对比 / 调压与无功补偿前后对比分析（按需生成）
     comparison_summary = None
     if len(audits) >= 2 and comparison_mode != "none":
@@ -551,13 +603,19 @@ def build_powerflow_report(
         sec += 1
         if comparison_mode == "compensation":
             doc.heading(_sec_title(sec, "调压与无功补偿前后对比分析"), 1)
+            lr_mw = comparison_summary["loss_reduction_mw"]
+            lr_pct = comparison_summary["loss_reduction_pct"]
+            if lr_mw >= 0:
+                loss_change_txt = f"降低 {_num(lr_mw, 3)} MW，降损率 {_num(lr_pct, 2)}%"
+            else:
+                loss_change_txt = f"增加 {_num(-lr_mw, 3)} MW，增幅 {_num(-lr_pct, 2)}%"
             doc.paragraph(
                 f"对比“{left_lbl}”与“{right_lbl}”两个已核对工况：系统最低母线电压由 "
                 f"{_num(comparison_summary['vmin_before'], 4)} p.u. 变化至 {_num(comparison_summary['vmin_after'], 4)} p.u."
                 f"（{_signed(comparison_summary['vmin_delta'], 4)} p.u.），电压合格率变化 "
                 f"{_signed(comparison_summary['pass_rate_delta'], 2)} 个百分点；全网有功网损由 "
-                f"{comparison_summary['loss_before_mw']:.3f} MW 变化至 {comparison_summary['loss_after_mw']:.3f} MW"
-                f"（降低 {comparison_summary['loss_reduction_mw']:.3f} MW，降损率 {comparison_summary['loss_reduction_pct']:.2f}%）。",
+                f"{_num(comparison_summary['loss_before_mw'], 3)} MW 变化至 {_num(comparison_summary['loss_after_mw'], 3)} MW"
+                f"（{loss_change_txt}）。",
                 indent=True,
             )
             comp_head = ["指标", left_lbl, right_lbl, "变化量"]
@@ -579,10 +637,19 @@ def build_powerflow_report(
             ))
         else:
             doc.heading(_sec_title(sec, "双工况运行特性对比"), 1)
+            has_bus_d = bool(comparison_summary["bus_deltas"])
+            has_br_d = bool(comparison_summary["branch_deltas"])
+            if has_bus_d and has_br_d:
+                ref_txt = f"各节点电压偏移与支路潮流变化列于表\u00a0{doc._table_no + 1}～表\u00a0{doc._table_no + 2}。"
+            elif has_bus_d:
+                ref_txt = f"各节点电压偏移变化列于表\u00a0{doc._table_no + 1}。"
+            elif has_br_d:
+                ref_txt = f"各支路潮流变化列于表\u00a0{doc._table_no + 1}。"
+            else:
+                ref_txt = "两工况之间未发现同编号可比实体节点或支路。"
             doc.paragraph(
                 f"以“{left_lbl}”为基准对比“{right_lbl}”工况：全网有功网损变化 {_signed(comparison_summary['loss_delta_mw'], 3)} MW，"
-                f"最低母线电压变化 {_signed(comparison_summary['vmin_delta'], 4)} p.u.。"
-                f"各节点电压偏移与支路潮流变化列于表\u00a0{doc._table_no + 1}～表\u00a0{doc._table_no + 2}。",
+                f"最低母线电压变化 {_signed(comparison_summary['vmin_delta'], 4)} p.u.。{ref_txt}",
                 indent=True,
             )
 
@@ -640,14 +707,17 @@ def build_powerflow_report(
             note=f"支路重载阈值取 {load_limit_pct:g}%，电压限值依据 GB/T 12325-2008。",
         ))
 
-    # 7. 原生导出潮流图（仅接受真实软件导出的 PNG / EMF / SVG）
+    # 7. 原生导出潮流图（仅接受真实软件导出的 PNG / BMP / EMF / SVG）
     embedded_count = 0
+    generated_pngs: list[str] = []
     if drawings:
         sec += 1
         doc.heading(_sec_title(sec, "系统接线图与潮流分布图"), 1)
         doc.paragraph("以下图纸均由电力系统仿真软件原生导出，未经人工或脚本重绘。", indent=True, keep_next=True)
         for d_idx, d in enumerate(drawings, 1):
-            png_path = _prepare_native_drawing(Path(d["path"]), dest, d_idx, drawing_dpi)
+            png_path, generated = _prepare_native_drawing(Path(d["path"]), dest, d_idx, drawing_dpi)
+            if generated and png_path.name not in generated_pngs:
+                generated_pngs.append(png_path.name)
             doc.image(png_path, caption=str(d.get("caption") or "原生导出潮流分布图"))
             embedded_count += 1
 
@@ -659,22 +729,41 @@ def build_powerflow_report(
 
     # Excel summary workbook with live formulas on the balance & comparison sheets
     book = excel.new_book()
+    has_dc_any = any(a["dc_count"] > 0 for _, _, a in audits)
     bal_ws = book.create_sheet("功率平衡汇总")
-    bal_ws.append([
-        "工况", "总发电 MW", "总负荷 MW", "支路网损 MW", "并联损耗 MW", "网损率 %", "平衡误差 MW",
-        "总发电无功 Mvar", "总负荷无功 Mvar", "无功损耗 Mvar",
-        "电压合格率 %", "越限母线数", "重载支路数", "结论",
-    ])
-    for r_idx, (lbl, _, a) in enumerate(audits, 2):
+    if has_dc_any:
         bal_ws.append([
-            lbl, a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"] + a["dc_loss_mw"], a["shunt_loss_mw"],
-            f"=IF(ABS(B{r_idx})>0.000001, (D{r_idx}+E{r_idx})/B{r_idx}*100, 0)",
-            f"=B{r_idx}-C{r_idx}-D{r_idx}-E{r_idx}",
-            a["total_qg_mvar"], a["total_qd_mvar"], a["total_loss_mvar"],
-            a["voltage_pass_rate_pct"], len(a["voltage_violations"]), len(a["overloaded_branches"]),
-            "通过" if a["ok"] else "需复核",
+            "工况", "总发电 MW", "总负荷 MW", "交流支路损耗 MW", "并联损耗 MW", "直流损耗 MW",
+            "网损率 %", "平衡误差 MW",
+            "总发电无功 Mvar", "总负荷无功 Mvar", "无功损耗 Mvar",
+            "电压合格率 %", "越限母线数", "重载支路数", "结论",
         ])
-    excel.finish(bal_ws, formula_columns=("F", "G"))
+        for r_idx, (lbl, _, a) in enumerate(audits, 2):
+            bal_ws.append([
+                lbl, a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"], a["shunt_loss_mw"], a["dc_loss_mw"],
+                f"=IF(ABS(B{r_idx})>0.000001, (D{r_idx}+E{r_idx}+F{r_idx})/B{r_idx}*100, 0)",
+                f"=B{r_idx}-C{r_idx}-D{r_idx}-E{r_idx}-F{r_idx}",
+                a["total_qg_mvar"], a["total_qd_mvar"], a["total_loss_mvar"],
+                a["voltage_pass_rate_pct"], len(a["voltage_violations"]), len(a["overloaded_branches"]),
+                "通过" if a["ok"] else "需复核",
+            ])
+        excel.finish(bal_ws, formula_columns=("G", "H"))
+    else:
+        bal_ws.append([
+            "工况", "总发电 MW", "总负荷 MW", "支路网损 MW", "并联损耗 MW", "网损率 %", "平衡误差 MW",
+            "总发电无功 Mvar", "总负荷无功 Mvar", "无功损耗 Mvar",
+            "电压合格率 %", "越限母线数", "重载支路数", "结论",
+        ])
+        for r_idx, (lbl, _, a) in enumerate(audits, 2):
+            bal_ws.append([
+                lbl, a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"], a["shunt_loss_mw"],
+                f"=IF(ABS(B{r_idx})>0.000001, (D{r_idx}+E{r_idx})/B{r_idx}*100, 0)",
+                f"=B{r_idx}-C{r_idx}-D{r_idx}-E{r_idx}",
+                a["total_qg_mvar"], a["total_qd_mvar"], a["total_loss_mvar"],
+                a["voltage_pass_rate_pct"], len(a["voltage_violations"]), len(a["overloaded_branches"]),
+                "通过" if a["ok"] else "需复核",
+            ])
+        excel.finish(bal_ws, formula_columns=("F", "G"))
 
     if comparison_summary:
         cws = book.create_sheet("调压补偿前后对比" if comparison_mode == "compensation" else "双工况母线对比")
@@ -692,20 +781,26 @@ def build_powerflow_report(
         ], n1_matrix)
 
     for lbl, res, a in audits:
-        safe = lbl[:20].replace("/", "_").replace("\\", "_")
         bus_excel_rows = [dict(b, kv=_bus_kv(b)) for b in (res.get("buses") or [])]
-        excel.sheet(book, f"{safe}_母线", [
+        excel.sheet(book, _safe_sheet_name(book, lbl, "_母线"), [
             ("编号", "id"), ("名称", "name"), ("电压 pu", "vm"), ("电压 kV", "kv"),
             ("相角 °", "deg"), ("虚拟星点", "virtual"),
             ("Pg MW", "pg"), ("Qg Mvar", "qg"), ("Pd MW", "pd"), ("Qd Mvar", "qd"),
         ], bus_excel_rows)
-        excel.sheet(book, f"{safe}_支路", [
+        excel.sheet(book, _safe_sheet_name(book, lbl, "_支路"), [
             ("支路", "id"), ("类型", "kind"), ("首端", "i"), ("末端", "j"), ("回路", "circuit"),
             ("Pi MW", "pi"), ("Qi Mvar", "qi"), ("Pj MW", "pj"), ("Qj Mvar", "qj"),
             ("损耗 MW", "loss"), ("负载率 %", "load_pct"),
         ], res.get("branches") or [])
+        if res.get("dc_lines"):
+            excel.sheet(book, _safe_sheet_name(book, lbl, "_直流"), [
+                ("直流回路", "id"), ("I 侧", "i"), ("J 侧", "j"), ("回路", "circuit"),
+                ("Pi_ac MW", "pi_mw"), ("Qi_ac Mvar", "qi_mvar"),
+                ("Pj_ac MW", "pj_mw"), ("Qj_ac Mvar", "qj_mvar"),
+                ("Id1 kA", "id1_ka"), ("Id2 kA", "id2_ka"), ("损耗 MW", "loss_mw"),
+            ], res["dc_lines"])
         if a["voltage_violations"]:
-            excel.sheet(book, f"{safe}_越限", [
+            excel.sheet(book, _safe_sheet_name(book, lbl, "_越限"), [
                 ("编号", "id"), ("名称", "name"), ("基准电压 kV", "base_kv"),
                 ("电压 pu", "vm"), ("偏差 %", "dev_pct"), ("允许范围", "band"),
             ], a["voltage_violations"])
@@ -723,7 +818,7 @@ def build_powerflow_report(
             violated=sum(1 for r in n1_matrix if r["converged"] and r["status"] != "通过"),
             diverged=sum(1 for r in n1_matrix if not r["converged"]),
         ) if n1_matrix else None,
-        files=[doc_path.name, xlsx_path.name, tex_path.name],
+        files=[doc_path.name, xlsx_path.name, tex_path.name, *generated_pngs],
         latex_file=tex_path.name,
         embedded_native_drawings=embedded_count,
         synthetic_diagrams_disabled=True,

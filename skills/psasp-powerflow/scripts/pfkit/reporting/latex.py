@@ -5,6 +5,9 @@ Pure text formatting from verified numerical results; zero plotting or external 
 from __future__ import annotations
 
 from pathlib import Path
+import re
+
+_LABEL_BAD_RE = re.compile(r"[^A-Za-z0-9:_-]+")
 
 _TEX_MAP = {
     "\\": r"\textbackslash{}",
@@ -17,10 +20,23 @@ _TEX_MAP = {
     "}": r"\}",
     "~": r"\textasciitilde{}",
     "^": r"\textasciicircum{}",
+    "[": r"{[}",
+    "]": r"{]}",
+    "<": r"\textless{}",
+    ">": r"\textgreater{}",
+    "|": r"\textbar{}",
     "°": r"$^{\circ}$",
     "Δ": r"$\Delta$",
     "±": r"$\pm$",
     "∠": r"$\angle$",
+    "Ω": r"$\Omega$",
+    "μ": r"$\mu$",
+    "≤": r"$\le$",
+    "≥": r"$\ge$",
+    "×": r"$\times$",
+    "²": r"$^{2}$",
+    "³": r"$^{3}$",
+    "∞": r"$\infty$",
     "—": r"---",
     "–": r"--",
     "−": r"$-$",
@@ -48,16 +64,21 @@ def booktabs_table(
     ncols = len(headers)
     if colspec is None:
         colspec = "l" + "r" * max(0, ncols - 1) if ncols > 1 else "c"
+    safe_label = _LABEL_BAD_RE.sub("_", str(label or "tab:data")).strip("_") or "tab:data"
     lines = [
         r"\begin{table}[htbp]",
         r"  \centering",
         f"  \\caption{{{escape_tex(caption)}}}",
-        f"  \\label{{{label}}}",
+        f"  \\label{{{safe_label}}}",
+    ]
+    if ncols >= 7:
+        lines.append(r"  \small")
+    lines.extend([
         f"  \\begin{{tabular}}{{{colspec}}}",
         r"    \toprule",
         "    " + " & ".join(escape_tex(h) for h in headers) + r" \\",
         r"    \midrule",
-    ]
+    ])
     for row in rows:
         cells = [escape_tex(row[i] if i < len(row) else "") for i in range(ncols)]
         lines.append("    " + " & ".join(cells) + r" \\")
@@ -73,8 +94,9 @@ def booktabs_table(
 
 def write_tex_bundle(blocks: list[str], path: Path, *, title: str) -> Path:
     """Write standalone booktabs table snippets ready for \\input{} or direct copy."""
+    title_lines = [f"% {line.strip()}" for line in str(title or "").splitlines() if line.strip()] or ["% 电力系统计算三线表"]
     header = [
-        f"% {title}",
+        *title_lines,
         "% 依赖宏包：\\usepackage{booktabs}（中文稿件建议使用 ctexart / xeCJK）",
         "% 全部数值均来自已核对的仿真软件计算结果，可直接 \\input{} 或复制到论文正文。",
         "",
