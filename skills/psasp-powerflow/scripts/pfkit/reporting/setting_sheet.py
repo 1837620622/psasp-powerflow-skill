@@ -20,7 +20,7 @@ def _ct_ratio(entry):
     ct = (entry.get("transformer") or {}).get("ct_hv") or entry.get("ct")
     if isinstance(ct, dict):
         return ct.get("ratio")
-    if ct is None:
+    if ct is None or (isinstance(ct, str) and not ct.strip()):
         return None
     try:
         return float(ct)

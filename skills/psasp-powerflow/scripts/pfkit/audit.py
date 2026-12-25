@@ -5,6 +5,7 @@ import csv
 import io
 import math
 import re
+import stat
 import struct
 from decimal import Decimal, InvalidOperation, localcontext
 from itertools import islice
@@ -12,7 +13,7 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from . import textcodec
-from .common import Problem, check, digest, load, number, table
+from .common import Problem, _physical, check, digest, load, number, table
 
 SCHEMA = Path(__file__).resolve().parents[2] / "assets" / "psasp-741-schema.json"
 
@@ -44,14 +45,15 @@ def database(folder, dest):
     for path in sorted(folder.iterdir()):
         if path.suffix.lower() != ".myd":
             continue
-        check(not path.is_symlink(), "禁止数据库链接")
+        st = _physical(path)
+        check(st is not None and stat.S_ISREG(st.st_mode), "禁止数据库链接或特殊文件")
         name = path.stem.lower()
         if name not in specs:
             ignored.append(path.name)
             continue
         spec = specs[name]
         size = spec["bytes"]
-        length = path.stat().st_size
+        length = st.st_size
         check(length % size == 0 and length < 64_000_000, f"{name} 表结构不匹配，已停止")
         check(name not in counts, "同名数据表")
         before = digest(path)
@@ -59,15 +61,17 @@ def database(folder, dest):
         with path.open("rb") as fp:
             for _ in range(length // size):
                 buf = fp.read(size)
-                if buf[0] == 0:
+                check(len(buf) == size, f"{name} 读取不完整")
+                # MyISAM fixed-row bit 0 == 0 indicates a deleted record slot; bits 1..7 are NULL flags.
+                if (buf[0] & 1) == 0:
                     continue
                 record = {}
                 for col, (pos, typ, n) in spec["fields"].items():
                     data = buf[pos:pos+n]
                     if typ == "str":
-                        # The fixed-width MyISAM profile specifies a legacy byte field,
-                        # not a free-form text file. Never infer its layout from padding.
-                        x = textcodec.decode(data.rstrip(b"\x00 "), "gb18030")[0]
+                        # Truncate at first NUL byte in fixed C-string slots to ignore stale tail bytes.
+                        raw_str = data.split(b"\x00", 1)[0].rstrip(b" ")
+                        x = textcodec.decode(raw_str, "gb18030")[0]
                         check(all(ch.isprintable() for ch in x), f"{name} 字符串含控制符")
                     else:
                         x = struct.unpack("<i" if typ == "int" else "<d", data)[0]
@@ -372,6 +376,7 @@ _DIFF_COLUMNS = {
     "buses": ("vm", "kv", "deg", "pg", "pd", "qg", "qd"),
     "branches": ("pi", "qi", "pj", "qj", "loss", "load_pct"),
     "shunts": ("pi", "qi", "pj", "qj", "loss"),
+    "dc_lines": ("p_i_mw", "q_i_mvar", "p_j_mw", "q_j_mvar", "loss_mw"),
 }
 
 
@@ -448,7 +453,8 @@ def workbook(folder, result):
     for label, data in (("Run", [{"source": result["source"], "input_hash": result["input_hash"],
                                   "base_mva": result["base_mva"], **result["summary"]}]),
                         ("Buses", result["buses"]), ("Branches", result["branches"]),
-                        ("Shunts", result.get("shunts")), ("Iterations", result.get("trace")), ("PV-PQ", result.get("q_limits")),
+                        ("Shunts", result.get("shunts")), ("DC-Lines", result.get("dc_lines")),
+                        ("Iterations", result.get("trace")), ("PV-PQ", result.get("q_limits")),
                         ("Warnings", [{"warning": str(t)} for t in result.get("warnings", [])])):
         if not data:
             continue

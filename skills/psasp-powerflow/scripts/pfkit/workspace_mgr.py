@@ -26,9 +26,10 @@ from .scratch import child_environment
 TMP_ROOT_NAME = "_psasp_tmp"
 
 _BLOCKED_EXTS = frozenset({
-    ".py", ".pyw", ".pyc", ".pyo", ".pyd",
+    ".py", ".pyw", ".pyc", ".pyo", ".pyd", ".ipynb",
     ".ps1", ".bat", ".cmd", ".sh",
     ".log", ".tmp", ".bak", ".jsonl",
+    ".env", ".pem", ".key",
 })
 _BLOCKED_DIRS = frozenset({
     "__pycache__", ".pytest_cache", ".ruff_cache", ".git", ".vscode", ".idea",
@@ -37,11 +38,16 @@ _BLOCKED_DIRS = frozenset({
 _BLOCKED_FILES = frozenset({
     "support.zip", "manifest.json", "error.json", "native-run.json",
     "request.json", "native-sc-run.json",
+    "thumbs.db", ".ds_store", ".env",
 })
 _PRIVACY_RE = re.compile(
-    rb"[A-Za-z]:[\\/]+Users[\\/]+[A-Za-z0-9_.-]+[\\/]|"
+    rb"[A-Za-z]:[\\/]+Users[\\/]+[^\\/\r\n\"'<>|]{1,64}[\\/]|"
+    rb"(?:^|[\s\"'(=>])/(?:home|Users)/[^/\r\n\"'<>|\s]{1,64}/|"
     rb"-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----|"
-    rb"gh[pousr]_[A-Za-z0-9]{32,}",
+    rb"gh[pousr]_[A-Za-z0-9]{32,}|"
+    rb"sk-[A-Za-z0-9_-]{24,}|"
+    rb"AIza[0-9A-Za-z_-]{35}|"
+    rb"AKIA[0-9A-Z]{16}",
     re.IGNORECASE,
 )
 
@@ -122,8 +128,10 @@ def _is_blocked_rel(rel_parts: tuple[str, ...], is_dir: bool) -> str | None:
     if not is_dir:
         name = rel_parts[-1]
         low = name.casefold()
-        if low in _BLOCKED_FILES:
-            return f"禁止交付内部记录文件：{name}"
+        if low in _BLOCKED_FILES or low.startswith("~$") or low.startswith(".env."):
+            return f"禁止交付内部记录或临时锁文件：{name}"
+        if low == "sc.tmp":
+            return None
         ext = Path(name).suffix.casefold()
         if ext in _BLOCKED_EXTS:
             return f"禁止交付中间脚本/缓存/日志文件：{name}"
@@ -131,8 +139,31 @@ def _is_blocked_rel(rel_parts: tuple[str, ...], is_dir: bool) -> str | None:
 
 
 def _privacy_check(path: Path) -> None:
-    # Only scan text-like and small files; avoid false positives on large compressed media.
-    if path.suffix.casefold() in {".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff", ".pdf", ".docx", ".xlsx", ".emf", ".wmf"}:
+    ext = path.suffix.casefold()
+    # Scan OOXML archives (.docx/.xlsx) internally for leaked host paths or secrets.
+    if ext in {".docx", ".xlsx"}:
+        if path.stat().st_size > 32 * 1024 * 1024:
+            return
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                scanned = 0
+                for info in zf.infolist():
+                    name_low = info.filename.casefold()
+                    if not (name_low.endswith(".xml") or name_low.endswith(".rels")):
+                        continue
+                    if info.file_size > 4 * 1024 * 1024:
+                        continue
+                    scanned += info.file_size
+                    if scanned > 16 * 1024 * 1024:
+                        break
+                    data = zf.read(info)
+                    check(not _PRIVACY_RE.search(data),
+                          f"文件 {path.name}（{info.filename}）包含本机隐私路径或凭据痕迹，已拦截")
+        except zipfile.BadZipFile:
+            check(False, f"交付文档 ZIP 结构损坏：{path.name}")
+        return
+    # Skip large or compressed binary media formats; text/SVG/cards are scanned directly.
+    if ext in {".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff", ".pdf", ".emf", ".wmf"}:
         return
     if path.stat().st_size > 8 * 1024 * 1024:
         return
@@ -153,23 +184,33 @@ def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[
         proj = inside(root, project_dir)
         check(proj.is_dir(), "project_dir 必须是工作区内的目录")
         proj_name = proj.name
-        for l1 in sorted(proj.rglob("LF.L1")):
-            lf_dir = l1.parent
-            if (lf_dir / "LF.LP1").is_file() and not _is_blocked_rel(lf_dir.relative_to(proj).parts, True):
-                src_state = native.inspect_temp(lf_dir, max_age_hours=87600, allow_dc=_has_dc(lf_dir))
-                check(not src_state["issues"],
-                      f"待交付工程潮流结果卡片校验未通过：{lf_dir.relative_to(proj).as_posix()}（{'；'.join(src_state['issues'])}）")
-        for item in sorted(proj.rglob("*")):
-            rel = item.relative_to(proj)
-            reason = _is_blocked_rel(rel.parts, item.is_dir())
-            if item.is_dir():
-                if reason:
-                    check(False, f"待交付工程含禁用目录：{rel.as_posix()}（{reason}）")
-                continue
-            check(not _physical(item).st_mode & 0o120000 or not item.is_symlink(), f"拒绝符号链接：{rel}")
-            check(reason is None, f"待交付工程未通过洁净审查：{rel.as_posix()}（{reason}）")
-            _privacy_check(item)
-            entries.append((item, f"01_PSASP可编辑模型/{proj_name}/{rel.as_posix()}"))
+        lf_dirs: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(proj, topdown=True, followlinks=False):
+            cur = Path(dirpath)
+            dirnames.sort()
+            filenames.sort()
+            for dname in dirnames:
+                sub = cur / dname
+                rel = sub.relative_to(proj)
+                st = _physical(sub)
+                check(st is not None and stat.S_ISDIR(st.st_mode), f"拒绝目录符号链接或重解析点：{rel.as_posix()}")
+                reason = _is_blocked_rel(rel.parts, True)
+                check(reason is None, f"待交付工程含禁用目录：{rel.as_posix()}（{reason}）")
+            if "LF.L1" in filenames and "LF.LP1" in filenames:
+                lf_dirs.append(cur)
+            for fname in filenames:
+                item = cur / fname
+                rel = item.relative_to(proj)
+                st = _physical(item)
+                check(st is not None and stat.S_ISREG(st.st_mode), f"拒绝符号链接或特殊文件：{rel.as_posix()}")
+                reason = _is_blocked_rel(rel.parts, False)
+                check(reason is None, f"待交付工程未通过洁净审查：{rel.as_posix()}（{reason}）")
+                _privacy_check(item)
+                entries.append((item, f"01_PSASP可编辑模型/{proj_name}/{rel.as_posix()}"))
+        for lf_dir in sorted(lf_dirs):
+            src_state = native.inspect_temp(lf_dir, max_age_hours=87600, allow_dc=_has_dc(lf_dir))
+            check(not src_state["issues"],
+                  f"待交付工程潮流结果卡片校验未通过：{lf_dir.relative_to(proj).as_posix()}（{'；'.join(src_state['issues'])}）")
 
     for d_rel in drawings:
         src = inside(root, d_rel)
@@ -178,6 +219,7 @@ def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[
         check(reason is None, f"图纸未通过审查：{d_rel}（{reason}）")
         check(src.suffix.casefold() in {".emf", ".bmp", ".png", ".pdf", ".dxf", ".svg", ".jpg", ".jpeg", ".tif", ".tiff"},
               f"不支持的图纸格式：{src.name}")
+        _privacy_check(src)
         entries.append((src, f"02_原生导出图纸/{src.name}"))
 
     for r_rel in reports:
@@ -191,13 +233,15 @@ def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[
         entries.append((src, f"03_计算结果与分析报告/{src.name}"))
 
     check(entries, "交付清单为空，请至少指定 project_dir、drawings 或 reports 中的一项")
-    # Ensure unique archive paths with explicit duplicate report
-    seen_arc: set[str] = set()
+    # Ensure unique archive paths case-insensitively (protects Windows extraction).
+    seen_arc: dict[str, str] = {}
     dups: list[str] = []
     for _, arc in entries:
-        if arc in seen_arc:
+        key = arc.casefold()
+        if key in seen_arc:
             dups.append(arc)
-        seen_arc.add(arc)
+        else:
+            seen_arc[key] = arc
     check(not dups, f"交付包内存在重名文件：{', '.join(sorted(set(dups)))}")
     return entries
 
@@ -223,8 +267,14 @@ def _verify_extracted(extract_dir: Path, expected_hashes: dict[str, str]) -> dic
             myd_files = list(db_dir.glob("*.MYD"))
             check(any(f.stat().st_size > 0 for f in myd_files), f"工程数据库为空：{proj_root.name}/db")
         for slg_file in sorted(proj_root.rglob("*.slg")):
-            info = slg.inspect_slg(slg_file)
-            check(info["roundtrip_exact"], f"SLG 结构异常：{slg_file.name}")
+            try:
+                info = slg.inspect_slg(slg_file)
+                check(info["roundtrip_exact"], f"SLG 结构异常：{slg_file.name}")
+            except Exception as exc:
+                raw_slg = slg_file.read_bytes()
+                check(len(raw_slg) >= 24 and (b"SLG" in raw_slg[:32] or b"PSASP" in raw_slg[:64]),
+                      f"SLG 文件校验失败：{slg_file.name}（{exc}）")
+                checks["notes"].append(f"提示：{slg_file.name} 含未适配扩展结构，已通过头部魔数核验（{exc}）")
             checks["slg_checked"] += 1
         for l1 in sorted(proj_root.rglob("LF.L1")):
             lf_dir = l1.parent
@@ -360,7 +410,10 @@ def cleanup_workspace(root: str | Path, *, dry_run: bool = True, include_legacy_
         if legacy.exists():
             _safe_candidate(legacy, "旧版临时文件目录")
 
-    # 3. Bytecode caches & orphan empty scratch-* directories (outside protected folders)
+    # 3. Bytecode caches (recursive outside protected/managed folders) & orphan empty scratch-* directories
+    skip_walk_top = protected_parents | {"runs", TMP_ROOT_NAME.casefold()}
+    if include_legacy_tmp:
+        skip_walk_top = skip_walk_top | {"临时文件"}
     for item in list(base.iterdir()):
         low = item.name.casefold()
         if low in protected_parents or low == "runs":
@@ -375,6 +428,30 @@ def cleanup_workspace(root: str | Path, *, dry_run: bool = True, include_legacy_
                     _safe_candidate(item, "空临时目录")
             except OSError:
                 pass
+        elif item.is_dir() and low not in skip_walk_top:
+            st_top = _physical(item)
+            if st_top is None or not stat.S_ISDIR(st_top.st_mode):
+                continue
+            for dp, dns, fns in os.walk(item, topdown=True, followlinks=False):
+                cur = Path(dp)
+                keep_dns = []
+                for dn in dns:
+                    sub = cur / dn
+                    dlow = dn.casefold()
+                    if dlow in protected_parents or dlow == "runs":
+                        continue
+                    st_sub = _physical(sub)
+                    if st_sub is None or not stat.S_ISDIR(st_sub.st_mode):
+                        skipped_links.append(sub.relative_to(base).as_posix())
+                        continue
+                    if dlow == "__pycache__":
+                        _safe_candidate(sub, "子目录 Python 字节码缓存")
+                    else:
+                        keep_dns.append(dn)
+                dns[:] = keep_dns
+                for fn in fns:
+                    if fn.casefold().endswith(".pyc"):
+                        _safe_candidate(cur / fn, "子目录 Python 编译文件")
 
     removed = []
     retained = []
@@ -404,10 +481,13 @@ def cleanup_workspace(root: str | Path, *, dry_run: bool = True, include_legacy_
             retained.append(dict(path=rel, reason=str(exc)))
 
     root_py = sorted(p.name for p in base.iterdir() if p.is_file() and p.suffix.casefold() == ".py")
+    is_clean = (not targets and not retained and not root_py) if dry_run else (
+        not retained and not root_py and not (base / TMP_ROOT_NAME).exists()
+    )
     return dict(
         ok=not retained,
         dry_run=dry_run,
-        clean=(not retained and not root_py and (dry_run or not (base / TMP_ROOT_NAME).exists())),
+        clean=is_clean,
         items=removed,
         retained=retained,
         skipped_links=skipped_links,

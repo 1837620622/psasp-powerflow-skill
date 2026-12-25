@@ -23,6 +23,8 @@ v2.8.0 科研出版全栈与多专业实机适配：结合本机 PSASP 7.4.1 官
 
 v2.8.1 加固与实机终验：① 结合 Windows 崩溃日志与 `CrashDumps`（Qt 4.5.0 `qtaccessiblewidgets4.dll` 0xc0000005），`desktop.py` 默认跳过 Qt 窗口 MSAA 深度遍历；② `WMLFRTMsg.exe -nw` 在隔离 `TESTPRO\Temp` 实测交直流潮流 1 秒静默收敛（7 母线 8 支路，`dc_loss_mw=57.2544 MW`）；③ `probe.py` 移出 `wmms.exe` 并补全官方 `AppInOutFile.xml` 短路卡 `ST.SCC`/`ST.S14`/`ST.S11`；④ 五电压等级（500/220/110/35/10.5 kV）中文长站名三绕组变算例实测 `style="psasp"` 无头 NAD/SLD/MATRIX 65/65 读数与箭头校验全通过，300 DPI PNG 与 LibreOffice 渲染的 5 页学术 Word PDF 逐页目检零遮挡、零负零、零单字竖排。
 
+v2.8.2 全栈深水审计修复与物理验算：① 修复 `xiidm.py` 三绕组变压器绕组阻抗统一折算至星点额定基准 `rated_u0 = max(u_kv)`，兼容 `i < 0`/`j < 0` 双方向与非 1.0 分接头，经 `pypowsybl` OpenLoadFlow 与显式星点母线展开网络对账误差 `≤ 1e-6`（双绕组公式经本机官方 `TESTPRO` 真机复核误差 `≤ 1e-7`）；② 修复 `intent.py`/`mcp_server.py`/`service.py` 全链路路由与 JSON Schema 对齐（`cleanup` 预览、`xiidm` 协同、`slg`、只读防误触、`allow_dc` 全链路透传）；③ 精修 `powsybl.py`/`deliver.py`/`slg.py`（斜向图例避碰、3WT 五档配色、多段折线共享拐点同步、竖直母线与新宋体支持、符号链接无头浏览器放行）；④ 加固 `audit.py` MyISAM 删除位与 `\x00` 截断、`dynamics.py` 故障瞬间同时间戳与 `nominal_hz`、`sequence.py` 多重互感全量拆分与 `native_sc.py` 误杀免疫；⑤ 精修 Word/Excel/LaTeX 报告引擎（16 列宽精准归 5000、独立绘图 ID、表头/表注防分离、交直流独立表与直流损耗列、补偿增损动态切换“增加”、`δu` 数字格式）与 `workspace_mgr.py` 零泄露门禁（`.docx`/`.svg` 内嵌隐私扫描、子目录 `__pycache__` 递归清理、崩溃回执修复恢复）。
+
 自动化回归另外检查双工况卡片完整性、错误工况拦截、图纸来源记录、像素查重、临时脚本和截图遮挡处理。短路、暂态、小干扰及其他补丁的原生接口仍须在对应安装验证。
 
 ## 接口适用范围

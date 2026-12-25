@@ -248,7 +248,10 @@ def _antigravity(home, launch, *, remove=None):
         else:
             new = dict(command=launch[0], args=launch[1:], env={})
             if NAME in servers:
-                return ("already_registered" if servers[NAME] == new else "name_conflict"), None
+                cur = servers[NAME]
+                same = (cur.get("command") == launch[0] and cur.get("args") == launch[1:]
+                        and cur.get("enabled", True) is True and cur.get("disabled", False) is False)
+                return ("already_registered" if same else "name_conflict"), None
             servers[NAME] = new
         encoded = (json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode()
         if json.loads(encoded) != data:
@@ -271,7 +274,15 @@ def _antigravity(home, launch, *, remove=None):
                 return "check_failed", backup
             os.replace(temporary, path)
         else:
-            os.link(temporary, path)  # Atomic create-only, never replace a concurrent writer.
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                with os.fdopen(fd, "wb") as out:
+                    out.write(encoded)
+                    out.flush()
+                    os.fsync(out.fileno())
+            except Exception:
+                path.unlink(missing_ok=True)
+                raise
         success = "removed" if remove is not None else "registered"
         return (success if path.read_bytes() == encoded else "unverified"), backup
     except (OSError, ValueError, RuntimeError):
@@ -306,11 +317,18 @@ def _registration(client, home, work, *, remove=False):
                 or not isinstance(args, list)
                 or not all(isinstance(a, str) and a.isprintable() for a in args)):
             return "name_conflict"
-        # Accept both [script, --root, work] and [-B, script, --root, work].
-        if len(args) == 4 and args[0] == "-B":
-            script_arg, root_flag, root_arg = args[1], args[2], args[3]
-        elif len(args) == 3:
-            script_arg, root_flag, root_arg = args[0], args[1], args[2]
+        # Accept [-B], script, --root <work>, and optional --profile <group>.
+        rest = args[1:] if args and args[0] == "-B" else list(args)
+        if len(rest) == 3:
+            script_arg, root_flag, root_arg = rest[0], rest[1], rest[2]
+        elif len(rest) == 5 and rest[3] == "--profile" and rest[4] in {
+            "inspect", "audit", "solve", "draw", "protect", "deliver", "all",
+        }:
+            script_arg, root_flag, root_arg = rest[0], rest[1], rest[2]
+        elif len(rest) == 5 and rest[1] == "--profile" and rest[2] in {
+            "inspect", "audit", "solve", "draw", "protect", "deliver", "all",
+        }:
+            script_arg, root_flag, root_arg = rest[0], rest[3], rest[4]
         else:
             return "name_conflict"
         if (root_flag != "--root" or Path(script_arg) != script

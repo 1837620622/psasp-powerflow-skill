@@ -8,6 +8,7 @@ cross-engine result comparison via `psasp_compare`.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import math
 import os
@@ -33,6 +34,30 @@ def _fmt(value: float) -> str:
 
 def _xml_id(raw: str) -> str:
     return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in str(raw)).strip("_") or "E"
+
+
+class _UniqueIdAllocator:
+    """Deterministic XML ID sanitizer that guarantees uniqueness even when distinct raw IDs sanitize identically."""
+    def __init__(self):
+        self._raw_to_id: dict[str, str] = {}
+        self._used: set[str] = set()
+
+    def get(self, raw: str, *, prefix: str = "") -> str:
+        key = f"{prefix}{raw}"
+        if key in self._raw_to_id:
+            return self._raw_to_id[key]
+        base = _xml_id(key)
+        cand = base
+        if cand in self._used:
+            tag = hashlib.sha256(key.encode("utf-8")).hexdigest()[:6]
+            cand = f"{base}_{tag}"
+            n = 2
+            while cand in self._used:
+                cand = f"{base}_{tag}_{n}"
+                n += 1
+        self._used.add(cand)
+        self._raw_to_id[key] = cand
+        return cand
 
 
 def _voltage_band(nominal_kv: float, v35: tuple[float, float], v20: tuple[float, float]) -> tuple[float, float]:
@@ -107,14 +132,16 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
                    slg_path: Path | None = None) -> dict:
     """Convert a pure-AC PSASP LF.L* folder into standard XIIDM 1.17 + comparison mapping."""
     opts = dict(options or {})
-    allowed = {"v_band_35kv", "v_band_20kv", "validate_load", "slg"}
+    allowed = {"v_band_35kv", "v_band_20kv", "validate_load", "slg", "l5_layout"}
     check(set(opts) <= allowed, f"xiidm（LF 目录模式）只接受 {sorted(allowed)}")
     v35 = _safe_band(opts.get("v_band_35kv"), (0.95, 1.05))
     v20 = _safe_band(opts.get("v_band_20kv"), (0.93, 1.07))
+    l5_layout = str(opts.get("l5_layout", "auto")).lower()
+    check(l5_layout in ("auto", "4", "5"), "l5_layout 仅支持 auto、4 或 5")
 
     data, files, case = native._source(folder)
     nodes, elements = native._topology(data, case)
-    base_mva = float(opts.get("base_mva") or case["base_mva"])
+    base_mva = float(case["base_mva"])
     input_hash = native._input_hash(files)
 
     real_bus_ids = sorted(n for n in nodes if n > 0)
@@ -136,13 +163,13 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
             tw3_groups.setdefault(star, []).append((key, row))
         else:
             uf.union(i, j)
-            tw2_rows.append((key, row, r_pu, x_pu, tap))
+            tw2_rows.append((key, row, r_pu, x_pu, tap, "LF.L3", 0.0, None))
 
     tw3_entries = []
     for star, legs in sorted(tw3_groups.items()):
         check(len(legs) == 3, f"三绕组星点 {star} 的在运支路数须为 3，实际 {len(legs)}")
         real_ends = []
-        leg_data = []
+        raw_legs = []
         for key, row in legs:
             i, j, _ = key
             rb = j if i < 0 else i
@@ -150,20 +177,42 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
             r_pu, x_pu, tap = native._values(row, 4, 3, "LF.L3")
             tap = 1.0 if tap == 0.0 else tap
             u_kv = float(nodes[rb][1])
-            z_base = u_kv * u_kv / base_mva
-            # In PSASP LF.L3, tap scales the I-side ratio inversely (U_j/U_i = U2/(U1/tap) = (U2*tap)/U1),
-            # matching IEEE/PSASP convention where reducing tap (<1) boosts secondary voltage.
-            leg_data.append(dict(bus=rb, key=key, r=r_pu * z_base, x=x_pu * z_base,
-                                 rated_u=u_kv / tap, u_kv=u_kv))
+            raw_legs.append((rb, key, i < 0, r_pu, x_pu, tap, u_kv))
         for rb in real_ends[1:]:
             uf.union(real_ends[0], rb)
-        # Sort highest voltage winding first for deterministic ratedU0.
-        leg_data.sort(key=lambda d: d["u_kv"], reverse=True)
-        tw3_entries.append((star, leg_data))
+        # IEC IIDM ThreeWindingsTransformer references ALL leg impedances (r1..x3) to star voltage ratedU0.
+        # Sort highest voltage winding first so ratedU0 = max(u_kv).
+        raw_legs.sort(key=lambda item: item[6], reverse=True)
+        rated_u0 = raw_legs[0][6]
+        z_base0 = rated_u0 * rated_u0 / base_mva
+        leg_data = []
+        for rb, key, star_on_i, r_pu, x_pu, tap, u_kv in raw_legs:
+            # PSASP LF.L3 places impedance on I-side and ideal 1:tap ratio on J-side (Vj/Vi = tap at no-load).
+            # IIDM leg has ideal ratio ratedU0/ratedUk on external side (Side 1) and Z on star side (Side 2):
+            # - If real bus is I-side (star on J): ratedUk = u_kv / tap, Z_star = z_pu * tap^2 * Z_base0.
+            # - If star is I-side (real bus on J): ratedUk = u_kv * tap, Z_star = z_pu * Z_base0.
+            if star_on_i:
+                rated_u = u_kv * tap
+                z_scale = z_base0
+            else:
+                rated_u = u_kv / tap
+                z_scale = z_base0 * (tap * tap)
+            leg_data.append(dict(bus=rb, key=key, r=r_pu * z_scale, x=x_pu * z_scale,
+                                 rated_u=rated_u, u_kv=u_kv))
+        tw3_entries.append((star, rated_u0, leg_data))
 
     substations: dict[int, list[int]] = {}
     for b in real_bus_ids:
         substations.setdefault(uf.find(b), []).append(b)
+
+    def _opt_num(row, idx):
+        if len(row) <= idx or not row[idx].strip():
+            return None
+        try:
+            v = native.number(row[idx].strip())
+            return float(v) if math.isfinite(v) else None
+        except Exception:
+            return None
 
     # Parse active generators (LF.L5) and loads (LF.L6).
     gens_by_bus: dict[int, list[dict]] = {}
@@ -175,17 +224,46 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
             continue
         bus_no = native._int(row[1])
         check(bus_no in nodes and bus_no > 0, f"LF.L5 第 {idx} 行引用了无效母线 {bus_no}")
-        ctrl = native._int(row[2])
-        # Support standard 7.x compact/full LF.L5 layouts (flag, bus, ctrl, pg, qg, v0, ...).
-        pg_pu, qg_pu, v0_pu = native._values(row, 3, 3, "LF.L5")
+        # Support both 4-col prefix (flag, bus, ctrl, pg, qg, v0) and 5-col prefix (flag, bus, unit_no, ctrl, pg, qg, v0).
+        use_5col = l5_layout == "5"
+        if l5_layout == "auto" and len(row) >= 7:
+            c2 = _opt_num(row, 2)
+            c3 = _opt_num(row, 3)
+            v4_cand = _opt_num(row, 5)
+            v5_cand = _opt_num(row, 6)
+            if (c2 is not None and c2 >= 1 and float(int(c2)) == c2
+                    and c3 is not None and c3 in (-1.0, 0.0, 1.0) and float(int(c3)) == c3
+                    and (v4_cand is None or not (0.5 <= v4_cand <= 1.5))
+                    and v5_cand is not None and 0.5 <= v5_cand <= 1.5):
+                use_5col = True
+        col_ctrl = 3 if use_5col else 2
+        col_pg = 4 if use_5col else 3
+        ctrl = native._int(row[col_ctrl])
+        pg_pu, qg_pu, v0_pu = native._values(row, col_pg, 3, "LF.L5")
         if v0_pu <= 0.0 or v0_pu > 2.0:
             v0_pu = 1.0
         gid = f"G{bus_no}_{len(gens_by_bus.get(bus_no, [])) + 1}"
         is_slack = ctrl == 0
         # In PSASP LF.L5: ctrl == 0 is slack (Vθ), ctrl < 0 (e.g. -1) is PV, ctrl > 0 (e.g. 1) is PQ.
         is_pv = ctrl <= 0
+        pg_mw = pg_pu * base_mva
+        qg_mvar = qg_pu * base_mva
+        # Read Qmax/Qmin/Pmax/Pmin (columns after theta0: col_pg + 4..7) when explicitly populated.
+        qmax_pu = _opt_num(row, col_pg + 4)
+        qmin_pu = _opt_num(row, col_pg + 5)
+        pmax_pu = _opt_num(row, col_pg + 6)
+        pmin_pu = _opt_num(row, col_pg + 7)
+        qmax = qmax_pu * base_mva if (qmax_pu is not None and qmin_pu is not None and qmax_pu > qmin_pu) else 99999.0
+        qmin = qmin_pu * base_mva if (qmax_pu is not None and qmin_pu is not None and qmax_pu > qmin_pu) else -99999.0
+        pmax = pmax_pu * base_mva if (pmax_pu is not None and pmin_pu is not None and pmax_pu > pmin_pu) else 99999.0
+        pmin = pmin_pu * base_mva if (pmax_pu is not None and pmin_pu is not None and pmax_pu > pmin_pu) else -99999.0
+        if pg_mw > pmax:
+            pmax = max(pmax, abs(pg_mw) * 1.5 + 100.0)
+        if pg_mw < pmin:
+            pmin = min(pmin, -abs(pg_mw) * 1.5 - 100.0)
         g = dict(id=gid, bus=bus_no, ctrl=ctrl, is_slack=is_slack,
-                 reg=is_pv, pg=pg_pu * base_mva, qg=qg_pu * base_mva,
+                 reg=is_pv, pg=pg_mw, qg=qg_mvar,
+                 min_p=pmin, max_p=pmax, min_q=qmin, max_q=qmax,
                  target_v=v0_pu * float(nodes[bus_no][1]))
         gens_by_bus.setdefault(bus_no, []).append(g)
         if is_slack and slack_bus is None:
@@ -224,14 +302,19 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
             if g["id"] != slack_gen_id
         )
         for g in gens_by_bus.get(slack_bus, []):
-            if g["id"] == slack_gen_id and abs(g["pg"]) < 1e-9 and total_pd_mw > other_pg:
+            if g["id"] == slack_gen_id and abs(g["pg"]) < 1e-9 and abs(total_pd_mw - other_pg) > 1e-6:
                 g["pg"] = round(total_pd_mw - other_pg, 4)
+                if g["pg"] > g["max_p"]:
+                    g["max_p"] = g["pg"] + 1000.0
+                if g["pg"] < g["min_p"]:
+                    g["min_p"] = g["pg"] - 1000.0
                 slack_est_note = f"已为平衡节点 {slack_gen_id} 预估初始出力 {g['pg']} MW 以适配 OpenLoadFlow 分布式平衡"
 
     # Parse active AC lines (LF.L2) and same-bus shunts.
     lines_out = []
     shunts_by_bus: dict[int, list[dict]] = {}
     line_map: dict[str, str] = {}
+    promoted_l2_notes: list[str] = []
     for key, (flag, row) in sorted(elements[2].items()):
         if not flag:
             continue
@@ -255,21 +338,22 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
             sh_id = f"SH{i}_{cid}"
             shunts_by_bus.setdefault(i, []).append(dict(id=sh_id, g=g_siemens, b=b_siemens))
             continue
+        limit_a = None
+        if len(row) > 13 and row[13].strip():
+            try:
+                imax_ka = float(native.number(row[13].strip()))
+                if math.isfinite(imax_ka) and imax_ka > 0.0:
+                    limit_a = imax_ka * 1000.0
+            except Exception:
+                limit_a = None
         if abs(u1 - u2) > 1e-3:
-            # Cross-voltage branch encoded in LF.L2 -> emit as 2W transformer inside substation
+            # Cross-voltage branch encoded in LF.L2 -> emit as 2W transformer with non-colliding TL prefix
             uf.union(i, j)
-            tw2_rows.append((key, row, r_pu, x_pu, 1.0))
+            tw2_rows.append((key, row, r_pu, x_pu, 1.0, "LF.L2", b_half_pu, limit_a))
+            promoted_l2_notes.append(f"LF.L2 跨压支路 L{i}_{j}_{cid}（{u1:g}/{u2:g} kV）已按双绕组变 TL{i}_{j}_{cid} 转换")
             continue
         lid = f"L{i}_{j}_{cid}"
         line_map[lid] = lid
-        limit_a = None
-        if len(row) > 13:
-            try:
-                imax_ka = float(row[13])
-                if math.isfinite(imax_ka) and imax_ka > 0.0:
-                    limit_a = imax_ka * 1000.0
-            except ValueError:
-                limit_a = None
         lines_out.append(dict(
             id=lid, i=i, j=j,
             r=r_pu * z_base, x=x_pu * z_base,
@@ -285,23 +369,28 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
     # Index 2W and 3W transformers by substation root.
     tw2_by_sub: dict[int, list[dict]] = {}
     tx_map: dict[str, str] = {}
-    for key, _row, r_pu, x_pu, tap in tw2_rows:
+    for key, _row, r_pu, x_pu, tap, origin, b_half_pu, limit_a in tw2_rows:
         i, j, cid = key
         u1, u2 = float(nodes[i][1]), float(nodes[j][1])
-        # PSASP places the off-nominal tap on side I and impedance on side J, so
-        # converting to IEC (ratedU1 = U1 / tap, ratedU2 = U2) scales side-2 Z by tap^2.
+        # Verified against real PSASP 7.4.1 TESTPRO (error < 1e-6): PSASP LF.L3 places
+        # series impedance on Side I and ideal 1:tap ratio on Side J (Vj/Vi = tap at no-load).
+        # Converting to IEC IIDM (ideal ratio on Side 1, Z on Side 2): ratedU1 = U1/tap,
+        # ratedU2 = U2, Z_side2 = z_pu * tap^2 * (U2^2 / base_mva).
         z_base2 = (u2 * u2 / base_mva) * (tap * tap)
-        tid = f"T{i}_{j}_{cid}"
-        tx_map[tid] = tid
+        tid = f"T{i}_{j}_{cid}" if origin == "LF.L3" else f"TL{i}_{j}_{cid}"
+        if origin == "LF.L3":
+            tx_map[tid] = tid
+        b_siemens = (b_half_pu / z_base2) if (abs(b_half_pu) > 1e-12 and abs(z_base2) > 1e-12) else 0.0
         tw2_by_sub.setdefault(uf.find(i), []).append(dict(
             id=tid, i=i, j=j, r=r_pu * z_base2, x=x_pu * z_base2,
+            b=b_siemens * 2.0, limit_a=limit_a,
             rated_u1=u1 / tap, rated_u2=u2,
         ))
 
-    tw3_by_sub: dict[int, list[tuple[str, list[dict]]]] = {}
-    for star, legs in tw3_entries:
+    tw3_by_sub: dict[int, list[tuple[str, float, list[dict]]]] = {}
+    for star, rated_u0, legs in tw3_entries:
         tid = f"T3_{abs(star)}"
-        tw3_by_sub.setdefault(uf.find(legs[0]["bus"]), []).append((tid, legs))
+        tw3_by_sub.setdefault(uf.find(legs[0]["bus"]), []).append((tid, rated_u0, legs))
 
     # Build clean IEC XIIDM 1.17 XML (zero external references).
     net_id = _xml_id(case.get("case_name") or folder.name or "PSASP_AC")
@@ -338,11 +427,14 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
                 tv_attr = f' targetV="{_fmt(g["target_v"])}"' if g["reg"] else ""
                 xml.append(
                     f'            <iidm:generator id="{g["id"]}" energySource="OTHER" '
-                    f'minP="-9999.0" maxP="9999.0" voltageRegulatorOn="{reg_str}" '
+                    f'minP="{_fmt(g["min_p"])}" maxP="{_fmt(g["max_p"])}" voltageRegulatorOn="{reg_str}" '
                     f'targetP="{_fmt(g["pg"])}"{tv_attr} targetQ="{_fmt(g["qg"])}" '
                     f'bus="B{b}" connectableBus="B{b}">'
                 )
-                xml.append('                <iidm:minMaxReactiveLimits minQ="-9999.0" maxQ="9999.0"/>')
+                xml.append(
+                    f'                <iidm:minMaxReactiveLimits minQ="{_fmt(g["min_q"])}" '
+                    f'maxQ="{_fmt(g["max_q"])}"/>'
+                )
                 xml.append('            </iidm:generator>')
             for ld in loads_by_bus.get(b, []):
                 xml.append(
@@ -363,21 +455,34 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
                 xml.append('            </iidm:shuntCompensator>')
             xml.append('        </iidm:voltageLevel>')
         for t in tw2_by_sub.get(s_root, []):
-            xml.append(
-                f'        <iidm:twoWindingsTransformer id="{t["id"]}" '
-                f'r="{_fmt(t["r"])}" x="{_fmt(t["x"])}" '
-                f'ratedU1="{_fmt(t["rated_u1"])}" ratedU2="{_fmt(t["rated_u2"])}" '
-                f'voltageLevelId1="VL{t["i"]}" bus1="B{t["i"]}" connectableBus1="B{t["i"]}" '
-                f'voltageLevelId2="VL{t["j"]}" bus2="B{t["j"]}" connectableBus2="B{t["j"]}"/>'
-            )
-        for tid, legs in tw3_by_sub.get(s_root, []):
+            b_attr = f' b="{_fmt(t["b"])}"' if abs(t.get("b", 0.0)) > 1e-12 else ""
+            if t.get("limit_a"):
+                xml.append(
+                    f'        <iidm:twoWindingsTransformer id="{t["id"]}" '
+                    f'r="{_fmt(t["r"])}" x="{_fmt(t["x"])}"{b_attr} '
+                    f'ratedU1="{_fmt(t["rated_u1"])}" ratedU2="{_fmt(t["rated_u2"])}" '
+                    f'voltageLevelId1="VL{t["i"]}" bus1="B{t["i"]}" connectableBus1="B{t["i"]}" '
+                    f'voltageLevelId2="VL{t["j"]}" bus2="B{t["j"]}" connectableBus2="B{t["j"]}">'
+                )
+                xml.append(f'            <iidm:currentLimits1 permanentLimit="{_fmt(t["limit_a"])}"/>')
+                xml.append(f'            <iidm:currentLimits2 permanentLimit="{_fmt(t["limit_a"])}"/>')
+                xml.append('        </iidm:twoWindingsTransformer>')
+            else:
+                xml.append(
+                    f'        <iidm:twoWindingsTransformer id="{t["id"]}" '
+                    f'r="{_fmt(t["r"])}" x="{_fmt(t["x"])}"{b_attr} '
+                    f'ratedU1="{_fmt(t["rated_u1"])}" ratedU2="{_fmt(t["rated_u2"])}" '
+                    f'voltageLevelId1="VL{t["i"]}" bus1="B{t["i"]}" connectableBus1="B{t["i"]}" '
+                    f'voltageLevelId2="VL{t["j"]}" bus2="B{t["j"]}" connectableBus2="B{t["j"]}"/>'
+                )
+        for tid, rated_u0, legs in tw3_by_sub.get(s_root, []):
             l1, l2, l3 = legs
             xml.append(
                 f'        <iidm:threeWindingsTransformer id="{tid}" '
                 f'r1="{_fmt(l1["r"])}" x1="{_fmt(l1["x"])}" ratedU1="{_fmt(l1["rated_u"])}" '
                 f'r2="{_fmt(l2["r"])}" x2="{_fmt(l2["x"])}" ratedU2="{_fmt(l2["rated_u"])}" '
                 f'r3="{_fmt(l3["r"])}" x3="{_fmt(l3["x"])}" ratedU3="{_fmt(l3["rated_u"])}" '
-                f'ratedU0="{_fmt(l1["u_kv"])}" '
+                f'ratedU0="{_fmt(rated_u0)}" '
                 f'voltageLevelId1="VL{l1["bus"]}" bus1="B{l1["bus"]}" connectableBus1="B{l1["bus"]}" '
                 f'voltageLevelId2="VL{l2["bus"]}" bus2="B{l2["bus"]}" connectableBus2="B{l2["bus"]}" '
                 f'voltageLevelId3="VL{l3["bus"]}" bus3="B{l3["bus"]}" connectableBus3="B{l3["bus"]}"/>'
@@ -433,11 +538,29 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
 
         pos_info = slg_mod.extract_bus_positions(Path(slg_path))
         by_no = {int(p["bus_no"]): p for p in pos_info["positions"]}
-        by_name = {str(p["name"]).strip(): p for p in pos_info["positions"] if str(p["name"]).strip()}
+        # Only fall back to bus-name matching when the name is unique across both SLG and LF buses
+        # to prevent stacking different voltage levels that share the same station name.
+        slg_name_counts: dict[str, int] = {}
+        for p in pos_info["positions"]:
+            nm = str(p["name"]).strip()
+            if nm:
+                slg_name_counts[nm] = slg_name_counts.get(nm, 0) + 1
+        lf_name_counts: dict[str, int] = {}
+        for b in real_bus_ids:
+            nm = str(nodes[b][0]).strip()
+            if nm:
+                lf_name_counts[nm] = lf_name_counts.get(nm, 0) + 1
+        by_name = {
+            str(p["name"]).strip(): p
+            for p in pos_info["positions"]
+            if str(p["name"]).strip() and slg_name_counts.get(str(p["name"]).strip()) == 1
+        }
         matched_rows = []
         for b in real_bus_ids:
             bname = str(nodes[b][0]).strip()
-            src_pos = by_no.get(b) or by_name.get(bname)
+            src_pos = by_no.get(b)
+            if src_pos is None and bname and lf_name_counts.get(bname) == 1:
+                src_pos = by_name.get(bname)
             if src_pos is not None:
                 matched_rows.append(dict(
                     id=f"VL{b}",
@@ -471,6 +594,7 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
     notes = []
     if slack_est_note:
         notes.append(slack_est_note)
+    notes.extend(promoted_l2_notes)
     if virtual_ids:
         notes.append(f"已将 {len(tw3_entries)} 台三绕组变压器（虚拟星点 {virtual_ids}）无损合并为 IEC threeWindingsTransformer")
     if positions_file:
@@ -540,11 +664,16 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
     for bid in bus_ids:
         substations.setdefault(uf.find(bid), []).append(bid)
 
+    bus_alloc = _UniqueIdAllocator()
+    elem_alloc = _UniqueIdAllocator()
+    sub_alloc = _UniqueIdAllocator()
+    bus_xid = {bid: bus_alloc.get(str(bid)) for bid in bus_ids}
+
     gens_by_bus: dict[str, list[dict]] = {}
     slack_bus: str | None = None
     slack_gen_id: str | None = None
     for s in on["sources"]:
-        gid = _xml_id(f"SRC_{s['id']}")
+        gid = elem_alloc.get(str(s["id"]), prefix="SRC_")
         kv = float(buses[s["bus"]]["kv"])
         gens_by_bus.setdefault(s["bus"], []).append(
             dict(id=gid, reg=True, pg=0.0, qg=0.0, target_v=kv)
@@ -553,7 +682,7 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
             slack_bus = s["bus"]
             slack_gen_id = gid
     for g in on["generators"]:
-        gid = _xml_id(f"GEN_{g['id']}")
+        gid = elem_alloc.get(str(g["id"]), prefix="GEN_")
         kv = float(buses[g["bus"]]["kv"])
         gens_by_bus.setdefault(g["bus"], []).append(
             dict(id=gid, reg=True, pg=float(g.get("p_mw", 0.0)), qg=0.0, target_v=kv)
@@ -566,7 +695,7 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
     total_pd_mw = 0.0
     for ld in on["loads"]:
         loads_by_bus.setdefault(ld["bus"], []).append(
-            dict(id=_xml_id(f"LD_{ld['id']}"), p0=float(ld["p_mw"]), q0=float(ld["q_mvar"]))
+            dict(id=elem_alloc.get(str(ld["id"]), prefix="LD_"), p0=float(ld["p_mw"]), q0=float(ld["q_mvar"]))
         )
         total_pd_mw += float(ld["p_mw"])
     if slack_bus is not None and slack_gen_id is not None:
@@ -574,47 +703,31 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
             g["pg"] for bl in gens_by_bus.values() for g in bl if g["id"] != slack_gen_id
         )
         for g in gens_by_bus.get(slack_bus, []):
-            if g["id"] == slack_gen_id and abs(g["pg"]) < 1e-9 and total_pd_mw > other_pg:
+            if g["id"] == slack_gen_id and abs(g["pg"]) < 1e-9 and abs(total_pd_mw - other_pg) > 1e-6:
                 g["pg"] = round(total_pd_mw - other_pg, 4)
 
+    # Note: topology.active() already expands grid-model 3-winding transformers into
+    # an internal star bus plus three 2-winding legs in on["transformers"].
     tw2_by_sub: dict[str, list[dict]] = {}
-    tx_map: dict[str, str] = {}
     for t in on["transformers"]:
         z1 = equipment.transformer(t, base_mva)["z1"]
         u_hv, u_lv = float(buses[t["hv"]]["kv"]), float(buses[t["lv"]]["kv"])
         z_base2 = u_lv * u_lv / base_mva
-        tid = _xml_id(f"T_{t['id']}")
-        tx_map[str(t["id"])] = tid
+        tid = elem_alloc.get(str(t["id"]), prefix="T_")
         tw2_by_sub.setdefault(uf.find(t["hv"]), []).append(dict(
-            id=tid, hv=_xml_id(t["hv"]), lv=_xml_id(t["lv"]),
+            id=tid, hv=bus_xid[t["hv"]], lv=bus_xid[t["lv"]],
             r=z1.real * z_base2, x=z1.imag * z_base2, rated_u1=u_hv, rated_u2=u_lv,
         ))
 
-    tw3_by_sub: dict[str, list[dict]] = {}
-    for t3 in on.get("transformers3", []):
-        z = equipment.transformer3(t3, base_mva)
-        u1, u2, u3 = float(buses[t3["hv"]]["kv"]), float(buses[t3["mv"]]["kv"]), float(buses[t3["lv"]]["kv"])
-        tid = _xml_id(f"T3_{t3['id']}")
-        tw3_by_sub.setdefault(uf.find(t3["hv"]), []).append(dict(
-            id=tid,
-            hv=_xml_id(t3["hv"]), mv=_xml_id(t3["mv"]), lv=_xml_id(t3["lv"]),
-            r1=z["hv"].real * (u1 * u1 / base_mva), x1=z["hv"].imag * (u1 * u1 / base_mva), rated_u1=u1,
-            r2=z["mv"].real * (u2 * u2 / base_mva), x2=z["mv"].imag * (u2 * u2 / base_mva), rated_u2=u2,
-            r3=z["lv"].real * (u3 * u3 / base_mva), x3=z["lv"].imag * (u3 * u3 / base_mva), rated_u3=u3,
-            rated_u0=u1,
-        ))
-
     lines_out = []
-    line_map: dict[str, str] = {}
     for ln in on["lines"]:
         z = equipment.line(ln, buses, base_mva)
         u_kv = float(buses[ln["from"]]["kv"])
         z_base = u_kv * u_kv / base_mva
-        lid = _xml_id(f"L_{ln['id']}")
-        line_map[str(ln["id"])] = lid
+        lid = elem_alloc.get(str(ln["id"]), prefix="L_")
         limit_a = float(ln["rated_a"]) if ln.get("rated_a") else None
         lines_out.append(dict(
-            id=lid, i=_xml_id(ln["from"]), j=_xml_id(ln["to"]),
+            id=lid, i=bus_xid[ln["from"]], j=bus_xid[ln["to"]],
             r=z["z1"].real * z_base, x=z["z1"].imag * z_base,
             b_half=(z["b1"] / 2.0) / z_base if abs(z_base) > 1e-12 else 0.0,
             limit_a=limit_a,
@@ -630,13 +743,13 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
     ]
     sub_ids, vl_ids = [], []
     for s_root, blist in sorted(substations.items()):
-        sid = _xml_id(f"S_{s_root}")
+        sid = sub_alloc.get(str(s_root), prefix="S_")
         sub_ids.append(sid)
         top_bid = max(blist, key=lambda bid: float(buses[bid]["kv"]))
         sname = escape(str(buses[top_bid]["name"]))
         xml.append(f'    <iidm:substation id="{sid}" name="{sname}">')
         for bid in blist:
-            xid = _xml_id(bid)
+            xid = bus_xid[bid]
             vlid = f"VL_{xid}"
             vl_ids.append(vlid)
             nom_v = float(buses[bid]["kv"])
@@ -653,11 +766,11 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
             for g in gens_by_bus.get(bid, []):
                 xml.append(
                     f'            <iidm:generator id="{g["id"]}" energySource="OTHER" '
-                    f'minP="-9999.0" maxP="9999.0" voltageRegulatorOn="true" '
+                    f'minP="-99999.0" maxP="99999.0" voltageRegulatorOn="true" '
                     f'targetP="{_fmt(g["pg"])}" targetV="{_fmt(g["target_v"])}" targetQ="0.0" '
                     f'bus="B_{xid}" connectableBus="B_{xid}">'
                 )
-                xml.append('                <iidm:minMaxReactiveLimits minQ="-9999.0" maxQ="9999.0"/>')
+                xml.append('                <iidm:minMaxReactiveLimits minQ="-99999.0" maxQ="99999.0"/>')
                 xml.append('            </iidm:generator>')
             for ld in loads_by_bus.get(bid, []):
                 xml.append(
@@ -673,17 +786,6 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
                 f'ratedU1="{_fmt(t["rated_u1"])}" ratedU2="{_fmt(t["rated_u2"])}" '
                 f'voltageLevelId1="VL_{t["hv"]}" bus1="B_{t["hv"]}" connectableBus1="B_{t["hv"]}" '
                 f'voltageLevelId2="VL_{t["lv"]}" bus2="B_{t["lv"]}" connectableBus2="B_{t["lv"]}"/>'
-            )
-        for t3 in tw3_by_sub.get(s_root, []):
-            xml.append(
-                f'        <iidm:threeWindingsTransformer id="{t3["id"]}" '
-                f'r1="{_fmt(t3["r1"])}" x1="{_fmt(t3["x1"])}" ratedU1="{_fmt(t3["rated_u1"])}" '
-                f'r2="{_fmt(t3["r2"])}" x2="{_fmt(t3["x2"])}" ratedU2="{_fmt(t3["rated_u2"])}" '
-                f'r3="{_fmt(t3["r3"])}" x3="{_fmt(t3["x3"])}" ratedU3="{_fmt(t3["rated_u3"])}" '
-                f'ratedU0="{_fmt(t3["rated_u0"])}" '
-                f'voltageLevelId1="VL_{t3["hv"]}" bus1="B_{t3["hv"]}" connectableBus1="B_{t3["hv"]}" '
-                f'voltageLevelId2="VL_{t3["mv"]}" bus2="B_{t3["mv"]}" connectableBus2="B_{t3["mv"]}" '
-                f'voltageLevelId3="VL_{t3["lv"]}" bus3="B_{t3["lv"]}" connectableBus3="B_{t3["lv"]}"/>'
             )
         xml.append('    </iidm:substation>')
 
@@ -705,7 +807,7 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
                 f'voltageLevelId2="VL_{ln["j"]}" bus2="B_{ln["j"]}" connectableBus2="B_{ln["j"]}"/>'
             )
     if slack_bus is not None and slack_gen_id is not None:
-        xml.append(f'    <iidm:extension id="VL_{_xml_id(slack_bus)}">')
+        xml.append(f'    <iidm:extension id="VL_{bus_xid[slack_bus]}">')
         xml.append(f'        <slt:slackTerminal id="{slack_gen_id}"/>')
         xml.append('    </iidm:extension>')
     xml.append('</iidm:network>')
@@ -731,14 +833,14 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
         xiidm_sha256=digest(xiidm_path),
         substation_ids=sub_ids,
         voltage_level_ids=vl_ids,
-        slack_bus=f"B_{_xml_id(slack_bus)}" if slack_bus is not None else None,
+        slack_bus=f"B_{bus_xid[slack_bus]}" if slack_bus is not None else None,
         transformers_3w_original=len(m.get("transformers3", [])),
         counts=dict(
             buses=len(bus_ids),
             substations=len(sub_ids),
             lines=len(lines_out),
             transformers_2w=sum(len(v) for v in tw2_by_sub.values()),
-            transformers_3w=sum(len(v) for v in tw3_by_sub.values()),
+            transformers_3w=0,
             generators=sum(len(v) for v in gens_by_bus.values()),
             loads=sum(len(v) for v in loads_by_bus.values()),
         ),

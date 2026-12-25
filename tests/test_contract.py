@@ -69,8 +69,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(set(re.findall(r"\bpsasp_[a-z_]+\b", guide)), set(tools))
         self.assertEqual(set(ACTIONS) - set(re.findall(r"`([a-z]+)`", guide)), set())
         for tool, keys in {
-            "psasp_temp": {"folder", "max_age_hours"},
-            "psasp_diagnose": {"folder", "max_age_hours"},
+            "psasp_temp": {"folder", "max_age_hours", "allow_dc"},
+            "psasp_diagnose": {"folder", "max_age_hours", "allow_dc"},
             "psasp_read_page": {"run", "table", "offset", "limit"},
             "psasp_batch": {"folder", "plan_run", "plan_hash", "profile", "confirm", "timeout"},
             "psasp_audit_export": {"run", "exported", "mapping"},

@@ -136,7 +136,12 @@ def _has_text(blob):
 
 
 def _row(line):
-    quote = '"' if '"' in line and "'" not in line else "'"
+    """Parse one comma-separated PSASP card row supporting single- and double-quoted fields."""
+    stripped = line.lstrip()
+    if stripped.startswith('"') or (',' in line and re.search(r'(?:^|,)\s*"', line) and not re.search(r"(?:^|,)\s*'", line)):
+        quote = '"'
+    else:
+        quote = "'"
     try:
         normalized = re.sub(r"(['\"])\s+(?=,|$)", r"\1", line)
         raw = next(csv.reader([normalized], skipinitialspace=True, quotechar=quote, strict=True))
@@ -200,13 +205,13 @@ def _key(row, col, field):
     return i, j, circuit
 
 
-def _topology(data, info, *, allow_dc: bool = False):
+def _topology(data, info):
     nodes, elements = {}, {}
     for n, r in enumerate(_rows(data, "LF.L1"), 1):
         check(len(r) >= 2 and bool(r[0]), f"LF.L1 第 {n} 行缺名称或基准电压")
         base = number(r[1])
         # PSASP 7.x keeps deleted bus slots as 'NULL*' with Vbase == 0.0 in some projects (e.g. TESTPRO).
-        if allow_dc and base == 0.0 and r[0].upper().startswith("NULL"):
+        if base == 0.0 and r[0].upper().startswith("NULL"):
             continue
         check(base > 0, f"LF.L1 第 {n} 行基准电压非法")
         nodes[n] = r[0], base
@@ -304,7 +309,7 @@ def _diagnose(data, files, max_age_h=168, *, age_as_warning=False, allow_dc: boo
     if not problems:
         try:
             case = output["case"] = _header(data, allow_dc=allow_dc)
-            _topology(data, case, allow_dc=allow_dc)
+            _topology(data, case)
             output["ready_to_run"] = True
         except (ValueError, IndexError) as exc:
             problems.append(f"输入结构 {exc}")
@@ -396,7 +401,7 @@ def inspect_temp(folder: Path, max_age_hours=168, *, allow_dc: bool = False) -> 
         if report["ready_to_run"]:
             # Inspect each result family independently. A broken voltage
             # card must not hide a complete set of zero branch flows.
-            nodes, elements = _topology(data, report["case"], allow_dc=allow_dc)
+            nodes, elements = _topology(data, report["case"])
             indexed = {str(n): dict(pg=None, qg=None, pd=None, qd=None) for n in nodes}
             for reader, args in ((_voltage_rows, (nodes, allow_dc)), (_branch_rows, (elements,)),
                                  (_source_rows, (indexed, 1))):
@@ -416,7 +421,7 @@ def inspect_temp(folder: Path, max_age_hours=168, *, allow_dc: bool = False) -> 
 
 
 def _parse_rows(data, case, *, power_tokens=None, allow_dc: bool = False):
-    nodes, elements = _topology(data, case, allow_dc=allow_dc)
+    nodes, elements = _topology(data, case)
     voltages = _voltage_rows(data, nodes, allow_dc)
     lines = _branch_rows(data, elements, power_tokens=power_tokens)
     return nodes, voltages, lines
@@ -448,7 +453,7 @@ def _voltage_rows(data, nodes, allow_dc: bool = False):
     return voltages
 
 
-def _dc_rows(data, base_mva: float, expected_count: int, nodes: dict) -> list[dict]:
+def _dc_rows(data, pscale: float, expected_count: int, nodes: dict) -> list[dict]:
     """Decode PSASP 7.x LF.NP4 58-field HVDC result records (verified against AppInOutFile.xml & TESTPRO)."""
     if expected_count <= 0:
         return []
@@ -456,14 +461,15 @@ def _dc_rows(data, base_mva: float, expected_count: int, nodes: dict) -> list[di
     tokens: list[str] = []
     for row in _rows(data, "LF.NP4"):
         cleaned = list(row)
-        while cleaned and cleaned[-1] == "":
+        # Strip only the single trailing empty token produced by PSASP's line-ending comma.
+        if cleaned and cleaned[-1] == "":
             cleaned.pop()
         tokens.extend(cleaned)
     field_count = 58
-    check(len(tokens) >= expected_count * field_count and len(tokens) % field_count == 0,
+    check(len(tokens) == expected_count * field_count,
           f"LF.NP4 字段总数 {len(tokens)} 与预期直流回线数 {expected_count}（每回 {field_count} 字段）不符")
     dc_list = []
-    for rec_idx in range(len(tokens) // field_count):
+    for rec_idx in range(expected_count):
         rec = tokens[rec_idx * field_count:(rec_idx + 1) * field_count]
         i_bus, j_bus, circuit = _int(rec[0]), _int(rec[1]), _int(rec[2])
         check(i_bus in nodes and j_bus in nodes, f"LF.NP4 第 {rec_idx + 1} 回引用未知交流母线 ({i_bus}, {j_bus})")
@@ -475,10 +481,10 @@ def _dc_rows(data, base_mva: float, expected_count: int, nodes: dict) -> list[di
         pd2_i, qd2_i, vd2_i_pu, tk2_i, alpha2_deg = (number(rec[k]) for k in (21, 22, 23, 24, 25))
         pd2_j, qd2_j, vd2_j_pu, tk2_j = (number(rec[k]) for k in (27, 28, 29, 30))
         vbi_kv, vbj_kv, vdb_kv, idb_ka = (number(rec[k]) for k in (32, 33, 34, 35))
-        p1_i_mw, q1_i_mvar = pd1_i * base_mva, qd1_i * base_mva
-        p1_j_mw, q1_j_mvar = pd1_j * base_mva, qd1_j * base_mva
-        p2_i_mw, q2_i_mvar = pd2_i * base_mva, qd2_i * base_mva
-        p2_j_mw, q2_j_mvar = pd2_j * base_mva, qd2_j * base_mva
+        p1_i_mw, q1_i_mvar = pd1_i * pscale, qd1_i * pscale
+        p1_j_mw, q1_j_mvar = pd1_j * pscale, qd1_j * pscale
+        p2_i_mw, q2_i_mvar = pd2_i * pscale, qd2_i * pscale
+        p2_j_mw, q2_j_mvar = pd2_j * pscale, qd2_j * pscale
         p_i_mw = p1_i_mw + p2_i_mw
         p_j_mw = p1_j_mw + p2_j_mw
         loss_mw = -(p_i_mw + p_j_mw)
@@ -585,7 +591,10 @@ def _load_pct(k, raw, row, indexed):
     idx = 13 if k == 2 else 17
     if len(raw) <= idx or not raw[idx]:
         return None
-    rating = number(raw[idx])
+    try:
+        rating = number(raw[idx])
+    except (Problem, ValueError):
+        return None
     if rating <= 0:
         return None
     si = math.hypot(row["pi"], row["qi"])
@@ -654,16 +663,16 @@ def _read_result(data, files, profile):
     case = state["case"]
     _identity(case, files, profile)
     power_tokens = []
+    pscale = case["base_mva"] if profile["power"] == "pu" else 1.0
+    j_sign = 1 if profile["j_end"] == "injection" else -1
     nodes, voltages, lines = _parse_rows(data, case, power_tokens=power_tokens, allow_dc=allow_dc)
-    dc_lines = _dc_rows(data, case["base_mva"], case.get("dc_count", 0), nodes) if allow_dc else []
+    dc_lines = _dc_rows(data, pscale, case.get("dc_count", 0), nodes) if allow_dc else []
     notes, trace = state["warnings"], state["trace"]
     check(trace or not profile.get("require_trace"), "要求迭代记录，但无法核验 LFCAL.LIS 或 LFREPORT.LIS")
     if "expected_case" not in profile and "expected_input_hash" not in profile:
         notes.append("未指定预期作业或输入指纹，未独立验证作业身份")
     lower = number(profile.get("vmin", .9))
     upper = number(profile.get("vmax", 1.1))
-    pscale = case["base_mva"] if profile["power"] == "pu" else 1.0
-    j_sign = 1 if profile["j_end"] == "injection" else -1
     buses = []
     for n, (name, kv) in nodes.items():
         u, phase = voltages[n]
@@ -728,7 +737,7 @@ def _source(folder, *, allow_dc: bool = False):
     if not allow_dc:
         check(not any(_has_text(data.get(k)) for k in NON_AC), "暂不支持直流卡")
     case = _header(data, allow_dc=allow_dc)
-    _topology(data, case, allow_dc=allow_dc)
+    _topology(data, case)
     return data, files, case
 
 
@@ -774,16 +783,16 @@ def run_native(folder: Path, dest: Path, profile: dict, timeout: int = 120) -> d
     return _execute(folder, dest, profile, timeout, None)
 
 
-def read_raw(folder):
-    """Read unscaled AC results only. Do not assume units, angle or the J-end convention."""
-    return _read_raw(*_snapshot(folder))
+def read_raw(folder, *, allow_dc: bool = False):
+    """Read unscaled AC (or AC/DC when allow_dc=True) results only. Do not assume units, angle or the J-end convention."""
+    return _read_raw(*_snapshot(folder), allow_dc=allow_dc)
 
 
-def _read_raw(data, files):
-    state = _diagnose(data, files)
+def _read_raw(data, files, *, allow_dc: bool = False):
+    state = _diagnose(data, files, allow_dc=allow_dc)
     check(state["ok"], " | ".join(state["issues"]))
     check(state["trace"], "没有可识别的 LFCAL.LIS 或 LFREPORT.LIS 迭代记录")
-    nodes, voltages, lines = _parse_rows(data, state["case"])
+    nodes, voltages, lines = _parse_rows(data, state["case"], allow_dc=allow_dc)
     buses = [dict(id=i, name=nodes[i][0], voltage_raw=v, angle_raw=a)
              for i, (v, a) in voltages.items()]
     branches = [dict(card=f"LF.LP{k}", i=i, j=j, circuit=n,
@@ -958,10 +967,10 @@ def _change_with_original(blob, name, target, field, before, after):
     return textcodec.replace_number(blob, text, codec, start, prior, replacement), prior
 
 
-def stage_patch(folder: Path, dest: Path, patches: list[dict]) -> dict:
+def stage_patch(folder: Path, dest: Path, patches: list[dict], *, allow_dc: bool = False) -> dict:
     """Prepare a fresh, reversible, inputs-only case. No in-place writes."""
-    check(isinstance(patches, list) and 1 <= len(patches) <= 200, "修改清单需有 1 至 200 条")
-    cards, files, case = _source(folder)
+    check(isinstance(patches, list) and 1 <= len(patches) <= 2000, "修改清单需有 1 至 2000 条")
+    cards, files, case = _source(folder, allow_dc=allow_dc)
     seen, log, undo = set(), [], []
     layouts = set()
     for p in patches:
@@ -984,7 +993,7 @@ def stage_patch(folder: Path, dest: Path, patches: list[dict]) -> dict:
     audit = Path(dest) / "patch.json"
     check(not audit.exists() and not audit.is_symlink(), "patch.json 已存在")
     work = _write_cards(folder, dest, "inputs", cards)
-    _, current, _ = _source(work)
+    _, current, _ = _source(work, allow_dc=allow_dc)
     check(all(current[k]["sha256"] == hashlib.sha256(v).hexdigest() for k, v in cards.items()),
           "输入卡写后回读失败")
     undo.reverse()

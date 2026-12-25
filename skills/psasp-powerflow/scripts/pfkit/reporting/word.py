@@ -119,12 +119,33 @@ def _column_pcts(header: list, rows: list[list], explicit: list[float] | None = 
             bw = max((_text_weight(r[idx]) for r in sample if idx < len(r)), default=hw)
             weights.append(max(hw * 1.05, bw * 0.96, 4.2))
     total = sum(weights) or 1.0
-    min_pct = 380 if ncols <= 8 else 320
+    min_pct = min(380 if ncols <= 8 else 320, max(1, 5000 // ncols))
     pcts = [max(min_pct, int(round(5000.0 * w / total))) for w in weights]
-    diff = 5000 - sum(pcts)
-    if pcts:
-        widest = max(range(ncols), key=lambda i: pcts[i])
-        pcts[widest] = max(min_pct, pcts[widest] + diff)
+    for _ in range(ncols * 2 + 4):
+        diff = 5000 - sum(pcts)
+        if diff == 0:
+            break
+        if diff > 0:
+            widest = max(range(ncols), key=lambda i: pcts[i])
+            pcts[widest] += diff
+            break
+        reducible = [i for i in range(ncols) if pcts[i] > min_pct]
+        if not reducible:
+            break
+        surplus = sum(pcts[i] - min_pct for i in reducible)
+        need = -diff
+        if surplus <= need:
+            for i in reducible:
+                pcts[i] = min_pct
+            continue
+        for i in sorted(reducible, key=lambda k: pcts[k], reverse=True):
+            if need <= 0:
+                break
+            avail = pcts[i] - min_pct
+            take = min(avail, max(1, int(round(need * avail / surplus))))
+            pcts[i] -= take
+            need -= take
+            surplus -= avail
     return pcts
 
 
@@ -136,6 +157,7 @@ class Document:
         self._media: list[tuple[str, bytes]] = []
         self._table_no = 0
         self._fig_no = 0
+        self._draw_id = 10
         self.paragraph(title, style="Title")
 
     def paragraph(self, text, *, style=None, bold=False, center=False, indent=False, keep_next=False):
@@ -228,13 +250,13 @@ class Document:
             f'<w:jc w:val="center"/>{cell_mar}<w:tblLayout w:type="fixed"/></w:tblPr>'
             f'<w:tblGrid>{grid}</w:tblGrid>'
         ]
-        # Header row: repeat across pages, prevent split, 0.75pt midrule underneath.
+        # Header row: repeat across pages, prevent split, keep with first data row, 0.75pt midrule underneath.
         xml.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>"
-                   + "".join(cell(h, idx, bold=True, header_rule=True, keep_next=keep_short_table)
+                   + "".join(cell(h, idx, bold=True, header_rule=True, keep_next=bool(rows))
                              for idx, h in enumerate(header)) + "</w:tr>")
         last_idx = len(rows) - 1
         for r_idx, row in enumerate(rows):
-            kn = keep_short_table and r_idx < last_idx
+            kn = (keep_short_table and r_idx < last_idx) or (bool(note) and r_idx == last_idx)
             xml.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>"
                        + "".join(cell("" if (idx >= len(row) or row[idx] is None) else row[idx],
                                       idx, keep_next=(kn and idx == 0))
@@ -267,7 +289,10 @@ class Document:
         self._fig_no += 1
         media_name = f"image{len(self._media) + 1}.png"
         rid = f"rIdImg{len(self._media) + 1}"
-        docpr_id = self._fig_no + 10
+        self._draw_id += 1
+        docpr_id = self._draw_id
+        self._draw_id += 1
+        cnvpr_id = self._draw_id
         self._media.append((media_name, raw))
         keep_next = "<w:keepNext/>" if caption else ""
         drawing = (
@@ -279,7 +304,7 @@ class Document:
             '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
             '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
             '<pic:pic><pic:nvPicPr>'
-            f'<pic:cNvPr id="{docpr_id}" name="{escape(path.name)}"/>'
+            f'<pic:cNvPr id="{cnvpr_id}" name="{escape(path.name)}"/>'
             '<pic:cNvPicPr/></pic:nvPicPr>'
             '<pic:blipFill>'
             f'<a:blip r:embed="{rid}"/>'

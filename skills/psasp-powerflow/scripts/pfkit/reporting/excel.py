@@ -23,7 +23,8 @@ def _value(v):
     if isinstance(v, dict):
         return v.get("text") or ", ".join(f"{k}={x}" for k, x in v.items())
     if isinstance(v, float):
-        return round(v, 6)
+        r = round(v, 6)
+        return 0.0 if r == 0.0 else r
     return v
 
 
@@ -42,10 +43,12 @@ def _display_width(text):
 
 def _col_num_format(header_text: str) -> str:
     txt = str(header_text or "").lower()
-    if any(k in txt for k in ("误差", "pu", "p.u.", "损耗", "Δu(pu)")):
-        return "0.0000"
-    if any(k in txt for k in ("%", "率", "相角", "Δu(%)")):
+    if "相对偏差" in txt:
+        return "0.000000"
+    if any(k in txt for k in ("%", "率", "相角", "δu(%)")):
         return "0.00"
+    if any(k in txt for k in ("误差", "pu", "p.u.", "损耗", "δu(pu)")):
+        return "0.0000"
     return "0.000"
 
 

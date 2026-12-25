@@ -16,9 +16,10 @@ from .native import INPUTS, MAX_FILE, MAX_TOTAL, _NUMBER, _decode, _int, _row
 
 _PAIRS = {"st": ("ST.CAL", "STANA.DAT"), "sst": ("SST.CAL", "SST.EG1")}
 _CAL_WIDTHS = {"st": (1, 2, 2, 7, 3), "sst": (1, 2, 9, 2)}
-_INPUTS = INPUTS | {f"ST.S{i}" for i in (0, 1, 2, 3, 5, 6, 7, 11)} | {
+_INPUTS = INPUTS | {f"ST.S{i}" for i in (0, 1, 2, 3, 4, 5, 6, 7, 11)} | {
     "ST.NS4", "STCRIT.DAT", "LF.CAL", "LF.LP1",
 }
+_OPTIONAL_RES = {"st": frozenset({"STCRIT.RES"}), "sst": frozenset()}
 _ST_FIELDS = ("time_raw", "group", "gen_amax_raw", "gen_amin_raw", "angle_raw",
               "bus_vmin_raw", "vmin_raw", "gen_wmin_raw", "wmin_raw")
 _ST_FIELDS_13 = _ST_FIELDS + ("bus_vmax_raw", "vmax_raw", "gen_wmax_raw", "wmax_raw")
@@ -48,7 +49,8 @@ def _snapshot(folder, kind):
         check(len(kinds) == 1, "未找到唯一的结果组，请指定 kind 为 st 或 sst")
         kind = kinds[0]
     pair = _PAIRS[kind]
-    names = _INPUTS | set(pair) | ({"SSTLIN.CAL"} if kind == "sst" else set())
+    opt_res = _OPTIONAL_RES[kind]
+    names = _INPUTS | set(pair) | opt_res | ({"SSTLIN.CAL"} if kind == "sst" else set())
     inventory = _inventory(folder, names)
     check(set(pair) <= inventory.keys(), f"同一目录需同时有 {pair[0]} 和 {pair[1]}")
     check(sum(v[-2] for v in inventory.values()) <= MAX_TOTAL, "作业文件超过总量上限")
@@ -59,7 +61,7 @@ def _snapshot(folder, kind):
             data = fp.read(size + 1)
         check(len(data) == size, f"{name} 正在写入")
         evidence[name] = dict(bytes=size, sha256=hashlib.sha256(data).hexdigest(), mtime_ns=mtime)
-        if name in pair:
+        if name in pair or name in opt_res:
             blobs[name] = data
     check(_inventory(folder, names) == inventory, "文件正在变化，待作业写盘结束再试")
     return kind, blobs, evidence
@@ -74,7 +76,7 @@ def _records(data, name, limit):
             continue
         check(len(rows) < limit and len(line) <= 8192, f"{name} 行数或行长超限")
         row = _row(line)
-        if row and not row[-1]:
+        while row and not row[-1]:
             row.pop()
         check(row and all(x and x.isprintable() for x in row), f"{name} 有空字段或控制字符")
         rows.append(row)
@@ -109,20 +111,23 @@ def _status(kind, rows):
 def _time_checks(pair, files, local, age):
     now = time.time()
     stamps = [files[name]["mtime_ns"] / 1e9 for name in pair]
+    excluded = set(pair) | {"STCRIT.RES"}
     latest = max((v["mtime_ns"] / 1e9 for k, v in files.items()
-                  if k not in pair and v["bytes"]), default=None)
+                  if k not in excluded and v["bytes"]), default=None)
     check(latest is None or min(stamps) >= latest, "结果早于同目录输入或前置作业，请核对作业")
     check(max(stamps) <= now + 60, "结果文件时间超前")
     check(now - min(stamps) <= age * 3600, "结果超出归档时效")
     check(max(stamps) - min(stamps) <= 300, "两份结果写入时间相差超过 5 分钟")
-    check(abs(local.timestamp() - stamps[0]) <= 300, "CAL 内部时间与文件时间不符，请核对本机时区")
+    # Allow up to 27h like native.py to accommodate cross-timezone inspection of archived exports.
+    check(abs(local.timestamp() - stamps[0]) <= 27 * 3600, "CAL 内部时间与文件时间矛盾")
     return latest is not None
 
 
 def _transient(rows, width: int):
     fields = _ST_FIELDS_13 if width == 13 else _ST_FIELDS
     num_keys = ("time_raw", "angle_raw", "vmin_raw", "wmin_raw") + (("vmax_raw", "wmax_raw") if width == 13 else ())
-    previous = {}
+    previous: dict[int, float] = {}
+    same_t_streak: dict[int, int] = {}
     for line, row in enumerate(rows, 1):
         check(len(row) == width, f"STANA.DAT 第 {line} 条应为 {width} 列")
         record = dict(zip(fields, row, strict=True))
@@ -130,13 +135,20 @@ def _transient(rows, width: int):
             record[key] = _numeric(record[key])
         group = record["group"] = _int(row[1])
         t = record["time_raw"]
-        check(group >= 0 and t >= 0 and t > previous.get(group, -1),
+        prev_t = previous.get(group, -1.0)
+        # PSASP outputs t- and t+ samples at identical timestamps on fault onset/clearing.
+        check(group >= 0 and t >= 0 and t >= prev_t,
               f"STANA.DAT 第 {line} 条分组或时间顺序异常")
+        if t == prev_t:
+            same_t_streak[group] = same_t_streak.get(group, 1) + 1
+            check(same_t_streak[group] <= 4, f"STANA.DAT 第 {line} 条同时间戳重复过多")
+        else:
+            same_t_streak[group] = 1
         previous[group] = t
         yield dict(record_no=line, **record)
 
 
-def _transient_metrics(records: list[dict], width: int, low_v_threshold: float) -> dict:
+def _transient_metrics(records: list[dict], width: int, low_v_threshold: float, nominal_hz: float = 50.0) -> dict:
     """Compute research-grade transient stability curve indices from STANA.DAT records."""
     by_group: dict[int, list[dict]] = {}
     for r in records:
@@ -193,22 +205,17 @@ def _transient_metrics(records: list[dict], width: int, low_v_threshold: float) 
         min_speed_pu=round(float(low_w["wmin_raw"]), 5),
         t_min_speed_s=round(float(low_w["time_raw"]), 5),
         max_speed_pu=round(float(high_w["wmax_raw"]), 5) if high_w else None,
-        max_freq_dev_hz=round(max_w_dev * 50.0, 4),
+        max_freq_dev_hz=round(max_w_dev * nominal_hz, 4),
     )
 
 
-def _read_stcrit(folder: Path) -> dict | None:
-    """Optionally parse PSASP 7.x STCRIT.RES summary when present alongside STANA.DAT."""
-    cand = None
-    for p in folder.iterdir():
-        if p.name.upper() == "STCRIT.RES" and p.is_file() and not p.is_symlink():
-            cand = p
-            break
-    if cand is None or cand.stat().st_size == 0 or cand.stat().st_size > 1_048_576:
+def _parse_stcrit_blob(blob: bytes | None) -> dict | None:
+    """Parse already-snapshotted PSASP 7.x STCRIT.RES summary when present."""
+    if not blob or len(blob) > 1_048_576:
         return None
     try:
-        rows = _records(cand.read_bytes(), "STCRIT.RES", 64)
-        out = dict(file=cand.name, rows=rows)
+        rows = _records(blob, "STCRIT.RES", 64)
+        out = dict(file="STCRIT.RES", rows=rows)
         if len(rows) >= 4 and len(rows[0]) >= 3 and len(rows[1]) >= 3 and len(rows[2]) >= 2 and len(rows[3]) >= 2:
             out.update(
                 criterion_flag=_int(rows[0][0]),
@@ -309,7 +316,7 @@ def _small_signal_metrics(records: list[dict], threshold: float) -> dict:
 def inspect(folder: Path, dest: Path, options: dict) -> dict:
     """Inventory by default. Require locally checked status and field semantics for export."""
     allowed = {"kind", "max_age_hours", "confirmed", "success_code", "eigenvalue_unit",
-               "min_damping_ratio", "low_voltage_threshold_pu", "expected_snapshot"}
+               "min_damping_ratio", "low_voltage_threshold_pu", "nominal_hz", "expected_snapshot"}
     check(isinstance(options, dict) and set(options) <= allowed, "存在未知的动态结果参数")
     kind = options.get("kind", "auto")
     check(kind in ("st", "sst", "auto"), "kind 仅支持 st、sst 或 auto")
@@ -353,11 +360,13 @@ def inspect(folder: Path, dest: Path, options: dict) -> dict:
               "暂态记录不能指定特征值参数")
         low_v_th = number(options.get("low_voltage_threshold_pu", 0.80))
         check(0.1 <= low_v_th <= 1.2, "low_voltage_threshold_pu 须在 0.1 至 1.2 之间")
+        nom_hz = number(options.get("nominal_hz", 50.0))
+        check(nom_hz in (50.0, 60.0), "nominal_hz 仅支持 50 或 60")
         out["st_status_raw"] = cal[4]
         records = list(_transient(rows, width))
-        metrics = _transient_metrics(records, width, low_v_th)
+        metrics = _transient_metrics(records, width, low_v_th, nominal_hz=nom_hz)
         out["transient_metrics"] = metrics
-        stcrit = _read_stcrit(Path(folder))
+        stcrit = _parse_stcrit_blob(data.get("STCRIT.RES"))
         if stcrit is not None:
             out["stcrit_summary"] = stcrit
         tex_rows = [

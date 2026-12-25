@@ -37,19 +37,21 @@ def split_line(model, line_id, fraction):
     check(0 < fraction < 1, "线路故障位置须在 0 与 1 之间，端点请用母线故障")
     new = copy.deepcopy(model)
     node = _split(new, line_id, fraction)
-    for mu in new.get("mutuals", []):
+    split_partners: dict[str, tuple[str, str]] = {line_id: (line_id + "#1", line_id + "#2")}
+    for mu in list(new.get("mutuals", [])):
         if line_id not in mu["pair"]:
             continue
         other = mu["pair"][1] if mu["pair"][0] == line_id else mu["pair"][0]
-        f_other = fraction if mu["same_direction"] else 1 - fraction
-        _split(new, other, f_other)
+        if other not in split_partners:
+            f_other = fraction if mu["same_direction"] else 1 - fraction
+            _split(new, other, f_other)
+            split_partners[other] = (other + "#1", other + "#2")
         first = {line_id: line_id + "#1", other: other + ("#1" if mu["same_direction"] else "#2")}
         second = {line_id: line_id + "#2", other: other + ("#2" if mu["same_direction"] else "#1")}
         new["mutuals"].remove(mu)
         for names, share, tag in ((first, fraction, "#1"), (second, 1 - fraction, "#2")):
             new["mutuals"].append(dict(mu, id=mu["id"] + tag, split_parent=mu["id"], pair=[names[p] for p in mu["pair"]],
                                        r0m_ohm=mu["r0m_ohm"] * share, x0m_ohm=mu["x0m_ohm"] * share))
-        break
     return new, node
 
 

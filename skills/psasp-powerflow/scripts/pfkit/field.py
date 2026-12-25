@@ -178,6 +178,7 @@ def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=
     check(consent._binary(native._executable(), j.root) == grant.get("installation"),
           "计算程序路径或摘要在确认后发生变化，请重新核对")
     j.step("native")
+    allow_dc = bool(cfg and cfg.get("allow_dc", False))
     try:
         if cfg is None:
             result = native.run_unscaled(j.folder / "Temp", j.folder, snap["input_hash"], timeout)
@@ -186,14 +187,14 @@ def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=
         j.safe["native_tested"] = True
         j.safe["output_formats"] = encoding_evidence(j.folder / "native-temp")
         j.step("export")
-        raw = result if cfg is None else native.read_raw(j.folder / "native-temp")
+        raw = result if cfg is None else native.read_raw(j.folder / "native-temp", allow_dc=allow_dc)
         checked_raw(j.folder, dict(raw, source="psasp-native-unscaled"))
         j.safe["raw_export"] = True
         if cfg is not None:
             operations.write_result(j.folder, result)
             j.safe["calibrated"] = True
             j.step("comparison")
-            baseline = native.inspect_temp(j.folder / "Temp")
+            baseline = native.inspect_temp(j.folder / "Temp", allow_dc=allow_dc)
             if baseline.get("ok") and not baseline.get("stale"):
                 original = native.read_result(j.folder / "Temp", cfg)
                 report = audit.diff(original, result)
@@ -209,7 +210,7 @@ def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=
             capture(j, "after", first["hwnd"] if first else hwnd, first)
         if (j.folder / "native-temp").is_dir():
             try:
-                report = operations.diagnose(j.folder / "native-temp")
+                report = operations.diagnose(j.folder / "native-temp", allow_dc=allow_dc)
                 save(j.folder / "diagnosis.json", report)
                 j.safe["diagnostics"] = sorted({m["code"] for m in report["issues"]})
                 if not j.safe.get("output_formats"):

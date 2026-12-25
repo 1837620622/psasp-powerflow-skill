@@ -315,13 +315,23 @@ def render_emf_to_png(emf_bytes: bytes, *, dpi: int = 300, trim_margin_px: int =
         gdiplus.GdiplusShutdown(token)
 
 
+def _resolve_browser(cand: Path) -> Path | None:
+    try:
+        resolved = cand.resolve(strict=True)
+        if resolved.is_file():
+            return resolved
+    except OSError:
+        return None
+    return None
+
+
 def _find_headless_browser() -> Path | None:
     """Locate an installed local Chromium-family browser (Edge / Chrome / Chromium)."""
     override = os.getenv("PSASP_BROWSER_EXE", "").strip().strip('"')
     if override:
-        cand = Path(override)
-        check(cand.is_file() and not cand.is_symlink(), "PSASP_BROWSER_EXE 未指向有效浏览器可执行文件")
-        return cand
+        resolved = _resolve_browser(Path(override))
+        check(resolved is not None, "PSASP_BROWSER_EXE 未指向有效浏览器可执行文件")
+        return resolved
     candidates: list[Path] = []
     if os.name == "nt":
         for env_key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
@@ -344,11 +354,9 @@ def _find_headless_browser() -> Path | None:
             if found:
                 candidates.append(Path(found))
     for cand in candidates:
-        try:
-            if cand.is_file() and not cand.is_symlink():
-                return cand
-        except OSError:
-            continue
+        resolved = _resolve_browser(cand)
+        if resolved is not None:
+            return resolved
     return None
 
 
@@ -384,14 +392,16 @@ def _svg_canvas_size(svg_bytes: bytes) -> tuple[int, int]:
     return int(math.ceil(w)), int(math.ceil(h))
 
 
-_STATIC_FOREIGN_TAGS = frozenset({"div", "span", "p", "br", "table", "tr", "td", "th", "b", "i", "small", "strong"})
+_STATIC_FOREIGN_TAGS = frozenset({
+    "div", "span", "p", "br", "table", "thead", "tbody", "tr", "td", "th", "ul", "ol", "li", "b", "i", "small", "strong",
+})
 _FORBIDDEN_SVG_TAGS = frozenset({"script", "iframe", "object", "embed", "animate", "animatetransform", "set"})
 
 
 def _check_svg_for_raster(svg_bytes: bytes) -> None:
     """Validate SVG strictly for headless rasterization, permitting static text-only foreignObject (PowSyBl NAD)."""
     _signature(".svg", svg_bytes)
-    check(not re.search(br"<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|@import|url\(\s*[^#\s]|javascript:", svg_bytes, re.I),
+    check(not re.search(br"<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|@import|url\(\s*['\"]?[^#\s'\"]|javascript:", svg_bytes, re.I),
           "不接受外部样式、实体或活动脚本引用")
     root = ET.fromstring(svg_bytes.decode("utf-8-sig"))
     check(root.tag.split("}")[-1].lower() == "svg", "不是合法的 SVG 根节点")
@@ -473,14 +483,14 @@ def render_svg_to_png(
         '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
         'html,body{margin:0;padding:0;background:#ffffff;overflow:visible;}'
         f'body{{padding:{pad_y}px {pad_x}px;display:inline-block;}}'
-        'svg{display:block;overflow:visible !important;}'
+        f'svg{{display:block;width:{win_w}px;height:{win_h}px;overflow:visible !important;}}'
         + _ACADEMIC_CSS +
         '</style></head><body>'
         + svg_markup
         + '</body></html>'
     )
 
-    with tempfile.TemporaryDirectory(prefix="psasp-svg-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="psasp-svg-", ignore_cleanup_errors=True) as tmp:
         tmp_dir = Path(tmp)
         html_file = tmp_dir / "diagram.html"
         png_file = tmp_dir / "rendered.png"
@@ -493,6 +503,7 @@ def render_svg_to_png(
             "--hide-scrollbars",
             "--no-first-run",
             "--no-default-browser-check",
+            "--run-all-compositor-stages-before-draw",
             "--default-background-color=ffffffff",
             f"--user-data-dir={profile_dir}",
             f"--force-device-scale-factor={scale:.4f}",

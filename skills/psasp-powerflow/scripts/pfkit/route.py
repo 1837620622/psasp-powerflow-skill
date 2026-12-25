@@ -29,14 +29,15 @@ def languages():
                 card_encodings=["ascii", "utf-8-sig", "utf-8", "gbk/cp936", "gb18030", "utf-16-le", "utf-16-be"])
 
 
-def plan(path, task="inspect"):
+def plan(path, task="inspect", *, allow_dc: bool = False):
     from .bridges import catalog
     check(task in ("inspect", "solve", "capture", "export", "compare"), "未知任务")
     info = None
     engines = catalog()
     apps = set()
+    detect_opts = {"allow_dc": True} if allow_dc else None
     if path.is_dir():
-        info = protocol.detect(path)
+        info = protocol.detect(path, detect_opts)
         if info["files"] or info["candidates"] or info.get("markers", {}).get("family_hints"):
             apps.add("psasp")
         for p in path.iterdir():
@@ -82,11 +83,12 @@ def plan(path, task="inspect"):
     elif task == "compare":
         read.update(interface="files", next_action="audit")
     elif app == "psasp":
-        info = info or protocol.detect(path.parent)
+        info = info or protocol.detect(path.parent, detect_opts)
         read.update(project_family=info["project_family"], protocol=info["protocol"],
                     layout_fingerprint=info["layout_fingerprint"], warnings=info["warnings"],
                     lf_directory=info.get("lf_directory"), interface="PSASP files", next_action="detect")
-        if "lf-ac-input-prefix" in info["candidates"]:
+        if ("lf-ac-input-prefix" in info["candidates"]
+                or (allow_dc and "lf-acdc-input-prefix" in info["candidates"])):
             read.update(next_action="diagnose")
             if task == "solve":
                 ready = info["probe"]["engine"]["status"] == "found"

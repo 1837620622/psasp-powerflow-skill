@@ -58,8 +58,10 @@ def runtime():
     # even when bin/python is a symlink to the system interpreter.
     recorded = record.get("python")
     candidate = Path(recorded) if isinstance(recorded, str) else Path()
+    name_mismatch = (candidate.name.casefold() != exe.name.casefold()
+                     if os.name == "nt" else candidate.name != exe.name)
     if (not candidate.is_absolute() or ".." in candidate.parts
-            or str(candidate).startswith(("//", chr(92))) or candidate.name != exe.name
+            or str(candidate).startswith(("//", chr(92))) or name_mismatch
             or not candidate.parent.samefile(exe.parent) or not candidate.samefile(exe)):
         raise ValueError("安装回执的解释器路径与标准运行环境不符")
     if not (folder / "venv/pyvenv.cfg").is_file() or not exe.is_file():
@@ -124,7 +126,8 @@ def main(argv=None):
         print("已请求系统打开添加仓库链接，请在 CC Switch 中核对。")
         return 0
     report = check_install()
-    print(json.dumps(report, ensure_ascii=(sys.stdout.encoding or "").lower() != "utf-8", indent=2))
+    encoding = (sys.stdout.encoding or "").lower()
+    print(json.dumps(report, ensure_ascii=encoding not in {"utf-8", "utf8", "utf-8-sig"}, indent=2))
     return 0 if report["ok"] else 1
 
 

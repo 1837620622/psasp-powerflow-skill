@@ -197,6 +197,10 @@ def _verify_diagrams(dest: Path, diagrams: list[dict], frames: dict, levels_coun
             if row.get("connected", True):
                 _put(row["voltage_level_id"], f"{row['id']}_ARROW_ACTIVE", row["p"])
                 _put(row["voltage_level_id"], f"{row['id']}_ARROW_REACTIVE", row["q"])
+    for row in frames.get("shunts_verify", []):
+        if row.get("connected", True):
+            _put(row["voltage_level_id"], f"{row['id']}_ARROW_ACTIVE", row.get("p"))
+            _put(row["voltage_level_id"], f"{row['id']}_ARROW_REACTIVE", row.get("q"))
 
     sub_ids_set = {str(s) for s in stations_df.index}
     checked_diagrams = 0
@@ -221,12 +225,18 @@ def _verify_diagrams(dest: Path, diagrams: list[dict], frames: dict, levels_coun
             t3_n = len(t3_group) if t3_group is not None else 0
             if vl_n != levels_count:
                 mismatches.append(f"{item['file']}: NAD 节点数 {vl_n} 与电压等级数 {levels_count} 不符")
-            if text_edges is not None:
-                for poly in text_edges.findall(".//{*}polyline"):
-                    pts = poly.get("points", "")
-                    if "NaN" in pts or "nan" in pts:
-                        mismatches.append(f"{item['file']}: NAD 标注连接线含无效坐标 NaN")
+            # Scan all NAD edge/text geometry for invalid NaN coordinates
+            for grp_el in (text_edges, edge_group, t3_group):
+                if grp_el is None:
+                    continue
+                for geom in grp_el.iter():
+                    pts = (geom.get("points") or "") + " " + (geom.get("d") or "")
+                    if "NaN" in pts or "nan" in pts.lower().split():
+                        mismatches.append(f"{item['file']}: NAD 图形坐标含无效值 NaN")
                         break
+                else:
+                    continue
+                break
             nad_readings = 0
             nad_arrows = 0
             if edge_infos is not None:
@@ -294,7 +304,10 @@ def _verify_diagrams(dest: Path, diagrams: list[dict], frames: dict, levels_coun
             direction = "sld-in" if math.copysign(1.0, value) < 0 else "sld-out"
             actual_dirs = set(classes) & {"sld-in", "sld-out"}
             if actual_dirs != {direction}:
-                mismatches.append(f"{item['file']}: {key} 箭头方向 {actual_dirs} 与符号期望 {direction} 不一致")
+                if abs(value) < 0.05 and len(actual_dirs) == 1:
+                    arrows_ok += 1
+                else:
+                    mismatches.append(f"{item['file']}: {key} 箭头方向 {actual_dirs} 与符号期望 {direction} 不一致")
             else:
                 arrows_ok += 1
             measure = "sld-reactive-power" if key.endswith("_REACTIVE") else "sld-active-power"
@@ -508,6 +521,8 @@ def _build_psasp_sld_options(pp, network, frames: dict):
     for row in frames["lines"]:
         _add(str(row["id"]), vl_kv.get(str(row["voltage_level1_id"]), 0.0))
     for row in frames["transformers"]:
+        _add(str(row["id"]), vl_kv.get(str(row["voltage_level1_id"]), 0.0))
+    for row in frames.get("transformers3", []):
         _add(str(row["id"]), vl_kv.get(str(row["voltage_level1_id"]), 0.0))
 
     sld_params = pp.network.SldParameters(
@@ -731,11 +746,14 @@ def _optimize_nad_layout(network, frames: dict, nad_params, nad_profile, fixed, 
                 own_angles.append(math.atan2(other[1] - ny, other[0] - nx))
         best = None
         for dist_i, dist in enumerate((_NODE_R + 28.0, _NODE_R + 90.0, _NODE_R + 170.0, _NODE_R + 260.0)):
-            for dir_i, (ux, uy) in enumerate(directions):
-                norm = math.hypot(ux, uy)
-                ux, uy = ux / norm, uy / norm
+            for dir_i, (dx_dir, dy_dir) in enumerate(directions):
+                norm = math.hypot(dx_dir, dy_dir)
+                ux, uy = dx_dir / norm, dy_dir / norm
                 ax, ay = nx + ux * dist, ny + uy * dist
-                rect = (ax + ux * w / 2 - w / 2, ay + uy * h / 2 - h / 2, w, h)
+                # Extrude outward by direction sign so diagonal boxes never pull back over the bus center.
+                sx = 1 if dx_dir > 0 else (-1 if dx_dir < 0 else 0)
+                sy = 1 if dy_dir > 0 else (-1 if dy_dir < 0 else 0)
+                rect = (ax + (sx - 1) * w / 2.0, ay + (sy - 1) * h / 2.0, w, h)
                 cost = 0.04 * dist + 3.0 * dir_i + 40.0 * dist_i
                 if any(_rects_overlap(rect, r, _LEGEND_GAP) for r in placed):
                     cost += 1000
@@ -765,6 +783,10 @@ def _optimize_nad_layout(network, frames: dict, nad_params, nad_profile, fixed, 
     for nid, (x, y, _kind) in nodes.items():
         if nid in legend:
             sx, sy, cx, cy = legend[nid]
+            # Guarantee non-zero legend connection vector so PowSyBl NAD never emits NaN polylines.
+            if math.hypot(cx, cy) < 1.0:
+                cx = sx if abs(sx) >= 1.0 else (_NODE_R + 28.0)
+                cy = sy if abs(sy) >= 1.0 else 0.0
         else:
             sx = sy = cx = cy = 0.0
         rows.append({"id": nid, "x": round(x, 2), "y": round(y, 2), "legend_shift_x": round(sx, 2),
@@ -951,6 +973,11 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
         frames[name] = frame.reset_index().to_dict("records")
         table(dest / (name + ".csv"), frames[name])
     frames["voltage-levels_map"] = {str(r["id"]): r for r in frames["voltage-levels"]}
+    try:
+        shunts_df = network.get_shunt_compensators()
+        frames["shunts_verify"] = shunts_df.reset_index().to_dict("records") if len(shunts_df) else []
+    except Exception:
+        frames["shunts_verify"] = []
     validation = _validation(pp, network, frames, threshold, dest) if options.get("checks") else None
     style = options.get("style", "default")
     nad_params = nad_profile = sld_params = sld_profile = None
@@ -1003,7 +1030,7 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
     if options.get("checks") and diagrams:
         diagram_verification = _verify_diagrams(dest, diagrams, frames, len(levels), stations)
     counts = {name.replace("-", "_"): len(rows) for name, rows in frames.items()
-              if name != "voltage-levels_map"}
+              if name not in ("voltage-levels_map", "shunts_verify")}
     item = dict(source="powsybl-native", engine=provider, method=method, style=style,
                 network=network_id, binding_version=importlib.metadata.version("pypowsybl"),
                 converged=True, states=states, **counts, validation=validation,

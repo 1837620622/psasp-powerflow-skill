@@ -221,32 +221,37 @@ def _match(options, nodes, voltages, lines, base):
 def calibrate(folder, options):
     """Match 16 candidate interpretations using independently confirmed UI values."""
     required = {"confirmed", "base_mva", "bus", "branch"}
-    optional = {"expected_case", "expected_input_hash", "max_age_hours", "require_trace"}
+    optional = {"expected_case", "expected_input_hash", "max_age_hours", "require_trace", "allow_dc"}
     check(isinstance(options, dict) and required <= set(options) <= required | optional,
           "需提供 confirmed、base_mva、bus、branch，请检查是否有未知字段")
     check(options["confirmed"] is True, "请先确认参考值来自本机同一作业，confirmed 必须为 true")
+    allow_dc = options.get("allow_dc", False)
+    check(type(allow_dc) is bool, "allow_dc 必须为布尔值")
     root = Path(folder)
     _entries(root)
     data, files = native._snapshot(root)
     age = _age(options)
-    state = native._diagnose(data, files, age)
+    state = native._diagnose(data, files, age, allow_dc=allow_dc)
     check(state["ok"], " | ".join(state["issues"]))
     case = state["case"]
     native._identity(case, files, options)
     trace = options.get("require_trace", True)
     check(type(trace) is bool, "require_trace 必须为布尔值")
     check(not trace or state["trace"], "无法核对末次失配，请检查 LFCAL.LIS")
-    nodes, voltages, lines = native._parse_rows(data, case)
+    nodes, voltages, lines = native._parse_rows(data, case, allow_dc=allow_dc)
     units, errors = _match(options, nodes, voltages, lines, case["base_mva"])
     profile = dict(units, base_mva=case["base_mva"], expected_input_hash=state["input_hash"],
                    max_age_hours=age, require_trace=trace)
+    if allow_dc:
+        profile["allow_dc"] = True
     if case["case_name"]:
         profile["expected_case"] = case["case_name"]
     layout_hash = fingerprint(_layout(data))
     # Reuse all importer checks, including non-reference branches, shunts and sources.
     result = native.read_result(root, profile)
     check(result["evidence"]["files"] == files, "校准期间文件发生变化，请重新核对参考值")
+    protocol_name = "lf-acdc-csv-candidate" if allow_dc else _PROTOCOL
     return dict(ok=True, read_only=True, runtime_verified=False, status="draft",
-                protocol=_PROTOCOL, profile=profile, layout_fingerprint=layout_hash,
+                protocol=protocol_name, profile=profile, layout_fingerprint=layout_hash,
                 matched=1, tested=16, absolute_errors=errors, tolerances=dict(_LIMITS),
                 warnings=result["warnings"], files=files)

@@ -74,6 +74,17 @@ def sealed(path, *allowed):
 def checked_result(path):
     if path.name == "result.json":
         path = path.parent
+    # Also accept a verified case subdirectory (e.g. runs/batch-xxx/case-001) sealed by a parent batch manifest.
+    if not (path / "manifest.json").exists() and (path.parent / "manifest.json").is_file():
+        parent_meta = sealed(path.parent, "batch")
+        rel_res = f"{path.name}/result.json"
+        check(rel_res in parent_meta.get("files", {}), "批量工况目录缺少已封存的 result.json")
+        res_file = inside(path, "result.json")
+        check(digest(res_file) == parent_meta["files"][rel_res], "批量工况 result.json 摘要校验失败")
+        data = load(res_file)
+        check(data.get("converged") is True and data.get("source") in ("psasp-native", "psasp-import"),
+              "批量工况结果未收敛或来源不合规")
+        return data
     m = sealed(path, "native", "import", "fieldtest")
     if m["action"] == "fieldtest":
         receipt = load(inside(path, "support.json"))
@@ -263,7 +274,10 @@ def _desktop(req):
 def _capture(req):
     from .desktop import desktop
     params = dict(req.opt)
-    view = params.pop("view", True)
+    action = params.pop("action", None)
+    if action is not None:
+        check(action in ("capture_view", "screenshot"), "capture action 仅支持 capture_view 或 screenshot")
+    view = params.pop("view", action != "screenshot")
     check(type(view) is bool, "view 必须为布尔值")
     return desktop("capture_view" if view else "screenshot", params, req.dest)
 
@@ -344,7 +358,7 @@ def _slg(req):
         lf = req.service.resolve(req.opt["lf_folder"]) if req.opt.get("lf_folder") else None
         return slg.inspect_slg(req.src, lf_folder=lf)
     if action == "positions":
-        pos = slg.extract_bus_positions(req.src, target_spacing=req.opt.get("target_spacing", 280.0))
+        pos = slg.extract_bus_positions(req.src, target_spacing=req.opt.get("target_spacing", 520.0))
         out_path = req.dest / "nad_positions.json"
         save(out_path, pos)
         return dict(pos, positions_file=out_path.name)
@@ -425,7 +439,7 @@ def _cleanup(req):
 def _xiidm(req):
     from . import xiidm
     check(req.src is not None and req.src.exists(), "请指定 PSASP 纯交流 LF 目录或电网模型文件")
-    if req.src.is_dir() and any(p.name.upper() == "LF.L1" for p in req.src.iterdir()):
+    if req.src.is_dir() and any(p.name.upper() == "LF.L1" and p.is_file() for p in req.src.iterdir()):
         slg_path = req.service.resolve(req.opt["slg"]) if req.opt.get("slg") else None
         return xiidm.from_lf_folder(req.src, req.dest, req.opt, slg_path=slg_path)
     return xiidm.from_grid_model(req.src, req.dest, req.opt)
