@@ -212,11 +212,43 @@ def _verify_diagrams(dest: Path, diagrams: list[dict], frames: dict, levels_coun
         if kind == "NAD":
             vl_group = tree.find(".//{*}g[@class='nad-vl-nodes']")
             edge_group = tree.find(".//{*}g[@class='nad-branch-edges']")
+            t3_group = tree.find(".//{*}g[@class='nad-3wt-edges']")
+            edge_infos = tree.find(".//{*}g[@class='nad-edge-infos']")
+            text_edges = tree.find(".//{*}g[@class='nad-text-edges']")
+            text_nodes = tree.find(".//{*}g[@class='nad-text-nodes']")
             vl_n = len(vl_group) if vl_group is not None else 0
             edge_n = len(edge_group) if edge_group is not None else 0
+            t3_n = len(t3_group) if t3_group is not None else 0
             if vl_n != levels_count:
                 mismatches.append(f"{item['file']}: NAD 节点数 {vl_n} 与电压等级数 {levels_count} 不符")
-            details.append(dict(file=item["file"], kind="NAD", vl_nodes=vl_n, branch_edges=edge_n))
+            if text_edges is not None:
+                for poly in text_edges.findall(".//{*}polyline"):
+                    pts = poly.get("points", "")
+                    if "NaN" in pts or "nan" in pts:
+                        mismatches.append(f"{item['file']}: NAD 标注连接线含无效坐标 NaN")
+                        break
+            nad_readings = 0
+            nad_arrows = 0
+            if edge_infos is not None:
+                for grp in edge_infos.findall("{*}g"):
+                    txt = grp.findtext("{*}text")
+                    if txt is not None and txt.strip():
+                        nad_readings += 1
+                    path_el = grp.find("{*}path")
+                    if path_el is not None:
+                        pcls = set(path_el.get("class", "").split())
+                        if pcls & {"nad-arrow-in", "nad-arrow-out"}:
+                            nad_arrows += 1
+            if (edge_n > 0 or t3_n > 0) and nad_readings == 0:
+                mismatches.append(f"{item['file']}: NAD 全网图缺少支路潮流读数（nad-edge-infos 为空）")
+            if item.get("style") == "psasp" and text_nodes is not None:
+                kv_texts = [el.text for el in text_nodes.iter() if el.text and "kV" in el.text]
+                if not kv_texts:
+                    mismatches.append(f"{item['file']}: PSASP 风格 NAD 缺少母线电压标注")
+            checked_readings += nad_readings
+            arrow_checks_passed += nad_arrows
+            details.append(dict(file=item["file"], kind="NAD", vl_nodes=vl_n, branch_edges=edge_n,
+                                three_wt_edges=t3_n, verified_readings=nad_readings, arrows_ok=nad_arrows))
             checked_diagrams += 1
             continue
 
@@ -305,35 +337,91 @@ def _psasp_voltage_style(nominal_kv: float) -> tuple[str, str, str]:
     return ("#005500", "#EAF7EA", "2px")        # <= 10 kV
 
 
+def _nad_arrow_dir(value) -> str:
+    val = _finite(value)
+    if val is None or abs(val) < 1e-6:
+        return ""
+    # IEC / PowSyBl convention: p > 0 leaves the bus into the branch (OUT); p < 0 enters the bus (IN).
+    return "OUT" if math.copysign(1.0, val) > 0 else "IN"
+
+
+def _fmt_nad_pq(p, q) -> str:
+    pf = _finite(p)
+    if pf is None:
+        return ""
+    qf = _finite(q)
+    qf = 0.0 if qf is None else qf
+    if abs(pf) < 0.05:
+        pf = 0.0
+    if abs(qf) < 0.05:
+        qf = 0.0
+    sign = "+" if qf >= 0 else "-"
+    return f"{pf:.1f}{sign}j{abs(qf):.1f}"
+
+
+def _bus_label(vm, va, nom: float) -> str:
+    """母线电压标注，如 515.00 kV (1.030) ∠0.0°；相角近零时不出现负零。"""
+    va_f = 0.0 if (va is None or abs(va) < 0.05) else va
+    if nom > 0.0:
+        return f"{vm:.2f} kV ({vm / nom:.3f}) ∠{va_f:.1f}°"
+    return f"{vm:.2f} kV ∠{va_f:.1f}°"
+
+
+def _vl_header(vid: str, row: dict) -> str:
+    raw_name = str(row.get("name") or "").strip() or vid
+    kv = float(row.get("nominal_v") or 0.0)
+    kv_txt = f"{kv:g}kV"
+    return raw_name if kv_txt.lower() in raw_name.lower() else f"{raw_name} ({kv_txt})"
+
+
 def _build_psasp_nad_options(pp, frames: dict):
-    """Build official PowSyBl NadParameters & NadProfile using PSASP voltage colors & Chinese names."""
+    """Build official PowSyBl NadParameters & NadProfile using PSASP voltage colors,
+    Chinese station labels, solved bus V/angle descriptions and branch P±jQ flows with arrows.
+    """
     import pandas as pd
 
     vl_map = frames["voltage-levels_map"]
     vl_kv = {vid: float(row.get("nominal_v") or 0.0) for vid, row in vl_map.items()}
     bus_style_rows = []
+    bus_desc_rows = []
     for row in frames["buses"]:
         bid = str(row["id"])
-        edge, fill, width = _psasp_voltage_style(vl_kv.get(str(row["voltage_level_id"]), 0.0))
+        nom = vl_kv.get(str(row["voltage_level_id"]), 0.0)
+        edge, fill, width = _psasp_voltage_style(nom)
         bus_style_rows.append({"id": bid, "fill": fill, "edge": edge, "edge-width": width})
+        vm = _finite(row.get("v_mag"))
+        va = _finite(row.get("v_angle"))
+        if vm is not None:
+            bus_desc_rows.append({"id": bid, "description": _bus_label(vm, va, nom)})
 
     edge_style_rows = []
-    for row in frames["lines"]:
+    branch_label_rows = []
+    for row in list(frames["lines"]) + list(frames["transformers"]):
         c1, _, w1 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level1_id"]), 0.0))
         c2, _, w2 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level2_id"]), 0.0))
         edge_style_rows.append({
             "id": str(row["id"]), "edge1": c1, "width1": w1, "dash1": "",
             "edge2": c2, "width2": w2, "dash2": "",
         })
-    for row in frames["transformers"]:
-        c1, _, w1 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level1_id"]), 0.0))
-        c2, _, w2 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level2_id"]), 0.0))
-        edge_style_rows.append({
-            "id": str(row["id"]), "edge1": c1, "width1": w1, "dash1": "",
-            "edge2": c2, "width2": w2, "dash2": "",
+        c1_on = bool(row.get("connected1", True))
+        c2_on = bool(row.get("connected2", True))
+        p1, q1 = (row.get("p1"), row.get("q1")) if c1_on else (None, None)
+        p2, q2 = (row.get("p2"), row.get("q2")) if c2_on else (None, None)
+        branch_label_rows.append({
+            "id": str(row["id"]),
+            "side1External": _fmt_nad_pq(p1, q1),
+            "side1Internal": "",
+            "middle1": "",
+            "middle2": "",
+            "side2External": _fmt_nad_pq(p2, q2),
+            "side2Internal": "",
+            "arrow1": _nad_arrow_dir(p1),
+            "arrowMiddle": "",
+            "arrow2": _nad_arrow_dir(p2),
         })
 
     t3_style_rows = []
+    t3_label_rows = []
     for row in frames.get("transformers3", []):
         c1, _, w1 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level1_id"]), 0.0))
         c2, _, w2 = _psasp_voltage_style(vl_kv.get(str(row["voltage_level2_id"]), 0.0))
@@ -342,33 +430,51 @@ def _build_psasp_nad_options(pp, frames: dict):
             "id": str(row["id"]), "edge1": c1, "width1": w1, "dash1": "",
             "edge2": c2, "width2": w2, "dash2": "", "edge3": c3, "width3": w3, "dash3": "",
         })
+        p1, q1 = (row.get("p1"), row.get("q1")) if bool(row.get("connected1", True)) else (None, None)
+        p2, q2 = (row.get("p2"), row.get("q2")) if bool(row.get("connected2", True)) else (None, None)
+        p3, q3 = (row.get("p3"), row.get("q3")) if bool(row.get("connected3", True)) else (None, None)
+        t3_label_rows.append({
+            "id": str(row["id"]),
+            "side1External": _fmt_nad_pq(p1, q1),
+            "side1Internal": "",
+            "side2External": _fmt_nad_pq(p2, q2),
+            "side2Internal": "",
+            "side3External": _fmt_nad_pq(p3, q3),
+            "side3Internal": "",
+            "arrow1": _nad_arrow_dir(p1),
+            "arrow2": _nad_arrow_dir(p2),
+            "arrow3": _nad_arrow_dir(p3),
+        })
 
     vl_desc_rows = []
     for vid, row in vl_map.items():
-        raw_name = str(row.get("name") or "").strip() or vid
-        kv = float(row.get("nominal_v") or 0.0)
-        kv_txt = f"{kv:g}kV"
-        label = raw_name if kv_txt.lower() in raw_name.lower() else f"{raw_name} ({kv_txt})"
-        vl_desc_rows.append({"id": vid, "type": "HEADER", "description": label})
+        vl_desc_rows.append({"id": vid, "type": "HEADER", "description": _vl_header(vid, row)})
 
     bus_df = pd.DataFrame(bus_style_rows).set_index("id") if bus_style_rows else None
+    bus_desc_df = pd.DataFrame(bus_desc_rows).set_index("id") if bus_desc_rows else None
     edge_df = pd.DataFrame(edge_style_rows).set_index("id") if edge_style_rows else None
+    branch_lbl_df = pd.DataFrame(branch_label_rows).set_index("id") if branch_label_rows else None
     t3_df = pd.DataFrame(t3_style_rows).set_index("id") if t3_style_rows else None
+    t3_lbl_df = pd.DataFrame(t3_label_rows).set_index("id") if t3_label_rows else None
     desc_df = pd.DataFrame(vl_desc_rows).set_index("id") if vl_desc_rows else None
     nad_params = pp.network.NadParameters(
         id_displayed=False,
         bus_legend=True,
         edge_name_displayed=False,
-        power_value_precision=2,
+        edge_info_along_edge=True,
+        power_value_precision=1,
         voltage_value_precision=2,
         angle_value_precision=1,
-        injections_added=True,
+        injections_added=False,
     )
     nad_profile = pp.network.NadProfile(
+        branch_labels=branch_lbl_df,
+        three_wt_labels=t3_lbl_df,
+        bus_descriptions=bus_desc_df,
+        vl_descriptions=desc_df,
         bus_node_styles=bus_df,
         edge_styles=edge_df,
         three_wt_styles=t3_df,
-        vl_descriptions=desc_df,
     )
     return nad_params, nad_profile
 
@@ -415,7 +521,7 @@ def _build_psasp_sld_options(pp, network, frames: dict):
     return sld_params, sld_profile
 
 
-def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str]):
+def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str], frames: dict | None = None):
     """Load PSASP .slg or nad_positions.json coordinates into a PowSyBl fixed_positions DataFrame."""
     import pandas as pd
 
@@ -427,31 +533,249 @@ def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str]):
         payload = load(pos_path)
         raw_items = payload.get("positions", payload) if isinstance(payload, dict) else payload
         check(isinstance(raw_items, list), "坐标 JSON 须包含 positions 数组")
+    t3_ids = {str(r["id"]) for r in (frames or {}).get("transformers3", [])}
+    valid_ids = set(valid_vl_ids) | t3_ids
     rows = []
-    seen = set()
+    seen: set[str] = set()
+    coords: dict[str, tuple[float, float]] = {}
     for item in raw_items:
         if not isinstance(item, dict):
             continue
         vid = str(item.get("id") or "")
-        if vid not in valid_vl_ids or vid in seen:
+        if vid not in valid_ids or vid in seen:
             continue
         seen.add(vid)
+        x, y = float(item["x"]), float(item["y"])
+        coords[vid] = (x, y)
+        lsx = float(item.get("legend_shift_x", 95.0))
+        lsy = float(item.get("legend_shift_y", -40.0))
+        lcx = float(item.get("legend_connection_shift_x", lsx))
+        lcy = float(item.get("legend_connection_shift_y", lsy + 25.0))
+        # Guard against zero connection shift which causes NaN text-edge polylines in PowSyBl NAD.
+        if vid in valid_vl_ids and abs(lcx) < 1e-6 and abs(lcy) < 1e-6:
+            lcx = lsx if abs(lsx) >= 1e-6 else 95.0
+            lcy = lsy + 25.0
         rows.append({
             "id": vid,
-            "x": float(item["x"]),
-            "y": float(item["y"]),
-            "legend_shift_x": float(item.get("legend_shift_x", 90.0)),
-            "legend_shift_y": float(item.get("legend_shift_y", -35.0)),
-            "legend_connection_shift_x": float(item.get("legend_connection_shift_x", 0.0)),
-            "legend_connection_shift_y": float(item.get("legend_connection_shift_y", 0.0)),
+            "x": x,
+            "y": y,
+            "legend_shift_x": lsx,
+            "legend_shift_y": lsy,
+            "legend_connection_shift_x": lcx,
+            "legend_connection_shift_y": lcy,
         })
+    # Place any unpositioned 3-winding transformers at the centroid of their positioned voltage levels.
+    for row in (frames or {}).get("transformers3", []):
+        tid = str(row["id"])
+        if tid in seen:
+            continue
+        pts = [coords[str(row[f"voltage_level{k}_id"])]
+               for k in (1, 2, 3) if str(row[f"voltage_level{k}_id"]) in coords]
+        if len(pts) >= 2:
+            mx = round(sum(p[0] for p in pts) / len(pts), 2)
+            my = round(sum(p[1] for p in pts) / len(pts), 2)
+            seen.add(tid)
+            rows.append({
+                "id": tid, "x": mx, "y": my,
+                "legend_shift_x": 0.0, "legend_shift_y": 0.0,
+                "legend_connection_shift_x": 0.0, "legend_connection_shift_y": 0.0,
+            })
     if not rows:
         return None
     return pd.DataFrame(rows).set_index("id")
 
 
+# ---- NAD 图例零遮挡布局（只调用 PowSyBl 官方 fixed_positions，不绘制任何图元） ----
+_NODE_R = 48.0      # 母线/三绕组节点设计净空半径（SVG 用户单位）
+_LEGEND_GAP = 16.0  # 图例框之间的最小留白
+
+
+def _text_width(text: str, cjk: float = 26.0, latin: float = 13.5) -> float:
+    return sum(cjk if ord(ch) > 127 else latin for ch in text)
+
+
+def _legend_box(lines: list[str]) -> tuple[float, float]:
+    """估算 25px 字体图例框尺寸：首行为站名，其余行带 30px 色块。"""
+    width = 0.0
+    for k, text in enumerate(lines):
+        width = max(width, _text_width(text) + (0.0 if k == 0 else 32.0))
+    return width * 1.06 + 26.0, 34.0 * len(lines) + 20.0
+
+
+def _clamp(v, lo, hi):
+    return lo if v < lo else hi if v > hi else v
+
+
+def _rect_hits_circle(rect, cx, cy, r) -> bool:
+    x, y, w, h = rect
+    return math.hypot(cx - _clamp(cx, x, x + w), cy - _clamp(cy, y, y + h)) < r
+
+
+def _rects_overlap(a, b, pad=0.0) -> bool:
+    return (a[0] - pad < b[0] + b[2] and b[0] - pad < a[0] + a[2]
+            and a[1] - pad < b[1] + b[3] and b[1] - pad < a[1] + a[3])
+
+
+def _seg_hits_rect(p, q, rect, pad=0.0) -> bool:
+    """Liang-Barsky 线段与矩形相交判定。"""
+    x0, y0, x1, y1 = rect[0] - pad, rect[1] - pad, rect[0] + rect[2] + pad, rect[1] + rect[3] + pad
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    t0, t1 = 0.0, 1.0
+    for pk, qk in ((-dx, p[0] - x0), (dx, x1 - p[0]), (-dy, p[1] - y0), (dy, y1 - p[1])):
+        if abs(pk) < 1e-12:
+            if qk < 0:
+                return False
+            continue
+        t = qk / pk
+        if pk < 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return False
+    return True
+
+
+def _segs_cross(p1, p2, p3, p4) -> bool:
+    def side(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    d1, d2 = side(p3, p4, p1), side(p3, p4, p2)
+    d3, d4 = side(p1, p2, p3), side(p1, p2, p4)
+    return d1 * d2 < 0 and d3 * d4 < 0
+
+
+def _optimize_nad_layout(network, frames: dict, nad_params, nad_profile, fixed, scratch: Path):
+    """先用官方布局读出节点坐标，再为每座母线图例选择零重叠位置，返回完整 fixed_positions。"""
+    import pandas as pd
+
+    svg, meta = scratch / "layout-probe.svg", scratch / "layout-probe.json"
+    kwargs = dict(nad_parameters=nad_params, nad_profile=nad_profile, metadata_file=str(meta))
+    if fixed is not None:
+        kwargs["fixed_positions"] = fixed
+    network.write_network_area_diagram(str(svg), **kwargs)
+    if not meta.is_file():
+        return fixed
+    nodes = {str(n["equipmentId"]): (float(n["x"]), float(n["y"]), n.get("type"))
+             for n in load(meta).get("nodes", []) if n.get("equipmentId") is not None}
+    vl_map = frames["voltage-levels_map"]
+    vls = [v for v in vl_map if v in nodes]
+    if not vls:
+        return fixed
+
+    # 三绕组变最小净距保护：距任一端关联母线 < 250 时沿远离方向推开，避免支路读数压圆圈
+    for row in frames.get("transformers3", []):
+        tid = str(row["id"])
+        if tid not in nodes:
+            continue
+        legs = [str(row[f"voltage_level{k}_id"]) for k in (1, 2, 3)
+                if str(row[f"voltage_level{k}_id"]) in nodes]
+        if not legs:
+            continue
+        tx, ty, tkind = nodes[tid]
+        for _ in range(3):
+            nearest_id = min(legs, key=lambda lid: math.hypot(tx - nodes[lid][0], ty - nodes[lid][1]))
+            nx0, ny0, _ = nodes[nearest_id]
+            dx, dy = tx - nx0, ty - ny0
+            dist = math.hypot(dx, dy)
+            if dist >= 250.0:
+                break
+            if dist < 1e-3:
+                cx = sum(nodes[lid][0] for lid in legs) / len(legs)
+                cy = sum(nodes[lid][1] for lid in legs) / len(legs)
+                dx, dy = (cx - nx0) or 1.0, (cy - ny0) or -1.0
+                dist = math.hypot(dx, dy)
+            push = 255.0 - math.hypot(tx - nx0, ty - ny0)
+            tx += dx / dist * push
+            ty += dy / dist * push
+        nodes[tid] = (tx, ty, tkind)
+
+    # 边：线路、双绕组变、三绕组变的三条腿
+    edges: list[tuple[tuple[float, float], tuple[float, float], str, str]] = []
+    for row in list(frames["lines"]) + list(frames["transformers"]):
+        a, b = str(row["voltage_level1_id"]), str(row["voltage_level2_id"])
+        if a in nodes and b in nodes and a != b:
+            edges.append((nodes[a][:2], nodes[b][:2], a, b))
+    for row in frames.get("transformers3", []):
+        t = str(row["id"])
+        for k in (1, 2, 3):
+            v = str(row[f"voltage_level{k}_id"])
+            if t in nodes and v in nodes:
+                edges.append((nodes[t][:2], nodes[v][:2], t, v))
+    degree = {v: 0 for v in vls}
+    for _, _, a, b in edges:
+        for v in (a, b):
+            if v in degree:
+                degree[v] += 1
+
+    lines_of: dict[str, list[str]] = {}
+    for v in vls:
+        lines_of[v] = [_vl_header(v, vl_map[v])]
+    for row in frames["buses"]:
+        v = str(row["voltage_level_id"])
+        vm = _finite(row.get("v_mag"))
+        if v in lines_of and vm is not None:
+            nom = float(vl_map[v].get("nominal_v") or 0.0)
+            lines_of[v].append(_bus_label(vm, _finite(row.get("v_angle")), nom))
+
+    circles = [(x, y) for (x, y, _) in nodes.values()]
+    placed: list[tuple[float, float, float, float]] = []
+    legend: dict[str, tuple[float, float, float, float]] = {}  # id -> shift_x, shift_y, conn_x, conn_y
+    directions = [(1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1)]
+    for v in sorted(vls, key=lambda k: (-degree[k], k)):
+        nx, ny, _ = nodes[v]
+        w, h = _legend_box(lines_of[v])
+        own_angles = []
+        for p, q, a, b in edges:
+            if v in (a, b):
+                other = q if (a == v) else p
+                own_angles.append(math.atan2(other[1] - ny, other[0] - nx))
+        best = None
+        for dist_i, dist in enumerate((_NODE_R + 28.0, _NODE_R + 90.0, _NODE_R + 170.0, _NODE_R + 260.0)):
+            for dir_i, (ux, uy) in enumerate(directions):
+                norm = math.hypot(ux, uy)
+                ux, uy = ux / norm, uy / norm
+                ax, ay = nx + ux * dist, ny + uy * dist
+                rect = (ax + ux * w / 2 - w / 2, ay + uy * h / 2 - h / 2, w, h)
+                cost = 0.04 * dist + 3.0 * dir_i + 40.0 * dist_i
+                if any(_rects_overlap(rect, r, _LEGEND_GAP) for r in placed):
+                    cost += 1000
+                for (cx, cy) in circles:
+                    if _rect_hits_circle(rect, cx, cy, _NODE_R + 8.0):
+                        cost += 700
+                for p, q, _a, _b in edges:
+                    if _seg_hits_rect(p, q, rect, 6.0):
+                        cost += 450
+                conn = (_clamp(nx, rect[0], rect[0] + w), _clamp(ny, rect[1], rect[1] + h))
+                for r in placed:
+                    if _seg_hits_rect((nx, ny), conn, r, 2.0):
+                        cost += 220
+                for p, q, a, b in edges:
+                    if v not in (a, b) and _segs_cross((nx, ny), conn, p, q):
+                        cost += 90
+                lead = math.atan2(conn[1] - ny, conn[0] - nx)
+                if any(abs(math.remainder(lead - ang, 2 * math.pi)) < math.radians(22.0) for ang in own_angles):
+                    cost += 120
+                if best is None or cost < best[0]:
+                    best = (cost, rect, conn)
+        _, rect, conn = best
+        placed.append(rect)
+        legend[v] = (rect[0] - nx, rect[1] - ny, conn[0] - nx, conn[1] - ny)
+
+    rows = []
+    for nid, (x, y, _kind) in nodes.items():
+        if nid in legend:
+            sx, sy, cx, cy = legend[nid]
+        else:
+            sx = sy = cx = cy = 0.0
+        rows.append({"id": nid, "x": round(x, 2), "y": round(y, 2), "legend_shift_x": round(sx, 2),
+                     "legend_shift_y": round(sy, 2), "legend_connection_shift_x": round(cx, 2),
+                     "legend_connection_shift_y": round(cy, 2)})
+    return pd.DataFrame(rows).set_index("id")
+
+
 def _diagram(network, dest, container, index, *, nad_params=None, nad_profile=None,
-             fixed_positions=None, sld_params=None, sld_profile=None, style="default"):
+             fixed_positions=None, sld_params=None, sld_profile=None, style="default",
+             slg_applied: int | None = None, legend_optimized: bool = False):
     name = "network-area.svg" if container is None else (
         "single-line.svg" if index == 1 else f"single-line-{index:02d}.svg")
     path = dest / name
@@ -477,8 +801,10 @@ def _diagram(network, dest, container, index, *, nad_params=None, nad_profile=No
                file=name, sha256=digest(path))
     if style != "default":
         out["style"] = style
-    if container is None and fixed_positions is not None:
-        out["fixed_positions_applied"] = len(fixed_positions)
+    if container is None and slg_applied:
+        out["fixed_positions_applied"] = slg_applied
+    if container is None and legend_optimized:
+        out["legend_layout_optimized"] = True
     return out
 
 
@@ -634,9 +960,17 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
         if ids or matrix:
             sld_params, sld_profile = _build_psasp_sld_options(pp, network, frames)
     fixed_positions = None
+    slg_applied = None
+    legend_optimized = False
     if options.get("nad") and options.get("slg_positions"):
         pos_file = inside(service.root, options["slg_positions"])
-        fixed_positions = _load_fixed_positions(pos_file, set(frames["voltage-levels_map"]))
+        fixed_positions = _load_fixed_positions(pos_file, set(frames["voltage-levels_map"]), frames)
+        if fixed_positions is not None:
+            vl_set = set(frames["voltage-levels_map"])
+            slg_applied = int(sum(1 for i in fixed_positions.index if str(i) in vl_set))
+    if options.get("nad") and style == "psasp":
+        fixed_positions = _optimize_nad_layout(network, frames, nad_params, nad_profile, fixed_positions, scratch)
+        legend_optimized = True
     diagrams = [
         _diagram(network, dest, target, i, sld_params=sld_params, sld_profile=sld_profile, style=style)
         for i, target in enumerate(ids, 1)
@@ -645,6 +979,7 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
         diagrams.append(_diagram(
             network, dest, None, 0, nad_params=nad_params, nad_profile=nad_profile,
             fixed_positions=fixed_positions, style=style,
+            slg_applied=slg_applied, legend_optimized=legend_optimized,
         ))
     if matrix:
         diagrams.append(_matrix_diagram(

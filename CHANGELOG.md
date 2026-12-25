@@ -1,5 +1,27 @@
 # 版本记录
 
+## 2.8.1
+
+### 根治 PSASP 7.4.1 Qt4 崩溃隐患与引擎纠偏
+
+- **修复 `pfkit/desktop.py` 触发 `curve.exe` 0xc0000005 崩溃**：结合本机 Windows 崩溃日志与 `CrashDumps` 实证（Qt 4.5.0 `accessible/qtaccessiblewidgets4.dll` 偏移 `0x00015863`），新增只读 `_qt4_accessible_crash_risk()` 检测并在 `inspect()` 中默认跳过跨进程 MSAA 菜单深度遍历（写入 `msaa_skipped_reason`，且即便显式设 `PSASP_ENABLE_QT_MSAA=1` 也仅读取顶层且避开 Qt 4.x 插件）。
+- **无窗求解参数（`pfkit/native.py`）**：新增 `_command()`，对 `WMLFRTMsg.exe` 默认附加 `-nw` 无弹窗参数（设 `PSASP_LF_NO_WINDOW=0` 可恢复无参启动），已在本机隔离 `TESTPRO\Temp` 上验证交直流 1 秒静默收敛。
+- **彻底移出 `wmms.exe` 并补全短路输入卡（`pfkit/probe.py`、`pfkit/short_circuit/native_sc.py`）**：`SC_ENGINES` 修正为 `("mscnew.exe",)`，误配 `PSASP_SC_EXE=...wmms.exe` 返回 `misconfigured-motor-exe`；依据官方 `AppInOutFile.xml`，`DEFAULT_INPUTS` 补全 `ST.SCC`、`ST.S14`、`ST.S11`、`ST.NS4`、`SC.TMP`、`SCCAL.DAT`。
+
+### 顶刊学术级零遮挡出图与全栈报告精修
+
+- **NAD 多象限防碰撞图例引擎（`pfkit/powsybl.py`）**：恢复 `branch_labels`、`three_wt_labels`、`bus_descriptions`、`vl_descriptions` 并关闭无样式注入黑球（`injections_added=False`）；新增 `_optimize_nad_layout()`（含 Liang-Barsky 线段矩形相交判定、三绕组变最小净距保护、8 方位×4 圈距零遮挡择优及精确引导线锚定），彻底根除 `NaN` 引导线与字体压线/压圆/重叠；无 `.slg` 坐标与有 `.slg` 坐标两种模式均自动优化并严格保留 `fixed_positions_applied` 契约。
+- **学术 CSS 与高清白边防截断（`pfkit/deliver.py`、`pfkit/slg.py`）**：`render_svg_to_png` 在临时只读 HTML 渲染壳（不改写原生 SVG 字节）中注入宋体 + Times New Roman 学术字体栈、白底圆角图例卡片以及 NAD/SLD 白色描边光晕，扩大动态白边防长中文裁切并默认留白 `28 px`；`_check_content(".svg")` 复用静态安全过滤放行纯文本 `foreignObject`；`slg.py` 新增元件符号本体障碍框避让与端点锚定拉直，`target_spacing` 提升至 `520.0`。
+- **去负零、两行表头、动态表号与 Excel 格式（`word.py`、`latex.py`、`powerflow_report.py`、`excel.py`）**：宽表（≥7 列）固定列宽与小五号（9 pt）排版、短表 `keepNext` 防碎页、插图标题同页保护；`_num()`/`_signed()` 彻底归零 `-0.0000` 并使用不间断空格 `表\u00a0N` 动态表号；7–8 列宽表统一为国标 GB/T 7713 两行“物理量/单位”表头；`excel.py` 自动按列名应用 `0.0000`/`0.00`/`0.000` 格式消除科学计数法噪音；`latex.py` 转义 `°`/`Δ`/`±`/`∠` 等科学符号。
+
+### 交直流全链路贯通与交付门禁闭环
+
+- 打通 `service.py`（`temp`/`diagnose`/`ensure_native`）、`protocol.py`、`operations.py` 与 `consent.py` 的 `allow_dc` 全链路透传；`consent.py` 新增 `slg_positions_sha256` 哈希绑定防授权后篡改坐标文件；`workspace_mgr.py` 放行 `.tex` 报告后缀并自动按交直流规则复验工程。
+
+### 商业授权与完整法律条款
+
+- 全面重写 `LICENSE` 与 `skills/psasp-powerflow/references/authorization.md`（十条中英双语专有商业软件许可协议），新增 `docs/commercial-license.md` 商业授权执行细则（三级书面授权对比、严禁行为清单、商业交付零源码隔离义务、第三方正版自备、工程安全红线、侵权追责机制、中国法管辖及标准授权申请模板），并同步更新 `README.md` 与 `SKILL.md`。
+
 ## 2.8.0
 
 ### 无头出图对齐 PSASP 原生效果与高清白底 PNG 光栅化

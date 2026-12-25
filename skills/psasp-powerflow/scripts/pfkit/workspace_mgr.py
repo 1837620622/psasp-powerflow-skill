@@ -140,6 +140,12 @@ def _privacy_check(path: Path) -> None:
     check(not _PRIVACY_RE.search(raw), f"文件 {path.name} 包含本机隐私路径或凭据痕迹，已拦截")
 
 
+def _has_dc(lf_dir: Path) -> bool:
+    """含直流卡（LF.L4/NL4/NP4/LP4）的作业按交直流规则复验。"""
+    names = {p.name.upper() for p in lf_dir.iterdir() if p.is_file() and p.stat().st_size > 0}
+    return bool(names & {"LF.L4", "LF.NL4", "LF.NP4", "LF.LP4"})
+
+
 def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[str], reports: list[str]) -> list[tuple[Path, str]]:
     entries: list[tuple[Path, str]] = []
     if project_dir:
@@ -150,7 +156,7 @@ def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[
         for l1 in sorted(proj.rglob("LF.L1")):
             lf_dir = l1.parent
             if (lf_dir / "LF.LP1").is_file() and not _is_blocked_rel(lf_dir.relative_to(proj).parts, True):
-                src_state = native.inspect_temp(lf_dir, max_age_hours=87600)
+                src_state = native.inspect_temp(lf_dir, max_age_hours=87600, allow_dc=_has_dc(lf_dir))
                 check(not src_state["issues"],
                       f"待交付工程潮流结果卡片校验未通过：{lf_dir.relative_to(proj).as_posix()}（{'；'.join(src_state['issues'])}）")
         for item in sorted(proj.rglob("*")):
@@ -179,7 +185,7 @@ def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[
         check(src.is_file(), f"报告文件不存在：{r_rel}")
         reason = _is_blocked_rel((src.name,), False)
         check(reason is None, f"报告未通过审查：{r_rel}（{reason}）")
-        check(src.suffix.casefold() in {".docx", ".xlsx", ".pdf", ".csv", ".txt"},
+        check(src.suffix.casefold() in {".docx", ".xlsx", ".pdf", ".csv", ".txt", ".tex"},
               f"不支持的交付报告格式：{src.name}")
         _privacy_check(src)
         entries.append((src, f"03_计算结果与分析报告/{src.name}"))
@@ -223,7 +229,7 @@ def _verify_extracted(extract_dir: Path, expected_hashes: dict[str, str]) -> dic
         for l1 in sorted(proj_root.rglob("LF.L1")):
             lf_dir = l1.parent
             if (lf_dir / "LF.LP1").is_file():
-                state = native.inspect_temp(lf_dir, max_age_hours=87600)
+                state = native.inspect_temp(lf_dir, max_age_hours=87600, allow_dc=_has_dc(lf_dir))
                 rel_lf = lf_dir.relative_to(extract_dir).as_posix()
                 # ZIP extraction resets file mtimes to extraction order (2-second precision),
                 # so ignore only mtime-ordering notices on extracted archives while still

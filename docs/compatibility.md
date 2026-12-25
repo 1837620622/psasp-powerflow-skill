@@ -21,6 +21,8 @@ v2.7.0 无头出图与复杂项目核验：新增 `xiidm` 纯标准库转换器�
 
 v2.8.0 科研出版全栈与多专业实机适配：结合本机 PSASP 7.4.1 官方 `system_slg.xml`、`AppInOutFile.xml`、`SCCalc.dll`/`MSCalc.conf` 及官方 `TESTPRO` 实机验证——① 无头 PowSyBl 出图支持官方 `style="psasp"` 电压等级原厂配色（500/220/110/35/10 kV）、中文母线名、`.slg` 母线几何坐标注入 NAD 固定布局以及系统无头 Edge/Chrome 300/600 DPI 白底 PNG 无损光栅化；② 学术报告升级为 GB/T 7713 五号三线表 Word + 带公式 Excel + LaTeX `booktabs` 三线表（内置双工况对比、调压/无功补偿前后对比与 N-1 静态安全越限矩阵）；③ 修正 `mscnew.exe` 为真短路核心、`wmms.exe` 为马达启动模块；④ 实机 `WMLFRTMsg.exe` 求解官方 `TESTPRO` 交直流算例（含 `LF.L1` `NULL1` 占位、`LF.L4`/`LF.NL4` 及 58 字段 `LF.NP4`），直流双极电流 `1.2 kA`、直流损耗 `57.2544 MW`，全网有功闭合误差 `-0.00004 MW`；⑤ 实测解析官方 `TESTPRO` 13 列 `STANA.DAT` 与 `STCRIT.RES`（201 步暂稳极值与低电压持续时长），并增强 `SST.EG1` 小干扰振荡频段与关键阻尼比分析。
 
+v2.8.1 加固与实机终验：① 结合 Windows 崩溃日志与 `CrashDumps`（Qt 4.5.0 `qtaccessiblewidgets4.dll` 0xc0000005），`desktop.py` 默认跳过 Qt 窗口 MSAA 深度遍历；② `WMLFRTMsg.exe -nw` 在隔离 `TESTPRO\Temp` 实测交直流潮流 1 秒静默收敛（7 母线 8 支路，`dc_loss_mw=57.2544 MW`）；③ `probe.py` 移出 `wmms.exe` 并补全官方 `AppInOutFile.xml` 短路卡 `ST.SCC`/`ST.S14`/`ST.S11`；④ 五电压等级（500/220/110/35/10.5 kV）中文长站名三绕组变算例实测 `style="psasp"` 无头 NAD/SLD/MATRIX 65/65 读数与箭头校验全通过，300 DPI PNG 与 LibreOffice 渲染的 5 页学术 Word PDF 逐页目检零遮挡、零负零、零单字竖排。
+
 自动化回归另外检查双工况卡片完整性、错误工况拦截、图纸来源记录、像素查重、临时脚本和截图遮挡处理。短路、暂态、小干扰及其他补丁的原生接口仍须在对应安装验证。
 
 ## 接口适用范围

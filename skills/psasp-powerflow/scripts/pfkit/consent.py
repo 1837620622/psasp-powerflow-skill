@@ -87,7 +87,13 @@ def _request(service, command, path=None, *, options=None, profile=None, other=N
             opt.setdefault("timeout", 120)
         if src:
             check(src.is_file() and 0 < src.stat().st_size <= 32_000_000, "需要单一算例文件")
-        return dict(req, engine=engine, installation=_bridge(engine, root),
+        extra = {}
+        pos = opt.get("slg_positions") if engine == "powsybl" else None
+        if pos:
+            pos_file = service.resolve(pos)
+            check(pos_file.is_file() and not pos_file.is_symlink(), "坐标文件须为工作区内的普通文件")
+            extra["slg_positions_sha256"] = digest(pos_file)
+        return dict(req, engine=engine, installation=_bridge(engine, root), **extra,
                     input_hash=digest(src) if src else fingerprint("PowSyBl IEEE14"),
                     case=src.name if src else "PowSyBl IEEE14")
 
@@ -102,14 +108,16 @@ def _request(service, command, path=None, *, options=None, profile=None, other=N
                     installation=_binary(native_sc._executable(), root))
     opt.setdefault("timeout", 120)
     folder = field.selected_folder(src) if command == "fieldtest" else src
-    _, files, case = native._source(folder)
+    cfg = None
+    if profile is not None:
+        cfg = load(service.resolve(profile))
+        native._check_profile(cfg)
+    _, files, case = native._source(folder, allow_dc=bool(cfg and cfg.get("allow_dc", False)))
     input_hash = native._input_hash(files)
     req.update(job=str(folder), case=case["case_name"], input_hash=input_hash,
                engine="PSASP")
     if profile is not None:
         f = service.resolve(profile)
-        cfg = load(f)
-        native._check_profile(cfg)
         check(cfg.get("expected_input_hash") == input_hash, "需要绑定本作业输入指纹的配置")
         req["profile"] = dict(path=str(f), sha256=digest(f), settings=cfg)
     else:

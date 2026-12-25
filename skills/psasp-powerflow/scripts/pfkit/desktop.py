@@ -408,6 +408,16 @@ class _Win:
         check(identity, "窗口进程映像与所配置的程序不符")
         return identity
 
+    def _qt4_accessible_crash_risk(self) -> bool:
+        """只读判断安装目录是否带 Qt 4.x 辅助功能插件（不加载 DLL）。"""
+        try:
+            dll = self.path.parent / "accessible" / "qtaccessiblewidgets4.dll"
+            if not dll.is_file():
+                return False
+            return _version(dll).startswith("4.") or _version(dll) == "unknown"
+        except (OSError, ValueError, AttributeError):
+            return True
+
     def _msaa_menus(self, h, identity):
         """Read-only Qt4 MSAA menu enumeration (strictly scoped to the target PID)."""
         if os.name != "nt":
@@ -479,7 +489,7 @@ class _Win:
                         items.append(dict(command=0x8000 + cmd_seq[0],
                                           path=" / ".join((*ancestors, nm)),
                                           enabled=en, backend="msaa"))
-                elif item.vt == 9 and item.data:
+                elif item.vt == 9 and item.data and depth < 1:
                     sub = c.c_void_p(item.data)
                     sacc = c.c_void_p()
                     try:
@@ -543,11 +553,18 @@ class _Win:
             check(len(controls) <= 1500, "可见控件过多，请单独打开作业窗口")
         menus = list(self._menu(self.GetMenu(h)))
         backend = "win32"
+        msaa_skipped = None
         if not menus and self._label(h, cls=True).startswith("Q"):
-            msaa_menus = self._msaa_menus(h, identity)
-            if msaa_menus:
-                menus = msaa_menus
-                backend = "msaa"
+            # Qt 4.5 的 qtaccessiblewidgets4.dll 在跨进程枚举菜单时会触发 0xc0000005（实机 curve.exe 崩溃记录），
+            # 默认不再遍历，仅在明确设置 PSASP_ENABLE_QT_MSAA=1 且该 DLL 不是 4.x 时才读取顶层菜单。
+            if os.getenv("PSASP_ENABLE_QT_MSAA") == "1" and not self._qt4_accessible_crash_risk():
+                msaa_menus = self._msaa_menus(h, identity)
+                if msaa_menus:
+                    menus = msaa_menus
+                    backend = "msaa"
+            else:
+                msaa_skipped = ("为避免 Qt 4.x 辅助功能插件崩溃，已默认跳过 Qt 窗口菜单枚举；"
+                                "模块菜单可离线读取安装目录下的 *.conf")
         payload = dict(hwnd=h, pid=identity[0], title=self._label(h), file_version=self.version,
                        width=width, height=height, controls=controls,
                        window_rect=[x, y, width, height], client_rect=self._client(h, (x, y)),
@@ -556,6 +573,8 @@ class _Win:
                        enabled=bool(self.IsWindowEnabled(h)),
                        backend=backend,
                        menus=menus)
+        if msaa_skipped:
+            payload["msaa_skipped_reason"] = msaa_skipped
         check(self._identity(h) == identity, "窗口已切换")
         payload["token"] = fingerprint([payload, str(self.path)])[:24]
         payload["active"] = h == self.GetForegroundWindow()

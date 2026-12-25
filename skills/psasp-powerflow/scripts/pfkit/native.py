@@ -761,6 +761,14 @@ def _executable():
     return exe
 
 
+def _command(exe: Path) -> list[str]:
+    """WMLFRTMsg.exe 支持 -nw（不弹窗），默认启用；设 PSASP_LF_NO_WINDOW=0 可恢复无参启动。"""
+    args = [str(exe)]
+    if exe.name.lower() == "wmlfrtmsg.exe" and os.getenv("PSASP_LF_NO_WINDOW", "1") != "0":
+        args.append("-nw")
+    return args
+
+
 def run_native(folder: Path, dest: Path, profile: dict, timeout: int = 120) -> dict:
     _check_profile(profile)
     return _execute(folder, dest, profile, timeout, None)
@@ -871,7 +879,7 @@ def _execute(folder, dest, profile, timeout, expected_hash):
         started_ns = time.time_ns()
         with (work / "stdout.log").open("x+b") as out, (work / "stderr.log").open("x+b") as err:
             with child_environment(dest, report=log.setdefault("cleanup", {})) as env:
-                proc = subprocess.run([str(exe)], cwd=work, stdin=subprocess.DEVNULL,
+                proc = subprocess.run(_command(exe), cwd=work, stdin=subprocess.DEVNULL,
                                       stdout=out, stderr=err, timeout=timeout, check=False,
                                       shell=False, env=env)
             log["exit_code"] = proc.returncode

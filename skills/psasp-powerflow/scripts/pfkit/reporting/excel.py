@@ -40,8 +40,18 @@ def _display_width(text):
     return sum(2.0 if ord(ch) > 127 else 1.1 for ch in str(text))
 
 
+def _col_num_format(header_text: str) -> str:
+    txt = str(header_text or "").lower()
+    if any(k in txt for k in ("误差", "pu", "p.u.", "损耗", "Δu(pu)")):
+        return "0.0000"
+    if any(k in txt for k in ("%", "率", "相角", "Δu(%)")):
+        return "0.00"
+    return "0.000"
+
+
 def finish(ws, widths=None, *, formula_columns=()):
     last_row = ws.max_row
+    headers = {c.column_letter: str(c.value or "") for c in next(ws.iter_rows(min_row=1, max_row=1), ())}
     for r, row in enumerate(ws.iter_rows(), 1):
         ws.row_dimensions[r].height = 28 if r == 1 else 21
         for c in row:
@@ -62,6 +72,10 @@ def finish(ws, widths=None, *, formula_columns=()):
                     left=THIN,
                     right=THIN,
                 )
+                is_formula = c.data_type == "f" and c.column_letter in formula_columns
+                is_float = isinstance(c.value, float) and not isinstance(c.value, bool)
+                if is_formula or is_float:
+                    c.number_format = _col_num_format(headers.get(c.column_letter, ""))
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     for i, col in enumerate(ws.columns, 1):
         width = (widths or {}).get(i)

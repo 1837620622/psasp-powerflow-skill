@@ -22,7 +22,8 @@ from ..common import Problem, _physical, check, digest, inside, save
 from ..scratch import child_environment
 
 MAX_FILE = 48 * 1024**2
-DEFAULT_INPUTS = re.compile(r"^(?:LF\.(?:L\d|NL4|ML4)|ST\.L\d{1,2}|SC\.L\d{1,2}|SC\.DAT)$", re.I)
+DEFAULT_INPUTS = re.compile(
+    r"^(?:LF\.(?:L\d|NL4|ML4)|ST\.(?:SCC|S\d{1,2}|L\d{1,2}|NS4)|SC\.(?:L\d{1,2}|DAT|TMP)|SCCAL\.DAT)$", re.I)
 _NAME = re.compile(r"^[A-Za-z0-9_]{1,16}\.[A-Za-z0-9]{1,4}$")
 _SUCCESS = re.compile(r"短路计算(?:成功|完成|结束)|计算(?:成功|完成)|short[- ]circuit (?:calculation )?(?:completed|successful)",
                       re.I)

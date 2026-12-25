@@ -26,8 +26,8 @@ def snapshot(folder, dest):
                 snapshot="Temp", count=len(files), includes_proprietary_data=True)
 
 
-def diagnose(folder, max_age_hours=168):
-    state = native.inspect_temp(folder, max_age_hours=max_age_hours)
+def diagnose(folder, max_age_hours=168, allow_dc=False):
+    state = native.inspect_temp(folder, max_age_hours=max_age_hours, allow_dc=allow_dc)
     issues = []
     def issue(code, detail, action, severity="error"):
         issues.append(dict(code=code, severity=severity, detail=detail, next_step=action))
@@ -47,7 +47,7 @@ def diagnose(folder, max_age_hours=168):
         data, files = native._snapshot(folder)
         case = state["case"]
         check(state["files"] == files, "诊断期间输入或结果已改变")
-        nodes, elements = native._topology(data, case)
+        nodes, elements = native._topology(data, case, allow_dc=allow_dc)
         graph = {n: set() for n in nodes}
         for k, entries in elements.items():
             for (i, j, circuit), (flag, row) in entries.items():
