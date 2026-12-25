@@ -274,20 +274,24 @@ class V282AuditFixTests(unittest.TestCase):
             wb_res = load_workbook(op_out / "results.xlsx", data_only=False)
             self.assertIn("DC-Lines", wb_res.sheetnames)
 
-            # powerflow_report includes independent DC loss column, DC sheet, Word & LaTeX DC table
+            # powerflow_report includes independent DC loss column, DC sheet, Word & LaTeX DC table with real Pi/Pj
             rep_out = tp / "rep_acdc"
-            powerflow_report.build_powerflow_report([dict(label="交直流:工况/1", result=res)], rep_out)
+            powerflow_report.build_powerflow_report([dict(label="交直流:基准工况", result=res)], rep_out)
             wb = load_workbook(rep_out / "潮流计算汇总表.xlsx", data_only=False)
             bal_headers = [c.value for c in wb["功率平衡汇总"][1]]
             self.assertIn("直流损耗 MW", bal_headers)
-            self.assertTrue(any(s.endswith("_直流") for s in wb.sheetnames), wb.sheetnames)
+            dc_sheet_name = next(s for s in wb.sheetnames if s.endswith("_直流"))
+            self.assertAlmostEqual(wb[dc_sheet_name]["E2"].value, -600.0, places=2)
             with zipfile.ZipFile(rep_out / "潮流计算分析报告.docx") as z:
                 xml = z.read("word/document.xml").decode("utf-8")
                 self.assertIn("直流线路潮流与损耗", xml)
                 self.assertIn("DC222", xml)
+                self.assertIn("-600.000", xml)
+                self.assertNotIn("工况工况", xml)
             tex = (rep_out / "潮流计算三线表.tex").read_text("utf-8")
             self.assertIn(r"\label{tab:dc_1}", tex)
             self.assertIn("DC222", tex)
+            self.assertIn("-600.000", tex)
 
     def test_slg_multisegment_shared_vertex_vertical_bus_and_simsun(self):
         self.assertIn("新宋体", slg._VALID_FONTS)

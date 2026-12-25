@@ -18,7 +18,7 @@ PUBLIC = re.compile(
     r"(?:CHANGELOG\.md|CONTRIBUTORS\.md|README(?:[-.][\w-]+)?\.md|THIRD_PARTY_NOTICES\.md|01-install\.(?:cmd|sh)|02-test\.cmd|03-collect\.cmd|04-update\.(?:cmd|sh)|tools/bootstrap\.ps1|LICENSE|\.gitattributes|\.gitignore|"
     r"requirements(?:-[\w-]+)?\.txt|(?:install|selfcheck)\.py|"
     r"\.github/workflows/[\w-]+\.ya?ml|docs/[\w-]+\.md|"
-    r"docs/media/ieee14-(?:vl4|s1-s3)\.(?:json|svg)|tests/test_[\w]+\.py|tools/[\w-]+\.py|"
+    r"docs/media/(?:ieee14-(?:vl4|s1-s3)|grid5-psasp-matrix|ieee30-s6-psasp)\.(?:json|svg)|tests/test_[\w]+\.py|tools/[\w-]+\.py|"
     r"skills/psasp-powerflow/(?:SKILL\.md|agents/openai\.yaml|references/[\w-]+\.md|"
     r"scripts/capture\.ps1|scripts/(?:pfkit/(?:[a-z_]+/)?)?[\w-]+\.py|assets/(?:icon\.svg|native-profile\.json|"
     r"psasp-741-schema\.json|options/(?:audit(?:-csv)?|prepare|menu|reference|grid(?:-mutual-3w)?-(?:example|pass)|sc-mapping)\.json)))", re.ASCII)

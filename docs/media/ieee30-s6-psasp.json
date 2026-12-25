@@ -1,0 +1,9 @@
+{
+  "source": "powsybl-native",
+  "engine": "OpenLoadFlow",
+  "style": "psasp",
+  "network": "PowSyBl IEEE30 (Substation S6: 132/33/1 kV)",
+  "diagram_file": "ieee30-s6-psasp.svg",
+  "diagram_sha256": "4e7ea6ce4c23df0c66aad1c1a82dfe7c85cec165cd25f1a83664dcd896fad48b",
+  "verification_ok": true
+}

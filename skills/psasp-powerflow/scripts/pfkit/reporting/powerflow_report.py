@@ -36,6 +36,11 @@ def _sec_title(index: int, text: str) -> str:
     return f"{prefix}、{text}"
 
 
+def _case_ref(label: str) -> str:
+    txt = str(label or "运行工况").strip()
+    return txt if txt.endswith("工况") else f"{txt}工况"
+
+
 def _default_voltage_band(kv_base: float, overrides: dict | None = None) -> tuple[float, float]:
     """GB/T 12325-2008 steady-state voltage deviation reference bands (p.u.).
 
@@ -452,7 +457,7 @@ def build_powerflow_report(
     for lbl, _, a in audits:
         dc_note = f"（含直流损耗 {_num(a['dc_loss_mw'], 3)} MW）" if a["dc_count"] else ""
         bal_brief.append(
-            f"{lbl}工况总有功发电 {_num(a['total_pg_mw'], 3)} MW、总有功负荷 {_num(a['total_pd_mw'], 3)} MW，"
+            f"{_case_ref(lbl)}总有功发电 {_num(a['total_pg_mw'], 3)} MW、总有功负荷 {_num(a['total_pd_mw'], 3)} MW，"
             f"全网有功网损 {_num(a['total_loss_mw'], 3)} MW{dc_note}（网损率 {_num(a['loss_rate_pct'], 2)}%），"
             f"有功闭合残差 {_num(a['balance_error_mw'], 4)} MW"
         )
@@ -484,7 +489,7 @@ def build_powerflow_report(
         vmax = a["voltage_max"]
         if vmin and vmax:
             v_desc = (
-                f"{lbl}工况实体母线电压介于 {_num(vmin['vm'], 4)} p.u.（{vmin['name']}）"
+                f"{_case_ref(lbl)}实体母线电压介于 {_num(vmin['vm'], 4)} p.u.（{vmin['name']}）"
                 f"至 {_num(vmax['vm'], 4)} p.u.（{vmax['name']}），合格率 {_num(a['voltage_pass_rate_pct'], 2)}%"
             )
             if a["voltage_violations"]:
@@ -536,7 +541,7 @@ def build_powerflow_report(
         if a["overloaded_branches"]:
             notes_line.append(f"负载率达到或超过 {load_limit_pct:g}% 的重载支路共 {len(a['overloaded_branches'])} 条")
         if notes_line:
-            doc.paragraph(f"{lbl}工况中，" + "，".join(notes_line) + "。", indent=True)
+            doc.paragraph(f"{_case_ref(lbl)}中，" + "，".join(notes_line) + "。", indent=True)
 
         buses_all = res.get("buses") or []
         bus_rows = [
@@ -580,7 +585,8 @@ def build_powerflow_report(
             dc_head = ["直流回路", "I 侧", "J 侧", "Pi_ac\n/MW", "Pj_ac\n/MW", "Id1\n/kA", "Id2\n/kA", "损耗\n/MW"]
             dc_rows = [
                 [dc.get("id") or f"DC-{dc.get('i')}-{dc.get('j')}", dc.get("i"), dc.get("j"),
-                 _num(dc.get("pi_mw"), 3), _num(dc.get("pj_mw"), 3),
+                 _num(dc.get("p_i_mw") if dc.get("p_i_mw") is not None else dc.get("pi_mw"), 3),
+                 _num(dc.get("p_j_mw") if dc.get("p_j_mw") is not None else dc.get("pj_mw"), 3),
                  _num(dc.get("id1_ka"), 4), _num(dc.get("id2_ka"), 4), _num(dc.get("loss_mw"), 4)]
                 for dc in dc_all[:120]
             ]
@@ -793,12 +799,22 @@ def build_powerflow_report(
             ("损耗 MW", "loss"), ("负载率 %", "load_pct"),
         ], res.get("branches") or [])
         if res.get("dc_lines"):
+            dc_excel_rows = [
+                dict(
+                    dc,
+                    p_i_mw=dc.get("p_i_mw") if dc.get("p_i_mw") is not None else dc.get("pi_mw"),
+                    q_i_mvar=dc.get("q_i_mvar") if dc.get("q_i_mvar") is not None else dc.get("qi_mvar"),
+                    p_j_mw=dc.get("p_j_mw") if dc.get("p_j_mw") is not None else dc.get("pj_mw"),
+                    q_j_mvar=dc.get("q_j_mvar") if dc.get("q_j_mvar") is not None else dc.get("qj_mvar"),
+                )
+                for dc in res["dc_lines"]
+            ]
             excel.sheet(book, _safe_sheet_name(book, lbl, "_直流"), [
                 ("直流回路", "id"), ("I 侧", "i"), ("J 侧", "j"), ("回路", "circuit"),
-                ("Pi_ac MW", "pi_mw"), ("Qi_ac Mvar", "qi_mvar"),
-                ("Pj_ac MW", "pj_mw"), ("Qj_ac Mvar", "qj_mvar"),
+                ("Pi_ac MW", "p_i_mw"), ("Qi_ac Mvar", "q_i_mvar"),
+                ("Pj_ac MW", "p_j_mw"), ("Qj_ac Mvar", "q_j_mvar"),
                 ("Id1 kA", "id1_ka"), ("Id2 kA", "id2_ka"), ("损耗 MW", "loss_mw"),
-            ], res["dc_lines"])
+            ], dc_excel_rows)
         if a["voltage_violations"]:
             excel.sheet(book, _safe_sheet_name(book, lbl, "_越限"), [
                 ("编号", "id"), ("名称", "name"), ("基准电压 kV", "base_kv"),
