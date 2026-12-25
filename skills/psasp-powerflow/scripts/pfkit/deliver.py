@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
+import subprocess
+import tempfile
 import time
 import unicodedata
 from xml.etree import ElementTree as ET
@@ -318,6 +322,208 @@ def render_emf_to_png(emf_bytes: bytes, *, dpi: int = 300, trim_margin_px: int =
         if hemf:
             gdi32.DeleteEnhMetaFile(hemf)
         gdiplus.GdiplusShutdown(token)
+
+
+def _find_headless_browser() -> Path | None:
+    """Locate an installed local Chromium-family browser (Edge / Chrome / Chromium)."""
+    override = os.getenv("PSASP_BROWSER_EXE", "").strip().strip('"')
+    if override:
+        cand = Path(override)
+        check(cand.is_file() and not cand.is_symlink(), "PSASP_BROWSER_EXE 未指向有效浏览器可执行文件")
+        return cand
+    candidates: list[Path] = []
+    if os.name == "nt":
+        for env_key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            base = os.getenv(env_key)
+            if not base:
+                continue
+            bp = Path(base)
+            candidates.extend([
+                bp / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+                bp / "Google" / "Chrome" / "Application" / "chrome.exe",
+                bp / "Chromium" / "Application" / "chrome.exe",
+            ])
+        for name in ("msedge.exe", "chrome.exe", "chromium.exe"):
+            found = shutil.which(name)
+            if found:
+                candidates.append(Path(found))
+    else:
+        for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge"):
+            found = shutil.which(name)
+            if found:
+                candidates.append(Path(found))
+    for cand in candidates:
+        try:
+            if cand.is_file() and not cand.is_symlink():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _parse_svg_len(raw: str | None) -> float | None:
+    if not raw:
+        return None
+    m = re.match(r"^\s*([+-]?\d+(?:\.\d+)?)\s*(px|pt|mm|cm|in)?\s*$", raw, re.I)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = (m.group(2) or "px").lower()
+    factor = {"px": 1.0, "pt": 96.0 / 72.0, "mm": 96.0 / 25.4, "cm": 96.0 / 2.54, "in": 96.0}[unit]
+    return val * factor if val > 0 else None
+
+
+def _svg_canvas_size(svg_bytes: bytes) -> tuple[int, int]:
+    root = ET.fromstring(svg_bytes.decode("utf-8-sig"))
+    w = _parse_svg_len(root.attrib.get("width"))
+    h = _parse_svg_len(root.attrib.get("height"))
+    vb = root.attrib.get("viewBox")
+    if (w is None or h is None) and vb:
+        parts = re.split(r"[\s,]+", vb.strip())
+        if len(parts) == 4:
+            try:
+                vw, vh = float(parts[2]), float(parts[3])
+                if vw > 0 and vh > 0:
+                    w = w or vw
+                    h = h or vh
+            except ValueError:
+                pass
+    w = max(64.0, min(8000.0, float(w or 1200.0)))
+    h = max(64.0, min(8000.0, float(h or 800.0)))
+    return int(math.ceil(w)), int(math.ceil(h))
+
+
+_STATIC_FOREIGN_TAGS = frozenset({"div", "span", "p", "br", "table", "tr", "td", "th", "b", "i", "small", "strong"})
+_FORBIDDEN_SVG_TAGS = frozenset({"script", "iframe", "object", "embed", "animate", "animatetransform", "set"})
+
+
+def _check_svg_for_raster(svg_bytes: bytes) -> None:
+    """Validate SVG strictly for headless rasterization, permitting static text-only foreignObject (PowSyBl NAD)."""
+    _signature(".svg", svg_bytes)
+    check(not re.search(br"<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|@import|url\(\s*[^#\s]|javascript:", svg_bytes, re.I),
+          "不接受外部样式、实体或活动脚本引用")
+    root = ET.fromstring(svg_bytes.decode("utf-8-sig"))
+    check(root.tag.split("}")[-1].lower() == "svg", "不是合法的 SVG 根节点")
+    for element in root.iter():
+        tag = element.tag.split("}")[-1].lower()
+        check(tag not in _FORBIDDEN_SVG_TAGS, "不接受活动 SVG 内容")
+        if tag == "foreignobject":
+            for child in element.iter():
+                if child is element:
+                    continue
+                ctag = child.tag.split("}")[-1].lower()
+                check(ctag in _STATIC_FOREIGN_TAGS, f"foreignObject 包含不允许的标签 {ctag}")
+        for k, v in element.attrib.items():
+            key = k.split("}")[-1].lower()
+            check(not key.startswith("on")
+                  and (key not in ("href", "src") or v.startswith("#"))
+                  and "javascript:" not in v.lower(),
+                  "不接受活动 SVG 属性或外部引用")
+
+
+def render_svg_to_png(
+    svg_bytes: bytes,
+    *,
+    dpi: int = 300,
+    trim_margin_px: int = 24,
+    timeout: int = 30,
+) -> tuple[bytes, dict]:
+    """Losslessly rasterize a verified native-exported SVG to publication-DPI white-background PNG
+    using the host's headless Chromium-family browser (Edge / Chrome / Chromium).
+
+    Never redraws, modifies, or synthesizes any vector primitive.
+    """
+    from io import BytesIO
+    from PIL import Image, ImageChops
+
+    check(dpi in (150, 300, 600), "dpi 仅支持 150、300 或 600")
+    check(type(trim_margin_px) is int and 0 <= trim_margin_px <= 200, "trim_margin_px 须为 0 至 200 的整数")
+    check(type(timeout) is int and 5 <= timeout <= 180, "timeout 须为 5 至 180 秒")
+    _check_svg_for_raster(svg_bytes)
+
+    browser = _find_headless_browser()
+    check(browser is not None, "未检测到本机 Edge/Chrome/Chromium 无头浏览器，无法无损转存 SVG 为高清 PNG（可设置 PSASP_BROWSER_EXE）")
+
+    win_w, win_h = _svg_canvas_size(svg_bytes)
+    scale = dpi / 96.0
+    max_pixels = 32_000_000
+    est_pixels = (win_w * scale) * (win_h * scale)
+    eff_dpi = float(dpi)
+    if est_pixels > max_pixels:
+        shrink = (max_pixels / est_pixels) ** 0.5
+        scale *= shrink
+        eff_dpi *= shrink
+
+    with tempfile.TemporaryDirectory(prefix="psasp-svg-") as tmp:
+        tmp_dir = Path(tmp)
+        svg_file = tmp_dir / "diagram.svg"
+        png_file = tmp_dir / "rendered.png"
+        profile_dir = tmp_dir / "profile"
+        svg_file.write_bytes(svg_bytes)
+        cmd = [
+            str(browser),
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--default-background-color=ffffffff",
+            f"--user-data-dir={profile_dir}",
+            f"--force-device-scale-factor={scale:.4f}",
+            f"--window-size={win_w},{win_h}",
+            f"--screenshot={png_file}",
+            svg_file.as_uri(),
+        ]
+        if os.name != "nt":
+            cmd.insert(2, "--no-sandbox")
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise Problem(f"无头浏览器渲染 SVG 超时（>{timeout}s）") from exc
+        check(proc.returncode == 0 and png_file.is_file() and png_file.stat().st_size > 0,
+              f"无头浏览器渲染 SVG 失败（exit={proc.returncode}）")
+        raw_png = png_file.read_bytes()
+
+    with Image.open(BytesIO(raw_png), formats=["PNG"]) as opened:
+        img = opened.convert("RGB")
+    rendered_w, rendered_h = img.size
+    trimmed = False
+    if trim_margin_px > 0:
+        white = Image.new("RGB", img.size, (255, 255, 255))
+        diff = ImageChops.difference(img, white)
+        bbox = diff.getbbox()
+        check(bbox is not None, "SVG 渲染后为空白图像，拒绝保存")
+        nonwhite_before = (
+            sum(1 for b in diff.tobytes() if b) if rendered_w * rendered_h <= 4_000_000 else None
+        )
+        left, top, right, bottom = bbox
+        left = max(0, left - trim_margin_px)
+        top = max(0, top - trim_margin_px)
+        right = min(img.width, right + trim_margin_px)
+        bottom = min(img.height, bottom + trim_margin_px)
+        img = img.crop((left, top, right, bottom))
+        trimmed = True
+        if nonwhite_before is not None:
+            diff_after = ImageChops.difference(img, Image.new("RGB", img.size, (255, 255, 255)))
+            nonwhite_after = sum(1 for b in diff_after.tobytes() if b)
+            check(nonwhite_after == nonwhite_before, "裁边校验失败：非白像素数量不守恒")
+
+    out = BytesIO()
+    img.save(out, format="PNG", dpi=(eff_dpi, eff_dpi), optimize=True)
+    png_bytes = out.getvalue()
+    info = dict(
+        width=img.width,
+        height=img.height,
+        rendered_width=rendered_w,
+        rendered_height=rendered_h,
+        dpi=round(eff_dpi, 2),
+        trimmed=trimmed,
+        trim_margin_px=trim_margin_px,
+        source_format="SVG",
+        renderer=f"HeadlessBrowser:{browser.name}",
+        sha256=hashlib.sha256(png_bytes).hexdigest(),
+    )
+    return png_bytes, info
 
 
 def _read(path, stamp):

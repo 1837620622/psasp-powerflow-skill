@@ -1,18 +1,25 @@
-"""Academic power-flow balance audit, GB/T 12325 voltage assessment and Word/Excel report builder."""
+"""Academic power-flow balance audit, GB/T 12325 voltage assessment and full-stack Word/Excel/LaTeX report builder."""
 from __future__ import annotations
 
 import math
 from pathlib import Path
 
 from ..common import check
-from . import excel
+from . import excel, latex
 from .word import Document
+
+_CN_SECTION = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+
+
+def _sec_title(index: int, text: str) -> str:
+    prefix = _CN_SECTION[index - 1] if 1 <= index <= len(_CN_SECTION) else str(index)
+    return f"{prefix}、{text}"
 
 
 def _default_voltage_band(kv_base: float, overrides: dict | None = None) -> tuple[float, float]:
     """GB/T 12325-2008 steady-state voltage deviation reference bands (p.u.).
 
-    - 35 kV and above: |delta+| + |delta-| <= 10%, symmetric engineering check uses ±5% (0.95–1.05).
+    - 35 kV and above: |delta+| + |delta-| <= 10%, symmetric check uses ±5% (0.95–1.05).
     - 20 kV and below (three-phase, e.g. 10 kV / 6 kV / 0.38 kV): ±7% (0.93–1.07).
     - 0.22 kV single-phase: −10% to +7% (0.90–1.07).
     Callers may override any voltage level (e.g. {"110": [0.93, 1.07]}) or {"default": [...]}.
@@ -46,9 +53,15 @@ def _bus_kv(bus: dict) -> float | None:
 
 
 def _num(val, digits: int = 3) -> str:
-    if val is None or not isinstance(val, (int, float)):
+    if val is None or not isinstance(val, (int, float)) or not math.isfinite(val):
         return "—"
     return f"{val:.{digits}f}"
+
+
+def _signed(val, digits: int = 3) -> str:
+    if val is None or not isinstance(val, (int, float)) or not math.isfinite(val):
+        return "—"
+    return f"{val:+.{digits}f}"
 
 
 def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct: float = 80.0) -> dict:
@@ -58,6 +71,7 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
     buses = result.get("buses") or []
     branches = result.get("branches") or []
     shunts = result.get("shunts") or []
+    dc_lines = result.get("dc_lines") or []
     check(buses, "潮流结果缺少母线数据")
     real_buses = [b for b in buses if not b.get("virtual")]
     virtual_bus_count = len(buses) - len(real_buses)
@@ -71,6 +85,7 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
     branch_loss_mvar = 0.0
     loading_rows = []
     overloaded = []
+    max_loss_branch = None
     for br in branches:
         pi = br.get("pi")
         pj = br.get("pj")
@@ -80,7 +95,10 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
         if loss_p is None and pi is not None and pj is not None:
             loss_p = float(pi) + float(pj)
         if loss_p is not None:
-            branch_loss_mw += float(loss_p)
+            lp = float(loss_p)
+            branch_loss_mw += lp
+            if max_loss_branch is None or lp > max_loss_branch["loss_mw"]:
+                max_loss_branch = dict(id=br.get("id") or f"{br.get('i')}-{br.get('j')}", loss_mw=round(lp, 4))
         if qi is not None and qj is not None:
             branch_loss_mvar += float(qi) + float(qj)
         pct = br.get("load_pct")
@@ -107,9 +125,11 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
         if qi is not None and qj is not None:
             shunt_loss_mvar += float(qi) + float(qj)
 
-    # Active power closure: sum(Pg) - sum(Pd) - sum(branch_loss) - sum(shunt_loss)
-    balance_err_mw = total_pg - total_pd - branch_loss_mw - shunt_loss_mw
-    total_loss_mw = branch_loss_mw + shunt_loss_mw
+    dc_loss_mw = sum(float(dc.get("loss_mw") or 0.0) for dc in dc_lines)
+
+    # Active power closure: sum(Pg) - sum(Pd) - sum(branch_loss) - sum(shunt_loss) - sum(dc_loss)
+    balance_err_mw = total_pg - total_pd - branch_loss_mw - shunt_loss_mw - dc_loss_mw
+    total_loss_mw = branch_loss_mw + shunt_loss_mw + dc_loss_mw
     total_loss_mvar = branch_loss_mvar + shunt_loss_mvar
     loss_pct = (total_loss_mw / total_pg * 100.0) if abs(total_pg) > 1e-9 else 0.0
 
@@ -147,6 +167,7 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
         virtual_bus_count=virtual_bus_count,
         branch_count=len(branches),
         shunt_count=len(shunts),
+        dc_count=len(dc_lines),
         total_pg_mw=round(total_pg, 4),
         total_qg_mvar=round(total_qg, 4),
         total_pd_mw=round(total_pd, 4),
@@ -154,6 +175,7 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
         branch_loss_mw=round(branch_loss_mw, 4),
         shunt_loss_mw=round(shunt_loss_mw, 4),
         shunt_loss_mvar=round(shunt_loss_mvar, 4),
+        dc_loss_mw=round(dc_loss_mw, 4),
         total_loss_mw=round(total_loss_mw, 4),
         total_loss_mvar=round(total_loss_mvar, 4),
         loss_rate_pct=round(loss_pct, 3),
@@ -165,10 +187,165 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
         voltage_violations=v_violations,
         top_loaded_branches=loading_rows[:10],
         overloaded_branches=overloaded,
+        max_loss_branch=max_loss_branch,
         load_limit_pct=float(load_limit_pct),
         voltage_standard="GB/T 12325-2008（35 kV 及以上 ±5%；20 kV 及以下三相 ±7%；0.22 kV 单相 −10%～+7%；支持 v_limits 覆盖）",
-        note="有功闭合误差 = 总发电 − 总负荷 − 支路损耗 − 并联支路损耗；三绕组虚拟星点不计入真实母线及电压合格率。",
+        note="有功闭合误差 = 总发电 − 总负荷 − 交流支路损耗 − 并联支路损耗 − 直流损耗；三绕组虚拟星点不计入实体母线及电压合格率。",
     )
+
+
+def _bus_key(bus: dict) -> str:
+    return str(bus.get("id") if bus.get("id") is not None else bus.get("name"))
+
+
+def _compare_pair(
+    left_label: str,
+    left_res: dict,
+    left_audit: dict,
+    right_label: str,
+    right_res: dict,
+    right_audit: dict,
+) -> dict:
+    """Compute bus voltage delta and branch flow / loss deltas between two verified cases."""
+    lbuses = {_bus_key(b): b for b in (left_res.get("buses") or []) if not b.get("virtual")}
+    rbuses = {_bus_key(b): b for b in (right_res.get("buses") or []) if not b.get("virtual")}
+    bus_deltas = []
+    for key, lb in lbuses.items():
+        rb = rbuses.get(key)
+        if not rb or lb.get("vm") is None or rb.get("vm") is None:
+            continue
+        v1, v2 = float(lb["vm"]), float(rb["vm"])
+        dv = v2 - v1
+        bus_deltas.append(dict(
+            id=key,
+            name=str(lb.get("name") or key),
+            base_kv=lb.get("base_kv"),
+            vm_left=round(v1, 5),
+            vm_right=round(v2, 5),
+            delta_vm=round(dv, 5),
+            delta_pct=round(dv * 100.0, 3),
+        ))
+    bus_deltas.sort(key=lambda r: abs(r["delta_vm"]), reverse=True)
+
+    lbrs = {str(br.get("id") or f"{br.get('i')}-{br.get('j')}"): br for br in (left_res.get("branches") or [])}
+    rbrs = {str(br.get("id") or f"{br.get('i')}-{br.get('j')}"): br for br in (right_res.get("branches") or [])}
+    branch_deltas = []
+    for bid, lbr in lbrs.items():
+        rbr = rbrs.get(bid)
+        if not rbr or lbr.get("pi") is None or rbr.get("pi") is None:
+            continue
+        p1, p2 = float(lbr["pi"]), float(rbr["pi"])
+        lp1 = float(lbr["loss"]) if lbr.get("loss") is not None else None
+        lp2 = float(rbr["loss"]) if rbr.get("loss") is not None else None
+        branch_deltas.append(dict(
+            id=bid,
+            pi_left=round(p1, 3),
+            pi_right=round(p2, 3),
+            delta_pi=round(p2 - p1, 3),
+            loss_left=round(lp1, 4) if lp1 is not None else None,
+            loss_right=round(lp2, 4) if lp2 is not None else None,
+            delta_loss=round(lp2 - lp1, 4) if (lp1 is not None and lp2 is not None) else None,
+        ))
+    branch_deltas.sort(key=lambda r: abs(r["delta_pi"]), reverse=True)
+
+    loss_before = left_audit["total_loss_mw"]
+    loss_after = right_audit["total_loss_mw"]
+    loss_reduction_mw = round(loss_before - loss_after, 4)
+    loss_reduction_pct = round(loss_reduction_mw / loss_before * 100.0, 2) if abs(loss_before) > 1e-9 else 0.0
+    vmin_before = left_audit["voltage_min"]["vm"] if left_audit["voltage_min"] else None
+    vmin_after = right_audit["voltage_min"]["vm"] if right_audit["voltage_min"] else None
+    vmax_before = left_audit["voltage_max"]["vm"] if left_audit["voltage_max"] else None
+    vmax_after = right_audit["voltage_max"]["vm"] if right_audit["voltage_max"] else None
+    return dict(
+        left_label=left_label,
+        right_label=right_label,
+        loss_before_mw=loss_before,
+        loss_after_mw=loss_after,
+        loss_delta_mw=round(loss_after - loss_before, 4),
+        loss_reduction_mw=loss_reduction_mw,
+        loss_reduction_pct=loss_reduction_pct,
+        vmin_before=vmin_before,
+        vmin_after=vmin_after,
+        vmin_delta=round(vmin_after - vmin_before, 5) if (vmin_before is not None and vmin_after is not None) else None,
+        vmax_before=vmax_before,
+        vmax_after=vmax_after,
+        vmax_delta=round(vmax_after - vmax_before, 5) if (vmax_before is not None and vmax_after is not None) else None,
+        pass_rate_before=left_audit["voltage_pass_rate_pct"],
+        pass_rate_after=right_audit["voltage_pass_rate_pct"],
+        pass_rate_delta=round(right_audit["voltage_pass_rate_pct"] - left_audit["voltage_pass_rate_pct"], 2),
+        violations_before=len(left_audit["voltage_violations"]),
+        violations_after=len(right_audit["voltage_violations"]),
+        q_gen_before=left_audit["total_qg_mvar"],
+        q_gen_after=right_audit["total_qg_mvar"],
+        q_loss_before=left_audit["total_loss_mvar"],
+        q_loss_after=right_audit["total_loss_mvar"],
+        bus_deltas=bus_deltas,
+        branch_deltas=branch_deltas,
+    )
+
+
+def _summarize_n1(
+    n1_results: list[dict],
+    *,
+    v_limits: dict | None = None,
+    load_limit_pct: float = 80.0,
+) -> list[dict]:
+    """Build standardized N-1 static security contingency matrix from verified results."""
+    rows = []
+    for idx, item in enumerate(n1_results, 1):
+        outage = str(item.get("outage") or item.get("label") or f"开断-{idx}")
+        res = item.get("result")
+        converged = bool(item.get("converged", res.get("converged", False) if isinstance(res, dict) else False))
+        if isinstance(res, dict) and converged and res.get("buses"):
+            aud = audit_balance(res, v_limits=v_limits, load_limit_pct=load_limit_pct)
+            top = aud["top_loaded_branches"][0] if aud["top_loaded_branches"] else None
+            rows.append(dict(
+                outage=outage,
+                converged=True,
+                min_bus=aud["voltage_min"]["name"] if aud["voltage_min"] else "—",
+                min_vm=aud["voltage_min"]["vm"] if aud["voltage_min"] else None,
+                max_bus=aud["voltage_max"]["name"] if aud["voltage_max"] else "—",
+                max_vm=aud["voltage_max"]["vm"] if aud["voltage_max"] else None,
+                v_violations=len(aud["voltage_violations"]),
+                max_branch=top["id"] if top else "—",
+                max_load_pct=top["load_pct"] if top else None,
+                overloaded_count=len(aud["overloaded_branches"]),
+                status="通过" if (not aud["voltage_violations"] and not aud["overloaded_branches"]) else "越限",
+            ))
+        else:
+            status = "不收敛" if not converged else str(item.get("status") or "越限")
+            rows.append(dict(
+                outage=outage,
+                converged=converged,
+                min_bus=str(item.get("min_bus") or "—"),
+                min_vm=item.get("min_vm"),
+                max_bus=str(item.get("max_bus") or "—"),
+                max_vm=item.get("max_vm"),
+                v_violations=int(item.get("v_violations") or 0),
+                max_branch=str(item.get("max_branch") or "—"),
+                max_load_pct=item.get("max_load_pct"),
+                overloaded_count=int(item.get("overloaded_count") or 0),
+                status=status,
+            ))
+    return rows
+
+
+def _prepare_native_drawing(src_path: Path, dest: Path, index: int, dpi: int) -> Path:
+    """Validate and prepare a real software-exported drawing (.png/.emf/.svg) for Word embedding."""
+    check(src_path.is_file(), f"插图文件不存在：{src_path.name}")
+    ext = src_path.suffix.lower()
+    if ext == ".png":
+        return src_path
+    from .. import deliver
+    if ext == ".emf":
+        png_bytes, _ = deliver.render_emf_to_png(src_path.read_bytes(), dpi=dpi)
+    elif ext == ".svg":
+        png_bytes, _ = deliver.render_svg_to_png(src_path.read_bytes(), dpi=dpi)
+    else:
+        raise ValueError(f"仅支持嵌入真实软件原生导出的 PNG、EMF 或 SVG 图纸，不支持 {ext}")
+    out = dest / f"figure-{index:02d}-{src_path.stem}.png"
+    out.write_bytes(png_bytes)
+    return out
 
 
 def build_powerflow_report(
@@ -179,15 +356,25 @@ def build_powerflow_report(
     drawings: list[dict] | None = None,
     v_limits: dict | None = None,
     load_limit_pct: float = 80.0,
+    comparison_mode: str = "auto",
+    n1_results: list[dict] | None = None,
+    drawing_dpi: int = 300,
 ) -> dict:
-    """Build academic Word (three-line tables + native PNG figures) and Excel deliverables.
+    """Build publication-grade Word (GB/T 7713 three-line tables + native PNG figures),
+    formula-backed Excel workbook and copy-ready LaTeX booktabs snippets (.tex).
 
     Each item in `cases`: {"label": str, "result": dict}.
-    Each item in `drawings` (optional, real exported PNGs only): {"path": Path, "caption": str}.
+    Each item in `drawings` (optional, real exported PNG/EMF/SVG only): {"path": Path, "caption": str}.
+    `comparison_mode`: "auto" (dual-case delta table when >=2 cases), "compensation" (voltage/var
+    regulation before/after table), or "none".
     """
     check(isinstance(cases, list) and len(cases) >= 1, "至少需要一个经核对的潮流结果")
+    check(comparison_mode in ("auto", "compensation", "none"),
+          "comparison_mode 仅支持 auto、compensation 或 none")
+    check(drawing_dpi in (150, 300, 600), "drawing_dpi 仅支持 150、300 或 600")
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
+
     audits = []
     for item in cases:
         label = str(item.get("label") or "运行工况")
@@ -195,80 +382,278 @@ def build_powerflow_report(
         audits.append((label, res, audit_balance(res, v_limits=v_limits, load_limit_pct=load_limit_pct)))
 
     doc = Document(title)
-    doc.heading("一、计算概况与依据", 1)
-    doc.paragraph("本报告基于原生仿真软件（PSASP）导出的已核对潮流计算结果生成，所有数据均可追溯至对应输入指纹。"
-                  "电网接线图及潮流分布图仅允许采用仿真软件原生导出的矢量/高清位图，不包含任何程序自绘示意图。")
-    doc.table(
-        ["工况名称", "结果来源", "母线数", "支路数", "收敛状态", "输入指纹（前12位）"],
-        [[lbl, res.get("source") or "—", a["bus_count"], a["branch_count"],
-          "收敛" if res.get("converged") else "未确认", (res.get("input_hash") or "—")[:12]]
-         for lbl, res, a in audits],
-        caption="计算工况与数据溯源",
-    )
+    tex_blocks: list[str] = []
+    sec = 0
 
-    doc.heading("二、全网功率平衡与网损核算", 1)
-    doc.table(
-        ["工况名称", "总发电/MW", "总负荷/MW", "网损/MW", "网损率/%", "平衡误差/MW", "总发电无功/Mvar", "总负荷无功/Mvar"],
-        [[lbl, _num(a["total_pg_mw"], 3), _num(a["total_pd_mw"], 3), _num(a["total_loss_mw"], 3),
-          _num(a["loss_rate_pct"], 2), _num(a["balance_error_mw"], 4),
-          _num(a["total_qg_mvar"], 3), _num(a["total_qd_mvar"], 3)]
-         for lbl, _, a in audits],
-        caption="全网有功与无功功率平衡表",
+    # 1. 计算概况与基准条件
+    sec += 1
+    doc.heading(_sec_title(sec, "计算条件与数据溯源"), 1)
+    base_mvas = sorted({float(res["base_mva"]) for _, res, _ in audits if res.get("base_mva")})
+    base_txt = "、".join(f"{m:g} MVA" for m in base_mvas) if base_mvas else "按原工程设定"
+    doc.paragraph(
+        f"本次计算共统计 {len(audits)} 组已核对潮流工况，基准容量为 {base_txt}。"
+        "各工况计算结果均来自对应仿真输出文件，输入数据指纹与收敛状态见表 1。",
+        indent=True,
     )
+    t1_head = ["工况名称", "结果来源", "母线数", "支路数", "收敛状态", "输入指纹（前12位）"]
+    t1_rows = [
+        [lbl, res.get("source") or "—", a["bus_count"], a["branch_count"],
+         "收敛" if res.get("converged") else "未确认", (res.get("input_hash") or "—")[:12]]
+        for lbl, res, a in audits
+    ]
+    doc.table(t1_head, t1_rows, caption="计算工况与数据溯源",
+              align=["left", "center", "right", "right", "center", "center"])
+    tex_blocks.append(latex.booktabs_table(
+        t1_head, t1_rows, caption="计算工况与数据溯源", label="tab:case_provenance",
+        colspec="lcrrcc",
+    ))
 
-    doc.heading("三、母线电压水平与偏移评估", 1)
-    doc.paragraph("电压限值依据 GB/T 12325-2008（35 kV 及以上按对称 ±5% 校核，20 kV 及以下三相按 ±7% 校核，0.22 kV 单相按 −10%～+7% 校核；三绕组变压器虚拟星点不纳入统计，支持通过 v_limits 覆盖）。")
+    # 2. 全网功率平衡与网损核算
+    sec += 1
+    doc.heading(_sec_title(sec, "全网功率平衡与网损核算"), 1)
+    bal_brief = []
+    for lbl, _, a in audits:
+        dc_note = f"（含直流损耗 {a['dc_loss_mw']:.3f} MW）" if a["dc_count"] else ""
+        bal_brief.append(
+            f"{lbl}工况总有功发电 {a['total_pg_mw']:.3f} MW、总有功负荷 {a['total_pd_mw']:.3f} MW，"
+            f"全网有功网损 {a['total_loss_mw']:.3f} MW{dc_note}（网损率 {a['loss_rate_pct']:.2f}%），"
+            f"有功闭合残差 {a['balance_error_mw']:.4f} MW"
+        )
+    doc.paragraph("；".join(bal_brief) + "。详细有功与无功平衡统计列于表 2。", indent=True)
+    t2_head = ["工况名称", "总发电/MW", "总负荷/MW", "网损/MW", "网损率/%", "平衡误差/MW", "发电无功/Mvar", "负荷无功/Mvar"]
+    t2_rows = [
+        [lbl, _num(a["total_pg_mw"], 3), _num(a["total_pd_mw"], 3), _num(a["total_loss_mw"], 3),
+         _num(a["loss_rate_pct"], 2), _num(a["balance_error_mw"], 4),
+         _num(a["total_qg_mvar"], 3), _num(a["total_qd_mvar"], 3)]
+        for lbl, _, a in audits
+    ]
     doc.table(
-        ["工况名称", "最高电压母线", "最高/p.u.", "最低电压母线", "最低/p.u.", "合格率/%", "越限母线数"],
-        [[lbl,
-          a["voltage_max"]["name"] if a["voltage_max"] else "—",
-          _num(a["voltage_max"]["vm"], 4) if a["voltage_max"] else "—",
-          a["voltage_min"]["name"] if a["voltage_min"] else "—",
-          _num(a["voltage_min"]["vm"], 4) if a["voltage_min"] else "—",
-          _num(a["voltage_pass_rate_pct"], 2),
-          len(a["voltage_violations"])]
-         for lbl, _, a in audits],
-        caption="母线电压质量统计（GB/T 12325-2008 参考限值）",
+        t2_head, t2_rows, caption="全网有功与无功功率平衡表",
+        align=["left", "right", "right", "right", "right", "right", "right", "right"],
+        note="平衡误差 = 总发电 − 总负荷 − 交流支路损耗 − 并联支路损耗 − 直流损耗。",
     )
+    tex_blocks.append(latex.booktabs_table(
+        t2_head, t2_rows, caption="全网有功与无功功率平衡表", label="tab:power_balance",
+        colspec="lrrrrrrr",
+        note="平衡误差 = 总发电 - 总负荷 - 交流支路损耗 - 并联支路损耗 - 直流损耗。",
+    ))
 
+    # 3. 母线电压水平与合规校核
+    sec += 1
+    doc.heading(_sec_title(sec, "母线电压分布与偏移校核"), 1)
+    v_sentences = []
+    for lbl, _, a in audits:
+        vmin = a["voltage_min"]
+        vmax = a["voltage_max"]
+        if vmin and vmax:
+            v_desc = (
+                f"{lbl}工况实体母线电压介于 {vmin['vm']:.4f} p.u.（{vmin['name']}）"
+                f"至 {vmax['vm']:.4f} p.u.（{vmax['name']}），合格率 {a['voltage_pass_rate_pct']:.2f}%"
+            )
+            if a["voltage_violations"]:
+                bad = "、".join(f"{v['name']}（{v['vm']:.4f} p.u.，偏差 {v['dev_pct']:+.2f}%）"
+                                for v in a["voltage_violations"][:6])
+                v_desc += f"，越限 {len(a['voltage_violations'])} 处：{bad}"
+            v_sentences.append(v_desc)
+    doc.paragraph(
+        "依据 GB/T 12325-2008 分压等级校核稳态电压偏差（35 kV 及以上 ±5%，20 kV 及以下三相 ±7%，0.22 kV 单相 −10%～+7%，三绕组变压器虚拟星点不纳入统计）。"
+        + ("；".join(v_sentences) + "。" if v_sentences else ""),
+        indent=True,
+    )
+    t3_head = ["工况名称", "最高电压母线", "最高/p.u.", "最低电压母线", "最低/p.u.", "合格率/%", "越限数"]
+    t3_rows = [
+        [lbl,
+         a["voltage_max"]["name"] if a["voltage_max"] else "—",
+         _num(a["voltage_max"]["vm"], 4) if a["voltage_max"] else "—",
+         a["voltage_min"]["name"] if a["voltage_min"] else "—",
+         _num(a["voltage_min"]["vm"], 4) if a["voltage_min"] else "—",
+         _num(a["voltage_pass_rate_pct"], 2),
+         len(a["voltage_violations"])]
+        for lbl, _, a in audits
+    ]
+    doc.table(
+        t3_head, t3_rows, caption="母线电压质量统计（GB/T 12325-2008 参考限值）",
+        align=["left", "left", "right", "left", "right", "right", "right"],
+    )
+    tex_blocks.append(latex.booktabs_table(
+        t3_head, t3_rows, caption="母线电压质量统计（GB/T 12325-2008 参考限值）", label="tab:voltage_summary",
+        colspec="llrlrrr",
+    ))
+
+    # 4. 详细潮流结果（保留与既有测试兼容的节标题结构）
+    sec += 1
     if len(audits) == 1:
-        doc.heading("四、详细潮流结果", 1)
+        doc.heading(_sec_title(sec, "详细潮流结果"), 1)
     else:
-        doc.heading("四、各工况详细潮流结果", 1)
+        doc.heading(_sec_title(sec, "各工况详细潮流结果"), 1)
     for idx, (lbl, res, a) in enumerate(audits, 1):
         if len(audits) > 1:
-            doc.heading(f"4.{idx} {lbl}", 2)
+            doc.heading(f"{sec}.{idx} {lbl}", 2)
+        notes_line = []
+        if a["top_loaded_branches"]:
+            top = a["top_loaded_branches"][0]
+            notes_line.append(f"最重负载支路为 {top['id']}（负载率 {top['load_pct']:.2f}%）")
+        if a["max_loss_branch"]:
+            ml = a["max_loss_branch"]
+            notes_line.append(f"单支路最大有功损耗位于 {ml['id']}（{ml['loss_mw']:.4f} MW）")
+        if a["overloaded_branches"]:
+            notes_line.append(f"负载率达到或超过 {load_limit_pct:g}% 的重载支路共 {len(a['overloaded_branches'])} 条")
+        if notes_line:
+            doc.paragraph(f"{lbl}工况中，" + "，".join(notes_line) + "。", indent=True)
+
+        buses_all = res.get("buses") or []
         bus_rows = [
             [(str(b.get("name") or b.get("id")) + ("（虚拟星点）" if b.get("virtual") else "")),
              _num(_bus_kv(b), 3), _num(b.get("vm"), 4),
              _num(b.get("deg"), 2), _num(b.get("pg"), 3), _num(b.get("qg"), 3),
              _num(b.get("pd"), 3), _num(b.get("qd"), 3)]
-            for b in (res.get("buses") or [])[:120]
+            for b in buses_all[:120]
         ]
-        doc.table(["母线", "U/kV", "U/p.u.", "相角/°", "Pg/MW", "Qg/Mvar", "Pd/MW", "Qd/Mvar"],
-                  bus_rows, caption=f"{lbl}母线电压与注入功率")
+        bus_note = f"共 {len(buses_all)} 条母线，表中列出前 120 条，全量明细见配套 Excel。" if len(buses_all) > 120 else None
+        bus_head = ["母线", "U/kV", "U/p.u.", "相角/°", "Pg/MW", "Qg/Mvar", "Pd/MW", "Qd/Mvar"]
+        doc.table(bus_head, bus_rows, caption=f"{lbl}母线电压与注入功率",
+                  align=["left", "right", "right", "right", "right", "right", "right", "right"],
+                  note=bus_note)
+        tex_blocks.append(latex.booktabs_table(
+            bus_head, bus_rows[:60], caption=f"{lbl}母线电压与注入功率", label=f"tab:bus_{idx}",
+            colspec="lrrrrrrr",
+            note=f"仅摘录前 60 条，全量见配套 Excel（共 {len(buses_all)} 条）。" if len(buses_all) > 60 else None,
+        ))
+
+        branches_all = res.get("branches") or []
         br_rows = [
             [br.get("id") or f"{br.get('i')}-{br.get('j')}", br.get("i"), br.get("j"),
              _num(br.get("pi"), 3), _num(br.get("qi"), 3),
              _num(br.get("pj"), 3), _num(br.get("qj"), 3), _num(br.get("loss"), 4)]
-            for br in (res.get("branches") or [])[:120]
+            for br in branches_all[:120]
         ]
-        doc.table(["支路", "首端", "末端", "Pi/MW", "Qi/Mvar", "Pj/MW", "Qj/Mvar", "损耗/MW"],
-                  br_rows, caption=f"{lbl}支路潮流与损耗")
-        if a["voltage_violations"]:
-            doc.paragraph(f"{lbl} 存在 {len(a['voltage_violations'])} 处电压越限母线，详见配套 Excel 越限页。")
-        if a["overloaded_branches"]:
-            doc.paragraph(f"{lbl} 存在 {len(a['overloaded_branches'])} 条负载率 ≥ {load_limit_pct:g}% 的重载支路。")
+        br_note = f"共 {len(branches_all)} 条支路，表中列出前 120 条，全量明细见配套 Excel。" if len(branches_all) > 120 else None
+        br_head = ["支路", "首端", "末端", "Pi/MW", "Qi/Mvar", "Pj/MW", "Qj/Mvar", "损耗/MW"]
+        doc.table(br_head, br_rows, caption=f"{lbl}支路潮流与损耗",
+                  align=["left", "center", "center", "right", "right", "right", "right", "right"],
+                  note=br_note)
+        tex_blocks.append(latex.booktabs_table(
+            br_head, br_rows[:60], caption=f"{lbl}支路潮流与损耗", label=f"tab:branch_{idx}",
+            colspec="lccrrrrr",
+            note=f"仅摘录前 60 条，全量见配套 Excel（共 {len(branches_all)} 条）。" if len(branches_all) > 60 else None,
+        ))
 
+    # 5. 双工况对比 / 调压与无功补偿前后对比分析（按需生成）
+    comparison_summary = None
+    if len(audits) >= 2 and comparison_mode != "none":
+        left_lbl, left_res, left_aud = audits[0]
+        right_lbl, right_res, right_aud = audits[1]
+        comparison_summary = _compare_pair(left_lbl, left_res, left_aud, right_lbl, right_res, right_aud)
+        sec += 1
+        if comparison_mode == "compensation":
+            doc.heading(_sec_title(sec, "调压与无功补偿前后对比分析"), 1)
+            doc.paragraph(
+                f"对比“{left_lbl}”与“{right_lbl}”两个已核对工况：系统最低母线电压由 "
+                f"{_num(comparison_summary['vmin_before'], 4)} p.u. 变化至 {_num(comparison_summary['vmin_after'], 4)} p.u."
+                f"（{_signed(comparison_summary['vmin_delta'], 4)} p.u.），电压合格率变化 "
+                f"{_signed(comparison_summary['pass_rate_delta'], 2)} 个百分点；全网有功网损由 "
+                f"{comparison_summary['loss_before_mw']:.3f} MW 变化至 {comparison_summary['loss_after_mw']:.3f} MW"
+                f"（降低 {comparison_summary['loss_reduction_mw']:.3f} MW，降损率 {comparison_summary['loss_reduction_pct']:.2f}%）。",
+                indent=True,
+            )
+            comp_head = ["指标", left_lbl, right_lbl, "变化量"]
+            comp_rows = [
+                ["最低母线电压 / p.u.", _num(comparison_summary["vmin_before"], 4), _num(comparison_summary["vmin_after"], 4), _signed(comparison_summary["vmin_delta"], 4)],
+                ["最高母线电压 / p.u.", _num(comparison_summary["vmax_before"], 4), _num(comparison_summary["vmax_after"], 4), _signed(comparison_summary["vmax_delta"], 4)],
+                ["电压合格率 / %", _num(comparison_summary["pass_rate_before"], 2), _num(comparison_summary["pass_rate_after"], 2), _signed(comparison_summary["pass_rate_delta"], 2)],
+                ["电压越限母线数", comparison_summary["violations_before"], comparison_summary["violations_after"], comparison_summary["violations_after"] - comparison_summary["violations_before"]],
+                ["全网有功网损 / MW", _num(comparison_summary["loss_before_mw"], 3), _num(comparison_summary["loss_after_mw"], 3), _signed(comparison_summary["loss_delta_mw"], 3)],
+                ["有功降损率 / %", "—", "—", _num(comparison_summary["loss_reduction_pct"], 2)],
+                ["发电总无功 / Mvar", _num(comparison_summary["q_gen_before"], 3), _num(comparison_summary["q_gen_after"], 3), _signed(comparison_summary["q_gen_after"] - comparison_summary["q_gen_before"], 3)],
+                ["系统无功损耗 / Mvar", _num(comparison_summary["q_loss_before"], 3), _num(comparison_summary["q_loss_after"], 3), _signed(comparison_summary["q_loss_after"] - comparison_summary["q_loss_before"], 3)],
+            ]
+            doc.table(comp_head, comp_rows, caption="调压与无功补偿前后关键指标对比",
+                      align=["left", "right", "right", "right"])
+            tex_blocks.append(latex.booktabs_table(
+                comp_head, comp_rows, caption="调压与无功补偿前后关键指标对比", label="tab:compensation_summary",
+                colspec="lrrr",
+            ))
+        else:
+            doc.heading(_sec_title(sec, "双工况运行特性对比"), 1)
+            doc.paragraph(
+                f"以“{left_lbl}”为基准对比“{right_lbl}”工况：全网有功网损变化 {_signed(comparison_summary['loss_delta_mw'], 3)} MW，"
+                f"最低母线电压变化 {_signed(comparison_summary['vmin_delta'], 4)} p.u.。"
+                "各节点电压偏移与支路潮流变化列于下表。",
+                indent=True,
+            )
+
+        if comparison_summary["bus_deltas"]:
+            bd_head = ["母线", f"{left_lbl} U/p.u.", f"{right_lbl} U/p.u.", "ΔU/p.u.", "ΔU/%"]
+            bd_rows = [
+                [r["name"], _num(r["vm_left"], 4), _num(r["vm_right"], 4), _signed(r["delta_vm"], 4), _signed(r["delta_pct"], 2)]
+                for r in comparison_summary["bus_deltas"][:40]
+            ]
+            bd_cap = "调压/补偿前后母线电压变化对比" if comparison_mode == "compensation" else "双工况母线电压变化对比"
+            doc.table(bd_head, bd_rows, caption=bd_cap, align=["left", "right", "right", "right", "right"])
+            tex_blocks.append(latex.booktabs_table(
+                bd_head, bd_rows[:30], caption=bd_cap, label="tab:bus_voltage_delta", colspec="lrrrr",
+            ))
+        if comparison_summary["branch_deltas"]:
+            brd_head = ["支路", f"{left_lbl} Pi/MW", f"{right_lbl} Pi/MW", "ΔPi/MW", "Δ损耗/MW"]
+            brd_rows = [
+                [r["id"], _num(r["pi_left"], 3), _num(r["pi_right"], 3), _signed(r["delta_pi"], 3), _signed(r["delta_loss"], 4)]
+                for r in comparison_summary["branch_deltas"][:40]
+            ]
+            brd_cap = "调压/补偿前后支路有功与网损对比" if comparison_mode == "compensation" else "双工况支路有功与网损对比"
+            doc.table(brd_head, brd_rows, caption=brd_cap, align=["left", "right", "right", "right", "right"])
+            tex_blocks.append(latex.booktabs_table(
+                brd_head, brd_rows[:30], caption=brd_cap, label="tab:branch_flow_delta", colspec="lrrrr",
+            ))
+
+    # 6. N-1 开断静态安全校核与越限矩阵（按需生成）
+    n1_matrix: list[dict] = []
+    if n1_results:
+        n1_matrix = _summarize_n1(n1_results, v_limits=v_limits, load_limit_pct=load_limit_pct)
+        sec += 1
+        doc.heading(_sec_title(sec, "N-1 开断静态安全校核"), 1)
+        pass_n = sum(1 for r in n1_matrix if r["status"] == "通过")
+        div_n = sum(1 for r in n1_matrix if not r["converged"])
+        viol_n = len(n1_matrix) - pass_n - div_n
+        doc.paragraph(
+            f"共校核 {len(n1_matrix)} 项单一元件开断方式：通过 {pass_n} 项，越限 {viol_n} 项，不收敛 {div_n} 项。"
+            "各开断方式下的极值母线电压、最重负载支路及校核结论见下表。",
+            indent=True,
+        )
+        n1_head = ["开断元件", "收敛", "最低电压母线", "Umin/p.u.", "电压越限数", "最重负载支路", "最大负载率/%", "结论"]
+        n1_rows = [
+            [r["outage"], "是" if r["converged"] else "否", r["min_bus"], _num(r["min_vm"], 4),
+             r["v_violations"], r["max_branch"], _num(r["max_load_pct"], 2), r["status"]]
+            for r in n1_matrix
+        ]
+        doc.table(
+            n1_head, n1_rows, caption="N-1 开断静态安全越限矩阵",
+            align=["left", "center", "left", "right", "right", "left", "right", "center"],
+            note=f"支路重载阈值取 {load_limit_pct:g}%，电压限值依据 GB/T 12325-2008。",
+        )
+        tex_blocks.append(latex.booktabs_table(
+            n1_head, n1_rows, caption="N-1 开断静态安全越限矩阵", label="tab:n1_matrix",
+            colspec="lclrrlrc",
+            note=f"支路重载阈值取 {load_limit_pct:g}%，电压限值依据 GB/T 12325-2008。",
+        ))
+
+    # 7. 原生导出潮流图（仅接受真实软件导出的 PNG / EMF / SVG）
+    embedded_count = 0
     if drawings:
-        doc.heading("五、原生导出潮流图", 1)
-        for d in drawings:
-            doc.image(Path(d["path"]), caption=str(d.get("caption") or "PSASP 原生导出潮流分布图"))
+        sec += 1
+        doc.heading(_sec_title(sec, "系统接线图与潮流分布图"), 1)
+        doc.paragraph("以下图纸均由电力系统仿真软件原生导出，未经人工或脚本重绘。", indent=True)
+        for d_idx, d in enumerate(drawings, 1):
+            png_path = _prepare_native_drawing(Path(d["path"]), dest, d_idx, drawing_dpi)
+            doc.image(png_path, caption=str(d.get("caption") or "原生导出潮流分布图"))
+            embedded_count += 1
 
     doc_path = dest / "潮流计算分析报告.docx"
     doc.save(doc_path)
 
-    # Excel summary workbook with live formulas on the balance sheet
+    tex_path = dest / "潮流计算三线表.tex"
+    latex.write_tex_bundle(tex_blocks, tex_path, title=title)
+
+    # Excel summary workbook with live formulas on the balance & comparison sheets
     book = excel.new_book()
     bal_ws = book.create_sheet("功率平衡汇总")
     bal_ws.append([
@@ -278,7 +663,7 @@ def build_powerflow_report(
     ])
     for r_idx, (lbl, _, a) in enumerate(audits, 2):
         bal_ws.append([
-            lbl, a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"], a["shunt_loss_mw"],
+            lbl, a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"] + a["dc_loss_mw"], a["shunt_loss_mw"],
             f"=IF(ABS(B{r_idx})>0.000001, (D{r_idx}+E{r_idx})/B{r_idx}*100, 0)",
             f"=B{r_idx}-C{r_idx}-D{r_idx}-E{r_idx}",
             a["total_qg_mvar"], a["total_qd_mvar"], a["total_loss_mvar"],
@@ -286,6 +671,21 @@ def build_powerflow_report(
             "通过" if a["ok"] else "需复核",
         ])
     excel.finish(bal_ws, formula_columns=("F", "G"))
+
+    if comparison_summary:
+        cws = book.create_sheet("调压补偿前后对比" if comparison_mode == "compensation" else "双工况母线对比")
+        cws.append(["母线", f"{comparison_summary['left_label']} U(pu)", f"{comparison_summary['right_label']} U(pu)", "ΔU(pu)", "ΔU(%)"])
+        for r_idx, row in enumerate(comparison_summary["bus_deltas"], 2):
+            cws.append([row["name"], row["vm_left"], row["vm_right"], f"=C{r_idx}-B{r_idx}", f"=(C{r_idx}-B{r_idx})*100"])
+        excel.finish(cws, formula_columns=("D", "E"))
+
+    if n1_matrix:
+        excel.sheet(book, "N-1越限矩阵", [
+            ("开断元件", "outage"), ("收敛", "converged"), ("最低电压母线", "min_bus"),
+            ("最低电压 pu", "min_vm"), ("最高电压母线", "max_bus"), ("最高电压 pu", "max_vm"),
+            ("电压越限数", "v_violations"), ("最重负载支路", "max_branch"),
+            ("最大负载率 %", "max_load_pct"), ("重载支路数", "overloaded_count"), ("结论", "status"),
+        ], n1_matrix)
 
     for lbl, res, a in audits:
         safe = lbl[:20].replace("/", "_").replace("\\", "_")
@@ -312,7 +712,15 @@ def build_powerflow_report(
     return dict(
         ok=all(a["ok"] for _, _, a in audits) and all(math.isfinite(a["balance_error_mw"]) for _, _, a in audits),
         cases=[dict(label=lbl, **a) for lbl, _, a in audits],
-        files=[doc_path.name, xlsx_path.name],
-        embedded_native_drawings=len(drawings or []),
+        comparison=comparison_summary,
+        n1_summary=dict(
+            total=len(n1_matrix),
+            passed=sum(1 for r in n1_matrix if r["status"] == "通过"),
+            violated=sum(1 for r in n1_matrix if r["converged"] and r["status"] != "通过"),
+            diverged=sum(1 for r in n1_matrix if not r["converged"]),
+        ) if n1_matrix else None,
+        files=[doc_path.name, xlsx_path.name, tex_path.name],
+        latex_file=tex_path.name,
+        embedded_native_drawings=embedded_count,
         synthetic_diagrams_disabled=True,
     )

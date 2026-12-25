@@ -32,10 +32,12 @@ _FAILURE = re.compile(r"失败|错误|异常|不收敛|未授权|许可|加密�
 def _executable():
     check(os.name == "nt", "PSASP 短路原生计算仅支持 Windows，可先用 shortcircuit 做独立计算")
     raw = os.getenv("PSASP_SC_EXE", "")
-    check(raw and not raw.startswith(("\\", "//")), "请在可信主机设置 PSASP_SC_EXE 指向已授权安装目录中的短路计算程序")
+    check(raw and not raw.startswith(("\\", "//")), "请在可信主机设置 PSASP_SC_EXE 指向已授权安装目录中的短路计算程序（PSASP 7.x 为 mscnew.exe）")
     from ..discovery import _local
     exe = _local(raw)
     check(exe is not None and exe.suffix.lower() == ".exe", "PSASP_SC_EXE 必须是本机实体 .exe 文件")
+    check(exe.name.lower() != "wmms.exe",
+          "PSASP 7.x 中 wmms.exe 为马达启动计算模块（MSCalc），短路核心程序通常为 mscnew.exe，请核对 PSASP_SC_EXE")
     pinned = os.getenv("PSASP_SC_SHA256")
     if pinned:
         check(digest(exe) == pinned.lower(), "短路计算程序摘要与本机配置不符")
@@ -71,8 +73,14 @@ def plan(folder, options, *, inventory=None):
         missing = [n for n in chosen if n not in present]
         check(not missing, f"作业目录缺少输入 {missing}")
     check(any(re.fullmatch(r"LF\.L\d", n) for n in chosen), "短路计算需要同一作业的潮流输入卡 LF.L*")
-    return dict(inputs=chosen, present=sorted(present), configured=bool(os.getenv("PSASP_SC_EXE")),
-                verified=False, note="SC 程序名、输入卡与报表格式需按本机版本现场核对")
+    configured_raw = os.getenv("PSASP_SC_EXE", "")
+    misconfigured_motor = Path(configured_raw).name.lower() == "wmms.exe" if configured_raw else False
+    return dict(inputs=chosen, present=sorted(present), configured=bool(configured_raw) and not misconfigured_motor,
+                misconfigured_motor_exe=misconfigured_motor,
+                recommended_exe="mscnew.exe",
+                verified=False,
+                note=("检测到 PSASP_SC_EXE 指向 wmms.exe（马达启动模块），PSASP 7.x 短路核心程序应为 mscnew.exe"
+                      if misconfigured_motor else "PSASP 7.x 短路核心程序为 mscnew.exe（由 SCCalc.dll 调度），结果需通过 scimport 与独立理论计算对账"))
 
 
 def run(folder, dest, options, timeout=180, *, approval):

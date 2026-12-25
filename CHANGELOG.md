@@ -1,5 +1,25 @@
 # 版本记录
 
+## 2.8.0
+
+### 无头出图对齐 PSASP 原生效果与高清白底 PNG 光栅化
+
+- 升级 `pfkit/slg.py` 与 `pfkit/xiidm.py`：新增 `extract_bus_positions`（`slg --action positions`）只读提取 PSASP `.slg` 母线真实几何坐标并映射至 PowSyBl NAD 坐标系；`xiidm` 为 `substation`/`voltageLevel` 写入中文站名与母线名，并支持传入 `slg` 同步导出 `nad_positions.json`；`xiidm` 的 `pypowsybl` 加载预检改用按次退出的隔离子进程，杜绝污染长驻 MCP 进程。
+- 升级 `pfkit/powsybl.py`：新增官方原生参数 `style="psasp"`（基于 `NadParameters`/`NadProfile` 与 `SldParameters`/`SldProfile`，采用 PSASP 7.4.1 `system_slg.xml` 原厂五档电压等级配色 `#AA0000`/`#AA007F`/`#0000FF`/`#00557F`/`#005500` 与中文母线名）、`slg_positions`（将 `.slg` 几何坐标注入官方 `fixed_positions` 布局）及 `export_png` / `png_dpi`（150/300/600 DPI）。全程零 AI / Python 自绘且继续执行逐读数/逐箭头自动核验。
+- 升级 `pfkit/deliver.py`：新增 `render_svg_to_png`，经严格静态安全过滤（拦截 `<script>`/`<iframe>`/`onload`/`javascript:`/外部引用，仅放行 PowSyBl NAD 纯静态文本 `foreignObject`）后调用本机无头 Edge/Chrome/Chromium 无损光栅化为 150/300/600 DPI 白底 PNG（含对称裁白边、非白像素守恒断言与 `pHYs` DPI 元数据）。
+
+### 科研出版全栈报告、去 AI 味排版与三大对比分析表
+
+- 升级 `pfkit/reporting/word.py`：对齐国标 GB/T 7713 学术排版，五号（10.5 pt）宋体/黑体 + Times New Roman 三线表、按内容加权的 `<w:tblGrid>` 智能列宽、正文首行缩进 2 字符两端对齐、表注样式 `TableNote` 及页眉/页码配置。
+- 新增 `pfkit/reporting/latex.py` 并升级 `pfkit/reporting/powerflow_report.py`：正文改为克制、数据驱动的工程/学术写法（消除 AI 模板套话）；`report` 同步生成 `潮流计算分析报告.docx`、`潮流计算汇总表.xlsx` 与可直接复制的 `潮流计算三线表.tex`（`booktabs` 规范与特殊字符转义）；内置双工况运行对比、调压/无功补偿前后对比（`comparison_mode="compensation"`）及 N-1 开断静态安全越限矩阵（`n1_results`）；`drawings` 支持直接传入 `.png`/`.emf`/`.svg` 原生图并自动无头转 300/600 DPI PNG 嵌入 Word。
+
+### PSASP 7.4.1 多专业实机适配与 EXE 纠偏
+
+- **EXE 纠偏（`discovery.py`、`short_circuit/native_sc.py`）**：结合本机 PSASP 7.4.1 `SCCalc.dll` 与 `MSCalc.conf` 实证，修正 `mscnew.exe` 为真短路核心（`short_circuit`）、`wmms.exe` 为马达启动模块（`motor_starting`），新增 `Wsstlin.exe`（`small_signal_linear`）；`native_sc` 拦截误配 `PSASP_SC_EXE=...wmms.exe`。
+- **交直流潮流适配（`native.py`）**：默认纯交流模式保持严格拒绝直流卡；新增 `allow_dc=true` 适配交直流潮流（兼容 `LF.L1` 的 `NULL1` 删除占位行、`LF.LP1` 空首行、`LF.L4`/`LF.NL4` 及 58 字段双极 `LF.NP4` 解码）；经本机真实 `WMLFRTMsg.exe` 实测官方 `TESTPRO` 交直流算例，直流双极电流 `1.2 kA`、直流损耗 `57.2544 MW`，全网有功闭合误差 `-0.00004 MW`。
+- **暂态稳定与小干扰分析增强（`dynamics.py`）**：`STANA.DAT` 同时支持 9 列经典布局与本机实证的 PSASP 7.x 13 列布局并自动解析伴生 `STCRIT.RES`，输出 `transient_metrics`（功角峰值/超 180° 判别、最低/最高电压、低电压 `<0.80 p.u.` 持续时长与最大频偏）；`SST.EG1` 新增 `small_signal_metrics`（超低频/区间/局部/次同步/单调频段统计与按阻尼比排序的关键模态），同步导出 `dynamics_booktabs.tex`。
+- **MCP 稳定性修复（`mcp_server.py`）**：主线程启动事件循环前预热 `openpyxl`，根治 Windows 下同时安装可选 `pypowsybl`/`numpy` 时工作线程延迟导入触发的 OpenBLAS `DllMain` 死锁。
+
 ## 2.7.0
 
 ### 无头出图（PSASP / `grid.json` → IEC `XIIDM 1.17` → PowSyBl）与自动图元核验

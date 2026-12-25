@@ -149,36 +149,45 @@ print(result["run"], result["ok"], result["files"])
 
 `setting` 返回的 `settings`、`checks`、`coordination` 被截断时，用 `psasp_read_page` 按 `run` 和表名分页读取。参数格式和规则见[建模、短路与整定](protection.md)。
 
-## 单线图美学、功率平衡、学术报告与洁净交付
+## 单线图美学、科研出版全栈报告、无头对齐出图与洁净交付
 
-v2.6.1 提供以下 5 条 CLI 命令（MCP 对应 `deliver` 工具组及 `psasp_slg`）：
+v2.8.0 科研与工程常用接口示例（MCP 对应 `deliver`、`audit`、`draw` 工具组）：
 
 ```python
-# 1. 原生 .slg 单线图解析与美观排版（仅写新副本，拓扑 100% 守恒，头部与元件级字号同步升级）
-slg_audit = svc.call("slg", "Job/SLG_1.slg", options={"mode": "inspect", "lf_folder": "Job/Temp"})
+# 1. 原生 .slg 单线图解析、坐标提取与美观排版（仅写新副本，拓扑 100% 守恒）
+slg_audit = svc.call("slg", "Job/SLG_1.slg", options={"action": "inspect", "lf_folder": "Job/Temp"})
+slg_pos = svc.call("slg", "Job/SLG_1.slg", options={"action": "positions"})
 slg_pretty = svc.call("slg", "Job/SLG_1.slg", options={
-    "mode": "beautify", "output": "Job/SLG_1_pretty.slg",
-    "font_size": 12, "orthogonalize": True, "reposition_labels": True,
+    "action": "beautify", "output": "SLG_1_pretty.slg",
+    "beautify_options": {"font_size": 12, "orthogonalize": True, "reposition_labels": True},
 })
 
-# 2. 全网功率平衡误差（含并联支路与虚拟星点过滤）与 GB/T 12325-2008 分压电压合格率核算
+# 2. 全网功率平衡误差（含并联支路、直流损耗与虚拟星点过滤）与 GB/T 12325-2008 分压电压合格率核算
 bal = svc.call("balance", "runs/NATIVE_RUN", options={"load_limit_pct": 80.0})
 
-# 3. 学术三线表 Word（嵌入经核验的真实软件导出 PNG）与带公式 Excel 报告
+# 3. 科研全栈潮流报告：GB/T 7713 五号三线表 Word + 带公式 Excel + LaTeX booktabs (.tex)
+#    支持双工况对比、调压/无功补偿前后对比（comparison_mode="compensation"）与 N-1 越限矩阵（n1_results）
 rep = svc.call("report", options={
-    "title": "110 kV 电网双工况潮流计算分析报告",
+    "title": "220 kV 电网调压与 N-1 静态安全分析报告",
     "cases": [
-        {"label": "最大负荷", "run": "runs/MAX_RUN"},
-        {"label": "最小负荷", "run": "runs/MIN_RUN"},
+        {"label": "补偿前", "run": "runs/BEFORE_RUN"},
+        {"label": "补偿后", "run": "runs/AFTER_RUN"},
     ],
-    "drawings": [{"path": "最大负荷潮流分布图.png", "caption": "PSASP 原生导图（300 DPI）"}],
+    "comparison_mode": "compensation",
+    "n1_results": [{"outage": "L1_2_1", "run": "runs/N1_L12"}],
+    "drawings": [{"path": "补偿后潮流图.svg", "caption": "PowSyBl 原生无头潮流分布图（300 DPI）"}],
+    "drawing_dpi": 300,
 })
 
 # 4. 白名单洁净交付打包（零 Python/缓存/日志/隐私强拦截 + 独立解压复验工程/DB/SLG/潮流卡片/真图）
 pkg = svc.call("packagedelivery", options={
     "project_dir": "Job_Clean",
     "drawings": ["最大负荷潮流分布图.emf", "最大负荷潮流分布图.png"],
-    "reports": ["runs/REPORT_RUN/潮流计算分析报告.docx", "runs/REPORT_RUN/潮流计算汇总表.xlsx"],
+    "reports": [
+        "runs/REPORT_RUN/潮流计算分析报告.docx",
+        "runs/REPORT_RUN/潮流计算汇总表.xlsx",
+        "runs/REPORT_RUN/潮流计算三线表.tex",
+    ],
     "archive_name": "交付成果包.zip",
 })
 
@@ -186,10 +195,17 @@ pkg = svc.call("packagedelivery", options={
 preview = svc.call("cleanup", options={"dry_run": True})
 done = svc.call("cleanup", options={"dry_run": False})
 
-# 6. 纯交流 LF 目录 / grid.json 转换为标准 IEC XIIDM 1.17（供 PowSyBl 无头出图与跨引擎对账）
-conv = svc.call("xiidm", "Job/Temp")
-# 随后经本机单次确认运行 PowSyBl 无头潮流并自动核验 SVG 读数与箭头：
-# bridge(engine="powsybl", path=conv["run"] + "/network.xiidm", options={"checks": True, "nad": True, "containers": conv["voltage_level_ids"][:2]})
+# 6. 纯交流 LF 目录 / grid.json 转为 IEC XIIDM 1.17（可选注入 .slg 真实母线几何坐标）
+conv = svc.call("xiidm", "Job/Temp", options={"slg": "Job/SLG_1.slg"})
+# 随后经本机单次确认运行 PowSyBl 无头潮流：启用 PSASP 原厂电压配色、中文母线名、SLG 固定布局与 300 DPI PNG 输出
+# bridge(engine="powsybl", path=conv["run"] + "/network.xiidm", options={
+#     "checks": True, "nad": True, "distributed_slack": False,
+#     "style": "psasp", "slg_positions": conv["run"] + "/nad_positions.json",
+#     "export_png": True, "png_dpi": 300, "containers": conv["substation_ids"][:2],
+# })
+
+# 7. PSASP 7.x 交直流潮流（LF.L4/LF.NL4/LF.NP4）需显式开启 allow_dc=True
+acdc_check = svc.call("temp", "ACDC_Job/Temp", options={"allow_dc": True})
 ```
 
-原生 `EMF` 矢量图需要高清预览 PNG 时，调用 `pfkit.deliver.render_emf_to_png(emf_bytes, dpi=300, trim_margin_px=24)`（Windows GDI+ 无损渲染、纯白背景、非白像素守恒、边界防切边告警，严禁任何重绘）。
+原生 `EMF` 矢量图可通过 `pfkit.deliver.render_emf_to_png(emf_bytes, dpi=300, trim_margin_px=24)`（Windows GDI+）无损转高清 PNG；PowSyBl 原生 `SVG` 可通过 `pfkit.deliver.render_svg_to_png(svg_bytes, dpi=300)`（本机无头 Edge/Chrome）无损转高清白底 PNG，均执行非白像素守恒校验，严禁任何重绘。

@@ -1,4 +1,4 @@
-"""Academic .docx writer with Chinese standard three-line tables, captions, footers and real PNG embedding."""
+"""Academic .docx writer with GB/T 7713 five-point three-line tables, captions, headers/footers and real PNG embedding."""
 from __future__ import annotations
 
 import struct
@@ -14,9 +14,10 @@ R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationship
 WP = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"'
 A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
 PIC = 'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"'
+_BODY_WIDTH_DXA = 8730  # A4 11906 - left 1588 - right 1588 (2.8 cm margins, 15.4 cm text width)
 
 
-def _fonts(east, size):
+def _fonts(east: str, size: int) -> str:
     return (f'<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="{east}" w:cs="Times New Roman"/>'
             f'<w:color w:val="000000"/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/>')
 
@@ -24,22 +25,27 @@ def _fonts(east, size):
 _STYLES = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     f'<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr>{_fonts("宋体", 24)}</w:rPr></w:rPrDefault>'
-    '<w:pPrDefault><w:pPr><w:spacing w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
-    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+    '<w:pPrDefault><w:pPr><w:spacing w:line="300" w:lineRule="auto" w:after="60"/></w:pPr></w:pPrDefault></w:docDefaults>'
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>'
+    '<w:pPr><w:jc w:val="both"/></w:pPr></w:style>'
     + "".join(
         f'<w:style w:type="paragraph" w:styleId="Heading{i}"><w:name w:val="heading {i}"/>'
         f'<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
-        f'<w:pPr><w:keepNext/><w:spacing w:before="{before}" w:after="{after}"/><w:outlineLvl w:val="{i - 1}"/></w:pPr>'
+        f'<w:pPr><w:keepNext/><w:jc w:val="left"/><w:spacing w:before="{before}" w:after="{after}" w:line="280" w:lineRule="auto"/>'
+        f'<w:outlineLvl w:val="{i - 1}"/></w:pPr>'
         f'<w:rPr>{_fonts("黑体", size)}<w:b/></w:rPr></w:style>'
-        for i, size, before, after in ((1, 30, 260, 120), (2, 26, 200, 90), (3, 24, 140, 60))
+        for i, size, before, after in ((1, 30, 260, 120), (2, 28, 200, 80), (3, 24, 140, 60))
     )
     + '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/>'
-    f'<w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="220"/></w:pPr>'
+    f'<w:pPr><w:jc w:val="center"/><w:spacing w:before="80" w:after="240" w:line="300" w:lineRule="auto"/></w:pPr>'
     f'<w:rPr>{_fonts("黑体", 36)}<w:b/></w:rPr></w:style>'
     + '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="Caption"/><w:basedOn w:val="Normal"/>'
-    f'<w:pPr><w:jc w:val="center"/><w:spacing w:before="80" w:after="60"/></w:pPr>'
+    f'<w:pPr><w:jc w:val="center"/><w:spacing w:before="140" w:after="60" w:line="240" w:lineRule="auto"/></w:pPr>'
     f'<w:rPr>{_fonts("黑体", 21)}<w:b/></w:rPr></w:style>'
-    # Standard academic three-line table (GB/T 7713 / IEEE / SCI): 1.5pt top & bottom, 0 vertical rules.
+    + '<w:style w:type="paragraph" w:styleId="TableNote"><w:name w:val="Table Note"/><w:basedOn w:val="Normal"/>'
+    f'<w:pPr><w:jc w:val="left"/><w:spacing w:before="40" w:after="140" w:line="240" w:lineRule="auto"/></w:pPr>'
+    f'<w:rPr>{_fonts("宋体", 18)}</w:rPr></w:style>'
+    # Standard GB/T 7713 five-point (10.5pt) three-line academic table: 1.5pt top & bottom, 0 vertical rules.
     + '<w:style w:type="table" w:styleId="ThreeLine"><w:name w:val="Three Line Table"/>'
     '<w:tblPr>'
     '<w:tblBorders>'
@@ -51,8 +57,8 @@ _STYLES = (
     '<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
     '</w:tblBorders>'
     '<w:tblCellMar>'
-    '<w:top w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/>'
-    '<w:bottom w:w="60" w:type="dxa"/><w:right w:w="100" w:type="dxa"/>'
+    '<w:top w:w="55" w:type="dxa"/><w:left w:w="80" w:type="dxa"/>'
+    '<w:bottom w:w="55" w:type="dxa"/><w:right w:w="80" w:type="dxa"/>'
     '</w:tblCellMar>'
     '</w:tblPr></w:style></w:styles>'
 )
@@ -60,19 +66,25 @@ _STYLES = (
 _FOOTER = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     f'<w:ftr {W}><w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
-    '<w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体"/>'
-    '<w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="444444"/></w:rPr>'
-    '<w:t xml:space="preserve">— </w:t></w:r>'
     '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
     '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
     '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
-    '<w:r><w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr><w:t>1</w:t></w:r>'
-    '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
     '<w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体"/>'
-    '<w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="444444"/></w:rPr>'
-    '<w:t xml:space="preserve"> —</w:t></w:r>'
+    '<w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="333333"/></w:rPr><w:t>1</w:t></w:r>'
+    '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
     '</w:p></w:ftr>'
 )
+
+
+def _header_xml(text: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:hdr {W}><w:p><w:pPr><w:jc w:val="center"/>'
+        '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="666666"/></w:pBdr>'
+        '</w:pPr>'
+        f'<w:r><w:rPr>{_fonts("宋体", 18)}<w:color w:val="444444"/></w:rPr>'
+        f'<w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p></w:hdr>'
+    )
 
 
 def _png_size(raw: bytes) -> tuple[int, int]:
@@ -83,20 +95,51 @@ def _png_size(raw: bytes) -> tuple[int, int]:
     return width, height
 
 
+def _text_weight(text) -> float:
+    s = str(text or "")
+    return max(3.5, min(28.0, sum(1.85 if ord(ch) > 127 else 1.0 for ch in s)))
+
+
+def _column_pcts(header: list, rows: list[list], explicit: list[float] | None = None) -> list[int]:
+    ncols = len(header)
+    if ncols <= 0:
+        return []
+    if explicit and len(explicit) == ncols and all(w > 0 for w in explicit):
+        weights = [float(w) for w in explicit]
+    else:
+        sample = rows[:40]
+        weights = []
+        for idx in range(ncols):
+            hw = _text_weight(header[idx])
+            bw = max((_text_weight(r[idx]) for r in sample if idx < len(r)), default=hw)
+            weights.append(max(hw, bw * 0.92))
+    total = sum(weights) or 1.0
+    pcts = [max(300, int(round(5000.0 * w / total))) for w in weights]
+    diff = 5000 - sum(pcts)
+    if pcts:
+        pcts[0] = max(300, pcts[0] + diff)
+    return pcts
+
+
 class Document:
-    def __init__(self, title):
+    def __init__(self, title: str, *, running_header: str | None = None):
         self.title = title
+        self._running_header = title if running_header is None else running_header
         self.body = []
         self._media: list[tuple[str, bytes]] = []
         self._table_no = 0
         self._fig_no = 0
         self.paragraph(title, style="Title")
 
-    def paragraph(self, text, *, style=None, bold=False, center=False):
-        ppr = ""
-        if style or center:
-            ppr = "<w:pPr>" + (f'<w:pStyle w:val="{style}"/>' if style else "") + \
-                  ('<w:jc w:val="center"/>' if center else "") + "</w:pPr>"
+    def paragraph(self, text, *, style=None, bold=False, center=False, indent=False):
+        parts = []
+        if style:
+            parts.append(f'<w:pStyle w:val="{style}"/>')
+        if center:
+            parts.append('<w:jc w:val="center"/>')
+        if indent:
+            parts.append('<w:ind w:firstLineChars="200" w:firstLine="480"/>')
+        ppr = f"<w:pPr>{''.join(parts)}</w:pPr>" if parts else ""
         runs = []
         for k, line in enumerate(str(text).split("\n")):
             if k:
@@ -112,8 +155,17 @@ class Document:
         for item in items:
             self.paragraph("· " + str(item))
 
-    def table(self, header, rows, *, caption: str | None = None):
-        """Render a publication-grade three-line academic table (GB/T 7713)."""
+    def table(
+        self,
+        header,
+        rows,
+        *,
+        caption: str | None = None,
+        note: str | None = None,
+        col_widths: list[float] | None = None,
+        align: list[str] | None = None,
+    ):
+        """Render a publication-grade GB/T 7713 five-point three-line academic table."""
         if caption:
             self._table_no += 1
             self.body.append(
@@ -121,33 +173,53 @@ class Document:
                 f'<w:r><w:t xml:space="preserve">表 {self._table_no}  {escape(str(caption))}</w:t></w:r></w:p>'
             )
 
-        def cell(text, *, bold=False, header_rule=False):
-            r = "<w:b/>" if bold else ""
+        pcts = _column_pcts(header, rows, col_widths)
+        grid = "".join(
+            f'<w:gridCol w:w="{max(400, int(round(_BODY_WIDTH_DXA * p / 5000.0)))}"/>'
+            for p in pcts
+        )
+        col_aligns = align if (align and len(align) == len(header)) else ["center"] * len(header)
+
+        def cell(text, col_idx: int, *, bold=False, header_rule=False):
+            r_bold = "<w:b/>" if bold else ""
+            font_east = "黑体" if bold else "宋体"
+            jc = "center" if bold else col_aligns[col_idx]
             tc_borders = (
                 '<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>'
                 if header_rule else ""
             )
+            w_pct = pcts[col_idx] if col_idx < len(pcts) else 0
             return (
-                f'<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/>{tc_borders}<w:vAlign w:val="center"/></w:tcPr>'
-                '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:line="240" w:lineRule="auto"/></w:pPr>'
-                f'<w:r><w:rPr>{r}<w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>'
+                f'<w:tc><w:tcPr><w:tcW w:w="{w_pct}" w:type="pct"/>{tc_borders}<w:vAlign w:val="center"/></w:tcPr>'
+                f'<w:p><w:pPr><w:jc w:val="{jc}"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+                f'<w:r><w:rPr>{_fonts(font_east, 21)}{r_bold}</w:rPr>'
                 f'<w:t xml:space="preserve">{escape(str(text))}</w:t></w:r></w:p></w:tc>'
             )
 
-        xml = ['<w:tbl><w:tblPr><w:tblStyle w:val="ThreeLine"/><w:tblW w:w="5000" w:type="pct"/>'
-               '<w:jc w:val="center"/></w:tblPr>']
-        # Header row: repeat across pages, prevent split, 0.75pt rule underneath.
+        xml = [
+            '<w:tbl><w:tblPr><w:tblStyle w:val="ThreeLine"/><w:tblW w:w="5000" w:type="pct"/>'
+            '<w:jc w:val="center"/><w:tblLayout w:type="autofit"/></w:tblPr>'
+            f'<w:tblGrid>{grid}</w:tblGrid>'
+        ]
+        # Header row: repeat across pages, prevent split, 0.75pt midrule underneath.
         xml.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>"
-                   + "".join(cell(h, bold=True, header_rule=True) for h in header) + "</w:tr>")
+                   + "".join(cell(h, idx, bold=True, header_rule=True) for idx, h in enumerate(header)) + "</w:tr>")
         for row in rows:
             xml.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>"
-                       + "".join(cell("" if v is None else v) for v in row) + "</w:tr>")
+                       + "".join(cell("" if (idx >= len(row) or row[idx] is None) else row[idx], idx)
+                                 for idx in range(len(header))) + "</w:tr>")
         xml.append("</w:tbl>")
         self.body.append("".join(xml))
-        self.body.append("<w:p/>")
+        if note:
+            self.body.append(
+                '<w:p><w:pPr><w:pStyle w:val="TableNote"/></w:pPr>'
+                f'<w:r><w:t xml:space="preserve">注：{escape(str(note))}</w:t></w:r></w:p>'
+            )
+        else:
+            self.body.append('<w:p><w:pPr><w:spacing w:before="0" w:after="80" w:line="120" w:lineRule="exact"/></w:pPr></w:p>')
 
-    def image(self, png_path: str | Path, *, caption: str | None = None, width_cm: float = 14.5):
-        """Embed a verified native-exported PNG figure with centered caption."""
+    def image(self, png_path: str | Path, *, caption: str | None = None, width_cm: float = 14.2):
+        """Embed a verified native-exported PNG figure with centered five-point caption."""
         path = Path(png_path)
         check(path.is_file(), f"插图文件不存在：{path.name}")
         raw = path.read_bytes()
@@ -155,8 +227,8 @@ class Document:
         check(1.0 <= width_cm <= 16.5, "width_cm 须在 1.0 至 16.5 之间（适配 A4 版心）")
         cx = int(round(width_cm * 360000))
         cy = max(1, int(round(cx * px_h / px_w)))
-        # Keep tall images within a comfortable single-page height (<= 20 cm).
-        max_cy = int(20.0 * 360000)
+        # Keep tall images within a comfortable single-page height (<= 19.5 cm).
+        max_cy = int(19.5 * 360000)
         if cy > max_cy:
             scale = max_cy / cy
             cx = int(round(cx * scale))
@@ -168,7 +240,7 @@ class Document:
         self._media.append((media_name, raw))
         keep_next = "<w:keepNext/>" if caption else ""
         drawing = (
-            f'<w:p><w:pPr><w:jc w:val="center"/>{keep_next}<w:spacing w:before="120" w:after="60"/></w:pPr>'
+            f'<w:p><w:pPr><w:jc w:val="center"/>{keep_next}<w:spacing w:before="140" w:after="60"/></w:pPr>'
             '<w:r><w:drawing>'
             '<wp:inline distT="0" distB="0" distL="0" distR="0">'
             f'<wp:extent cx="{cx}" cy="{cy}"/>'
@@ -190,13 +262,19 @@ class Document:
         self.body.append(drawing)
         if caption:
             self.body.append(
-                '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="120"/></w:pPr>'
-                f'<w:r><w:rPr>{_fonts("宋体", 21)}<w:b/></w:rPr>'
+                '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="160" w:line="240" w:lineRule="auto"/></w:pPr>'
+                f'<w:r><w:rPr>{_fonts("宋体", 21)}</w:rPr>'
                 f'<w:t xml:space="preserve">图 {self._fig_no}  {escape(str(caption))}</w:t></w:r></w:p>'
             )
 
     def save(self, path):
         png_ext = '<Default Extension="png" ContentType="image/png"/>' if self._media else ""
+        has_hdr = bool(self._running_header)
+        hdr_override = (
+            '<Override PartName="/word/header1.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>'
+            if has_hdr else ""
+        )
         ct = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -207,6 +285,7 @@ class Document:
             'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
             '<Override PartName="/word/styles.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+            f'{hdr_override}'
             '<Override PartName="/word/footer1.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>'
             '<Override PartName="/docProps/core.xml" '
@@ -227,22 +306,30 @@ class Document:
             f'Target="media/{name}"/>'
             for i, (name, _) in enumerate(self._media, 1)
         )
+        hdr_rel = (
+            '<Relationship Id="rIdHdr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+            'Target="header1.xml"/>'
+            if has_hdr else ""
+        )
         doc_rels = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" '
             'Target="styles.xml"/>'
+            f'{hdr_rel}'
             '<Relationship Id="rIdFtr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" '
             'Target="footer1.xml"/>'
             f'{img_rels}</Relationships>'
         )
+        hdr_ref = '<w:headerReference w:type="default" r:id="rIdHdr1"/>' if has_hdr else ""
         doc = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<w:document {W} {R} {WP} {A} {PIC}><w:body>{"".join(self.body)}'
             '<w:sectPr>'
+            f'{hdr_ref}'
             '<w:footerReference w:type="default" r:id="rIdFtr1"/>'
             '<w:pgSz w:w="11906" w:h="16838"/>'
-            '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" '
+            '<w:pgMar w:top="1440" w:right="1588" w:bottom="1440" w:left="1588" '
             'w:header="851" w:footer="851" w:gutter="0"/>'
             '</w:sectPr></w:body></w:document>'
         )
@@ -250,7 +337,7 @@ class Document:
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
             'xmlns:dc="http://purl.org/dc/elements/1.1/">'
-            f'<dc:title>{escape(self.title)}</dc:title><dc:creator>PSASP Powerflow</dc:creator></cp:coreProperties>'
+            f'<dc:title>{escape(self.title)}</dc:title></cp:coreProperties>'
         )
         parts: dict[str, bytes] = {
             "[Content_Types].xml": ct.encode("utf-8"),
@@ -261,6 +348,8 @@ class Document:
             "word/_rels/document.xml.rels": doc_rels.encode("utf-8"),
             "docProps/core.xml": core.encode("utf-8"),
         }
+        if has_hdr:
+            parts["word/header1.xml"] = _header_xml(self._running_header).encode("utf-8")
         for name, raw in self._media:
             parts[f"word/media/{name}"] = raw
         with zipfile.ZipFile(Path(path), "w", zipfile.ZIP_DEFLATED) as z:
