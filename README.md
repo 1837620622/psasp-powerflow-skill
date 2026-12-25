@@ -19,43 +19,64 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 实测效果画廊（100% 真实软件原生导出，零 AI 重绘）
 
-> 以下全部电网图与报告页面均由本机真实仿真引擎（**PSASP 7.4.1 `WMLFRTMsg.exe -nw`**、**OpenLoadFlow + PowSyBl**）与本技能原生生成并经逐读数、逐箭头自动核验，未做任何人工或 AI 重绘。
+> 以下全部电网图与报告页面均由本机真实仿真引擎（**PSASP 7.4.1 `WMLFRTMsg.exe -nw`**、**OpenLoadFlow + PowSyBl**）与本技能原生生成并经逐读数、逐箭头自动核验，未做任何人工或 AI 重绘。页内预览统一采用无损白底 300 DPI 光栅图以确保深色/浅色主题均高对比度清晰呈现，点击单线图可直接查看原始矢量 SVG 与校验摘要。
 
 <p align="center">
-  <a href="docs/media/grid5-psasp-matrix.svg"><img width="940" src="docs/media/grid5-psasp-matrix.svg" alt="五级电压中文环网（500/220/110/35/10.5 kV）原生多站单线图，采用 PSASP 7.4.1 原厂五档电压配色"></a>
+  <a href="docs/media/grid5-psasp-matrix.svg"><img width="920" src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/grid5-psasp-matrix.png" alt="五级电压中文环网（500/220/110/35/10.5 kV）原生多站单线图，采用 PSASP 7.4.1 原厂五档电压配色"></a>
   <br>
   <strong>五级电压中文环网全景原生单线图　·　500 / 220 / 110 / 35 / 10.5 kV</strong><br>
-  <sub>PSASP LF 卡 → <code>xiidm</code> → PowSyBl（<code>style="psasp"</code>）原生直出矢量 SVG　/　三绕组变三色绕组、双回联络线、无功电容与有功/无功双色潮流箭头</sub><br>
+  <sub>PSASP LF 卡 → <code>xiidm</code> → PowSyBl（<code>style="psasp"</code>）原生直出　/　三绕组变三色绕组、双回联络线、无功电容与有功/无功双色箭头</sub><br>
   <sub><a href="docs/media/grid5-psasp-matrix.svg">查看 4K 无损原始 SVG</a>　·　<a href="docs/media/grid5-psasp-matrix.json">校验摘要与 SHA-256</a></sub>
+</p>
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee30-psasp-nad.png"><img width="920" src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee30-psasp-nad.png" alt="IEEE 30 节点复杂环网全网潮流分布图（PSASP 配色，300 DPI 无头直出）"></a>
+  <br>
+  <strong>IEEE 30 节点复杂环网全网潮流分布图（PSASP 配色，300 DPI 全宽直出）</strong><br>
+  <sub>OpenLoadFlow 交流潮流 + 多象限防碰撞白底图例卡片　/　30 节点零遮挡、零压线、零 <code>NaN</code></sub>
 </p>
 
 <table>
 <tr>
-<td width="62%" align="center" valign="top">
-  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/ieee30-psasp-nad.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/ieee30-psasp-nad.png" alt="IEEE 30 节点复杂环网全网潮流分布图（PSASP 配色，300 DPI 无头直出）"></a>
+<td width="50%" align="center" valign="top">
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee14-psasp-nad.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee14-psasp-nad.png" alt="IEEE 14 节点标准系统全网潮流分布图（PSASP 配色，300 DPI）"></a>
   <br>
-  <strong>IEEE 30 节点复杂环网全网潮流图（300 DPI）</strong><br>
-  <sub>PSASP 配色 + 多象限防碰撞白底图例卡片　/　零遮挡、零压线、零 <code>NaN</code></sub>
+  <strong>IEEE 14 标准系统全网潮流图（300 DPI）</strong><br>
+  <sub>PSASP 电压配色 + 宋体/Times New Roman 学术字体</sub>
 </td>
-<td width="38%" align="center" valign="top">
-  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/cn-5v-ring-nad.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/cn-5v-ring-nad.png" alt="五级电压中文环网全网潮流分布图（500/220/110/35/10.5 kV，300 DPI）"></a>
+<td width="50%" align="center" valign="top">
+  <a href="docs/media/ieee30-s6-psasp.svg"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee30-s6-psasp.png" alt="IEEE 30 节点 S6 枢纽变电站三电压等级（132/33/1 kV）原生单线图"></a>
   <br>
-  <strong>五级电压中文环网全网潮流图（300 DPI）</strong><br>
-  <sub>500 kV 暗红 / 220 kV 紫红 / 110 kV 宝蓝 / 35 kV 青蓝 / 10.5 kV 深绿</sub>
+  <strong>IEEE 30 枢纽站 S6 三电压等级单线图（132 / 33 / 1 kV）</strong><br>
+  <sub><a href="docs/media/ieee30-s6-psasp.svg">查看原图 SVG</a>　·　<a href="docs/media/ieee30-s6-psasp.json">校验摘要与 SHA-256</a></sub>
 </td>
 </tr>
+</table>
+
+<table>
 <tr>
-<td align="center" valign="top">
-  <a href="docs/media/ieee30-s6-psasp.svg"><img src="docs/media/ieee30-s6-psasp.svg" alt="IEEE 30 节点 S6 枢纽变电站三电压等级（132/33/1 kV）原生矢量单线图"></a>
-  <br>
-  <strong>IEEE 30 枢纽站 S6 三电压等级原生单线图（矢量 SVG）</strong><br>
-  <sub>132 / 33 / 1 kV 跨压变与并联无功补偿　·　<a href="docs/media/ieee30-s6-psasp.svg">原图 SVG</a> · <a href="docs/media/ieee30-s6-psasp.json">校验摘要</a></sub>
+<td width="44%" align="center" valign="middle">
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/cn-5v-ring-nad.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/cn-5v-ring-nad.png" alt="五级电压中文环网全网潮流分布图（500/220/110/35/10.5 kV，300 DPI）"></a>
 </td>
-<td align="center" valign="top">
-  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/ieee14-psasp-nad.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/ieee14-psasp-nad.png" alt="IEEE 14 节点标准系统全网潮流分布图（PSASP 配色，300 DPI）"></a>
-  <br>
-  <strong>IEEE 14 标准系统全网潮流图（PSASP 配色，300 DPI）</strong><br>
-  <sub>OpenLoadFlow 交流潮流原生直出　/　宋体 + Times New Roman 学术字体</sub>
+<td width="56%" valign="middle">
+
+**五级电压中文环网全网潮流图（PSASP 7.4.1 原厂配色）**
+
+左侧由真实五级电压中文算例经 `xiidm` 转 IEC 1.17 后由 OpenLoadFlow 无头求解并自动避碰直出，配色严格对齐 PSASP 7.4.1 `system_slg.xml`：
+
+| 电压等级 | PSASP 原厂配色 | 算例节点示例 |
+| --- | --- | --- |
+| 500 kV 及以上 | 暗红 `#AA0000` | `华北枢纽变_500` |
+| 220 kV | 紫红 `#AA007F` | `东郊主变_220`、`南城枢纽变_220` |
+| 110 kV | 宝蓝 `#0000FF` | `西山变电站_110`、`高新区变_110` |
+| 35 kV | 青蓝 `#00557F` | `工业园变_35` |
+| 10.5 kV 及以下 | 深绿 `#005500` | `滨海电厂_10.5` |
+
+- **物理精度核对**：三绕组变阻抗统一折算至星点额定基准，兼容 `i < 0`/`j < 0` 双方向与非 1.0 分接头，OpenLoadFlow 对账误差 `≤ 1e-6`；双绕组变经本机官方 `TESTPRO` 真机复核误差 `≤ 1e-7`。
+- **零遮挡排版**：内置 Liang-Barsky 线段碰撞检测、8 方位×4 圈距图例择优与三绕组变净距保护，支持直接注入原生 `.slg` 母线几何坐标。
+
+[点击查看 300 DPI 原图](https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/cn-5v-ring-nad.png)
+
 </td>
 </tr>
 </table>
@@ -65,12 +86,12 @@ Windows · Linux　/　CLI · MCP · Python API
 <table>
 <tr>
 <td width="50%" align="center" valign="top">
-  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/psasp741-testpro-report-p1.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/psasp741-testpro-report-p1.png" alt="PSASP 7.4.1 官方 TESTPRO 实机交直流潮流学术 Word 报告第 1 页"></a>
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/psasp741-testpro-report-p1.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/psasp741-testpro-report-p1.png" alt="PSASP 7.4.1 官方 TESTPRO 实机交直流潮流学术 Word 报告第 1 页"></a>
   <br>
   <sub><strong>报告第 1 页原貌</strong>：<code>WMLFRTMsg.exe -nw</code> 实机求解　/　有功闭合残差 <code>0.0000 MW</code>（含直流损耗 57.254 MW）</sub>
 </td>
 <td width="50%" align="center" valign="top">
-  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/psasp741-testpro-report-p2.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/readme-assets/psasp741-testpro-report-p2.png" alt="PSASP 7.4.1 官方 TESTPRO 实机交直流潮流学术 Word 报告第 2 页"></a>
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/psasp741-testpro-report-p2.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/psasp741-testpro-report-p2.png" alt="PSASP 7.4.1 官方 TESTPRO 实机交直流潮流学术 Word 报告第 2 页"></a>
   <br>
   <sub><strong>报告第 2 页原貌</strong>：两行物理量表头　/　母线电压、交流支路与独立直流线路表（<code>DC222</code> 双极 1.2000 kA）</sub>
 </td>
@@ -81,22 +102,18 @@ Windows · Linux　/　CLI · MCP · Python API
 
 | 能力模块 | 核心实现与验收标准 |
 | --- | --- |
-| **零 AI 出图 · 顶刊级零遮挡原生图** | 彻底移除 `diagrams.py` 及全部自绘 SVG 逻辑并设静态防回退测试。支持两条真实软件出图路线：① **PowSyBl 无头出图**：`style="psasp"` 对齐 PSASP 7.4.1 五档电压配色（500/220/110/35/10 kV），采用宋体 + Times New Roman 字体栈、白底圆角图例卡片、多象限防碰撞排布与三绕组变净距保护，经本机无头 Edge/Chrome 导出 300/600 DPI 白底 PNG 并逐读数、逐箭头自动核验；② **PSASP 界面导图**：原生导出 `EMF`/`BMP`/`PNG`/`DXF`，其中 `EMF` 经 Windows GDI+ 无损输出 150/300/600 DPI 白底 PNG。 |
-| **PSASP 7.4.1 防崩溃与多专业实机适配** | `desktop.py` 新增只读 Qt 4.5 风险检测，默认跳过跨进程 MSAA 枚举（避免 `qtaccessiblewidgets4.dll` 触发 `0xc0000005`）；`WMLFRTMsg.exe` 默认附加 `-nw` 无弹窗参数；全链路支持交直流潮流（`allow_dc=true` 解析 `LF.L4`/`LF.NL4`/`LF.NP4`）；修正短路核心为 `mscnew.exe`（移出马达启动 `wmms.exe`）并依官方 `AppInOutFile.xml` 补全 `ST.SCC`/`ST.S14`/`ST.S11` 等输入卡；支持 13 列 `STANA.DAT` + `STCRIT.RES` 暂稳曲线指标与 `SST.EG1` 小干扰阻尼分析；支持原生 `.slg` 全字节无损往返、元件避让、端点拉直与 Qt4 字号升级，拓扑连接 100% 守恒。 |
-| **去 AI 味全栈学术报告** | 输出国标 GB/T 7713 五号/小五号三线表 Word（消除 `-0.0000` 负零、两行“物理量/单位”表头、动态表号、宽表固定列宽与短表/图文防拆页）、规范数字格式公式 Excel、以及 IEEE/SCI 可直接引用的 LaTeX `booktabs` 三线表（`.tex`）；内置双工况对比、调压/无功补偿前后对比与 N-1 静态安全越限矩阵。 |
-| **零源码洁净交付与一键清理** | 过程脚本统一收口至 `_psasp_tmp/<用途>/`；交付前经 `packagedelivery` 强拦截 `.py`/缓存/日志/本机隐私路径（含 `.docx`/`.xlsx`/`.svg` 内嵌扫描）并独立解压复验（放行 `.tex`、官方 `SC.TMP` 与安全纯文本原生 `.svg`）；授权链路绑定 `slg_positions_sha256` 防止授权后篡改坐标文件；收尾由 `cleanup` 递归清空临时残余。 |
+| **零 AI 原生出图** | 彻底移除 `diagrams.py` 及全部自绘 SVG 逻辑并设静态防回退测试。支持两条真实软件出图路线：① **PowSyBl 无头出图**：`style="psasp"` 对齐 PSASP 7.4.1 五档电压配色（500/220/110/35/10 kV），采用宋体 + Times New Roman 字体栈、白底圆角图例卡片、多象限防碰撞排布与三绕组变净距保护，经本机无头 Edge/Chrome 导出 300/600 DPI 白底 PNG 并逐读数、逐箭头自动核验；② **PSASP 界面导图**：原生导出 `EMF`/`BMP`/`PNG`/`DXF`，其中 `EMF` 经 Windows GDI+ 无损输出 150/300/600 DPI 白底 PNG。 |
+| **PSASP 7.4.1 适配** | `desktop.py` 新增只读 Qt 4.5 风险检测，默认跳过跨进程 MSAA 枚举（避免 `qtaccessiblewidgets4.dll` 触发 `0xc0000005`）；`WMLFRTMsg.exe` 默认附加 `-nw` 无弹窗参数；全链路支持交直流潮流（`allow_dc=true` 解析 `LF.L4`/`LF.NL4`/`LF.NP4`）；修正短路核心为 `mscnew.exe`（移出马达启动 `wmms.exe`）并依官方 `AppInOutFile.xml` 补全 `ST.SCC`/`ST.S14`/`ST.S11` 等输入卡；支持 13 列 `STANA.DAT` + `STCRIT.RES` 暂稳曲线指标与 `SST.EG1` 小干扰阻尼分析；支持原生 `.slg` 全字节无损往返、元件避让、多段折线共享拐点拉直与 Qt4 字号升级，拓扑连接 100% 守恒。 |
+| **全栈学术报告** | 输出国标 GB/T 7713 五号/小五号三线表 Word（消除 `-0.0000` 负零、两行“物理量/单位”表头、动态表号、宽表列宽归一化与表头/表注防拆页）、规范数字格式公式 Excel、以及 IEEE/SCI 可直接引用的 LaTeX `booktabs` 三线表（`.tex`）；内置双工况对比、调压/无功补偿前后对比、交直流独立表与 N-1 静态安全越限矩阵。 |
+| **零源码洁净交付** | 过程脚本统一收口至 `_psasp_tmp/<用途>/`；交付前经 `packagedelivery` 强拦截 `.py`/缓存/日志/本机隐私路径（含 `.docx`/`.xlsx`/`.svg` 内嵌扫描）并独立解压复验（放行 `.tex`、官方 `SC.TMP` 与安全纯文本原生 `.svg`）；授权链路绑定 `slg_positions_sha256` 防止授权后篡改坐标文件；收尾由 `cleanup` 递归清空临时残余。 |
 
 ```mermaid
-flowchart LR
-    A["自然语言任务<br/>route / psasp_route"] --> B{"计算与出图路线"}
-    B -->|"PSASP 7.4.1 原生"| C["WMLFRTMsg.exe -nw<br/>隔离求解 + 交直流核验"]
-    C --> D["slg 美化拓扑守恒<br/>原生导出 EMF / PNG"]
-    B -->|"无头出图 / 跨引擎"| E["xiidm 转换 IEC 1.17<br/>三绕组星点统一基准"]
-    E --> F["PowSyBl OpenLoadFlow<br/>style='psasp' 零遮挡出图"]
-    D --> G["学术报告三件套<br/>GB/T 7713 Word · 公式 Excel · LaTeX"]
-    F --> G
-    G --> H["packagedelivery<br/>零源码/隐私拦截 + 独立解压复验"]
-    H --> I["cleanup<br/>清空 _psasp_tmp 与缓存"]
+flowchart TB
+    A["1. 自然语言任务入口<br/>route / psasp_route"] --> B["2A. PSASP 7.4.1 原生路线<br/>WMLFRTMsg -nw 求解 · slg 美化 · 原生 EMF"]
+    A --> C["2B. 无头出图与跨引擎路线<br/>xiidm 转换 IEC 1.17 · PowSyBl 零遮挡出图"]
+    B --> D["3. 全栈学术报告与核验<br/>GB/T 7713 Word · 公式 Excel · LaTeX 三线表"]
+    C --> D
+    D --> E["4. 洁净交付与自动收尾<br/>packagedelivery 零源码复验 · cleanup 清空残余"]
 ```
 
 ## 把这段发给电脑上的 Codex 或 Claude Code
@@ -105,7 +122,7 @@ flowchart LR
 按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.2/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
 ```
 
-| 目前怎么使用 | 安装 | 以后怎么更新 |
+| 使用方式 | 安装 | 以后怎么更新 |
 | --- | --- | --- |
 | 交给本机助手处理 | 发上面这段话 | 再发同一段，保留本机设置和工程 |
 | Windows CMD | 解压后运行 `01-install.cmd` | `04-update.cmd --check` 只查版本，`04-update.cmd` 升级并自检 |
@@ -292,7 +309,7 @@ $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 ## PowSyBl 原生潮流和出图
 
 <p align="center">
-  <a href="docs/media/ieee14-s1-s3.svg"><img width="900" src="docs/media/ieee14-s1-s3.svg" alt="PowSyBl 直接导出的 IEEE 14 节点网络 S1、S2、S3 变电站单线图，含潮流方向及读数"></a>
+  <a href="docs/media/ieee14-s1-s3.svg"><img width="900" src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee14-s1-s3.png" alt="PowSyBl 直接导出的 IEEE 14 节点网络 S1、S2、S3 变电站单线图，含潮流方向及读数"></a>
   <br>
   <strong>IEEE 14　·　S1 / S2 / S3　·　135 kV</strong><br>
   <sub>OpenLoadFlow 交流潮流　/　PowSyBl 原生多站单线图　/　黑色为有功，蓝色为无功</sub>
@@ -323,7 +340,7 @@ if ($LASTEXITCODE -ne 0) { throw '未获得本次计算许可' }
 
 <table>
 <tr>
-<td width="42%" align="center"><a href="docs/media/ieee14-vl4.svg"><img width="345" src="docs/media/ieee14-vl4.svg" alt="VL4 电压等级的原生单线图"></a></td>
+<td width="42%" align="center"><a href="docs/media/ieee14-vl4.svg"><img width="345" src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee14-vl4.png" alt="VL4 电压等级的原生单线图"></a></td>
 <td width="58%">
 
 **VL4　/　T4-9-1 变压器**
