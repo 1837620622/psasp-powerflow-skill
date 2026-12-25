@@ -104,16 +104,7 @@ def _check_content(ext, blob):
     if ext in (".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff"):
         _verify_raster(blob, ext)
     if ext == ".svg":
-        check(not re.search(br"<\?xml-stylesheet|@import|url\(\s*[^#\s]", blob, re.I),
-              "不接受外部样式或引用")
-        for element in ET.fromstring(blob.decode("utf-8-sig")).iter():
-            check(element.tag.split("}")[-1].lower() not in
-                  ("script", "foreignobject", "animate", "animatetransform", "set"),
-                  "不接受活动 SVG 内容")
-            for k, v in element.attrib.items():
-                key = k.split("}")[-1].lower()
-                check(not key.startswith("on") and (key not in ("href", "src") or v.startswith("#")),
-                      "不接受活动 SVG 属性或外部引用")
+        _check_svg_for_raster(blob)
 
 
 def _verify_raster(blob, ext):
@@ -421,11 +412,28 @@ def _check_svg_for_raster(svg_bytes: bytes) -> None:
                   "不接受活动 SVG 属性或外部引用")
 
 
+# 仅用于只读 HTML 渲染壳，原生 SVG 文件字节不变：宋体 + Times New Roman、白底图例、支路读数白色描边。
+_FONT_STACK = "'Times New Roman','SimSun','宋体','Songti SC','Noto Serif CJK SC',serif"
+_ACADEMIC_CSS = (
+    f'svg text,svg foreignObject{{font-family:{_FONT_STACK} !important;}}'
+    f'.nad-text-nodes{{font-family:{_FONT_STACK} !important;color:#0f172a !important;fill:#0f172a !important;}}'
+    '.nad-label-box{background-color:rgba(255,255,255,0.96) !important;border:1.2px solid #94a3b8 !important;'
+    'border-radius:6px !important;padding:8px 12px !important;line-height:1.36 !important;}'
+    '.nad-edge-infos text,.nad-edge-label text{fill:#0f172a !important;stroke:#ffffff !important;'
+    'stroke-width:11px !important;stroke-linejoin:round !important;paint-order:stroke !important;}'
+    '.nad-text-edges{stroke:#64748b !important;stroke-width:2 !important;stroke-dasharray:5,5 !important;}'
+    '.sld-label,.sld-bus-legend-info text{paint-order:stroke fill !important;stroke:#ffffff !important;'
+    'stroke-width:4px !important;stroke-linejoin:round !important;fill:#0f172a !important;}'
+    '.sld-feeder-info text{paint-order:stroke fill !important;stroke:#ffffff !important;'
+    'stroke-width:3px !important;stroke-linejoin:round !important;}'
+)
+
+
 def render_svg_to_png(
     svg_bytes: bytes,
     *,
     dpi: int = 300,
-    trim_margin_px: int = 24,
+    trim_margin_px: int = 28,
     timeout: int = 30,
 ) -> tuple[bytes, dict]:
     """Losslessly rasterize a verified native-exported SVG to publication-DPI white-background PNG
@@ -445,21 +453,39 @@ def render_svg_to_png(
     check(browser is not None, "未检测到本机 Edge/Chrome/Chromium 无头浏览器，无法无损转存 SVG 为高清 PNG（可设置 PSASP_BROWSER_EXE）")
 
     win_w, win_h = _svg_canvas_size(svg_bytes)
+    # Give wide CJK foreignObject legends generous white margin & overflow:visible
+    # inside a read-only HTML shell (never mutating the original SVG file).
+    pad_x = max(280, int(round(win_w * 0.30)))
+    pad_y = max(140, int(round(win_h * 0.20)))
+    canvas_w = win_w + pad_x * 2
+    canvas_h = win_h + pad_y * 2
     scale = dpi / 96.0
     max_pixels = 32_000_000
-    est_pixels = (win_w * scale) * (win_h * scale)
+    est_pixels = (canvas_w * scale) * (canvas_h * scale)
     eff_dpi = float(dpi)
     if est_pixels > max_pixels:
         shrink = (max_pixels / est_pixels) ** 0.5
         scale *= shrink
         eff_dpi *= shrink
 
+    svg_markup = re.sub(r"^\s*<\?xml[^>]*\?>\s*", "", svg_bytes.decode("utf-8-sig"), count=1)
+    html_text = (
+        '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+        'html,body{margin:0;padding:0;background:#ffffff;overflow:visible;}'
+        f'body{{padding:{pad_y}px {pad_x}px;display:inline-block;}}'
+        'svg{display:block;overflow:visible !important;}'
+        + _ACADEMIC_CSS +
+        '</style></head><body>'
+        + svg_markup
+        + '</body></html>'
+    )
+
     with tempfile.TemporaryDirectory(prefix="psasp-svg-") as tmp:
         tmp_dir = Path(tmp)
-        svg_file = tmp_dir / "diagram.svg"
+        html_file = tmp_dir / "diagram.html"
         png_file = tmp_dir / "rendered.png"
         profile_dir = tmp_dir / "profile"
-        svg_file.write_bytes(svg_bytes)
+        html_file.write_text(html_text, encoding="utf-8")
         cmd = [
             str(browser),
             "--headless=new",
@@ -470,9 +496,9 @@ def render_svg_to_png(
             "--default-background-color=ffffffff",
             f"--user-data-dir={profile_dir}",
             f"--force-device-scale-factor={scale:.4f}",
-            f"--window-size={win_w},{win_h}",
+            f"--window-size={canvas_w},{canvas_h}",
             f"--screenshot={png_file}",
-            svg_file.as_uri(),
+            html_file.as_uri(),
         ]
         if os.name != "nt":
             cmd.insert(2, "--no-sandbox")

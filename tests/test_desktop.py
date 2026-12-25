@@ -377,5 +377,25 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(result["verified_simulation"])
 
 
+    def test_qt4_window_skips_msaa_to_prevent_crash(self):
+        self.win.path = self.temp / "curve.exe"
+        self.win.path.touch()
+        self.win.version = "7.3.2.5380"
+        self.win.GetMenu = lambda h: None
+        self.win._enumerate = lambda h: []
+        self.win._rect = lambda h: [0, 0, 800, 600]
+        self.win._client = lambda h, origin: [0, 0, 800, 600]
+        self.win._label = lambda h, cls=False: "QWidget" if cls else "Curve"
+        self.win._identity = lambda h: (123, 13)
+        self.win._msaa_menus = Mock(side_effect=AssertionError("Qt4 MSAA must not be invoked by default"))
+        with patch.dict(ui.os.environ, {}, clear=False):
+            ui.os.environ.pop("PSASP_ENABLE_QT_MSAA", None)
+            info = self.win.inspect(7)
+        self.win._msaa_menus.assert_not_called()
+        self.assertEqual(info["backend"], "win32")
+        self.assertEqual(info["menus"], [])
+        self.assertIn("Qt 4.x", info["msaa_skipped_reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

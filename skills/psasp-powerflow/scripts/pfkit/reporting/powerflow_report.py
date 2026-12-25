@@ -55,12 +55,16 @@ def _bus_kv(bus: dict) -> float | None:
 def _num(val, digits: int = 3) -> str:
     if val is None or not isinstance(val, (int, float)) or not math.isfinite(val):
         return "—"
+    if abs(val) < 0.5 * (10.0 ** (-digits)):
+        val = 0.0
     return f"{val:.{digits}f}"
 
 
 def _signed(val, digits: int = 3) -> str:
     if val is None or not isinstance(val, (int, float)) or not math.isfinite(val):
         return "—"
+    if abs(val) < 0.5 * (10.0 ** (-digits)):
+        return f"{0.0:.{digits}f}"
     return f"{val:+.{digits}f}"
 
 
@@ -179,7 +183,7 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
         total_loss_mw=round(total_loss_mw, 4),
         total_loss_mvar=round(total_loss_mvar, 4),
         loss_rate_pct=round(loss_pct, 3),
-        balance_error_mw=round(balance_err_mw, 5),
+        balance_error_mw=0.0 if abs(round(balance_err_mw, 5)) == 0.0 else round(balance_err_mw, 5),
         balance_ok=balance_ok,
         voltage_pass_rate_pct=round(v_pass_rate, 2),
         voltage_max=dict(name=vm_max[0].get("name"), vm=round(vm_max[1], 5), dev_pct=round(vm_max[2], 3)) if vm_max else None,
@@ -415,12 +419,12 @@ def build_powerflow_report(
     for lbl, _, a in audits:
         dc_note = f"（含直流损耗 {a['dc_loss_mw']:.3f} MW）" if a["dc_count"] else ""
         bal_brief.append(
-            f"{lbl}工况总有功发电 {a['total_pg_mw']:.3f} MW、总有功负荷 {a['total_pd_mw']:.3f} MW，"
-            f"全网有功网损 {a['total_loss_mw']:.3f} MW{dc_note}（网损率 {a['loss_rate_pct']:.2f}%），"
-            f"有功闭合残差 {a['balance_error_mw']:.4f} MW"
+            f"{lbl}工况总有功发电 {_num(a['total_pg_mw'], 3)} MW、总有功负荷 {_num(a['total_pd_mw'], 3)} MW，"
+            f"全网有功网损 {_num(a['total_loss_mw'], 3)} MW{dc_note}（网损率 {_num(a['loss_rate_pct'], 2)}%），"
+            f"有功闭合残差 {_num(a['balance_error_mw'], 4)} MW"
         )
-    doc.paragraph("；".join(bal_brief) + "。详细有功与无功平衡统计列于表 2。", indent=True)
-    t2_head = ["工况名称", "总发电/MW", "总负荷/MW", "网损/MW", "网损率/%", "平衡误差/MW", "发电无功/Mvar", "负荷无功/Mvar"]
+    doc.paragraph("；".join(bal_brief) + f"。详细有功与无功平衡统计列于表\u00a0{doc._table_no + 1}。", indent=True)
+    t2_head = ["工况名称", "发电有功\n/MW", "负荷有功\n/MW", "有功网损\n/MW", "网损率\n/%", "平衡误差\n/MW", "发电无功\n/Mvar", "负荷无功\n/Mvar"]
     t2_rows = [
         [lbl, _num(a["total_pg_mw"], 3), _num(a["total_pd_mw"], 3), _num(a["total_loss_mw"], 3),
          _num(a["loss_rate_pct"], 2), _num(a["balance_error_mw"], 4),
@@ -460,7 +464,7 @@ def build_powerflow_report(
         + ("；".join(v_sentences) + "。" if v_sentences else ""),
         indent=True,
     )
-    t3_head = ["工况名称", "最高电压母线", "最高/p.u.", "最低电压母线", "最低/p.u.", "合格率/%", "越限数"]
+    t3_head = ["工况名称", "最高电压母线", "最高\n/p.u.", "最低电压母线", "最低\n/p.u.", "合格率\n/%", "越限数"]
     t3_rows = [
         [lbl,
          a["voltage_max"]["name"] if a["voltage_max"] else "—",
@@ -510,7 +514,7 @@ def build_powerflow_report(
             for b in buses_all[:120]
         ]
         bus_note = f"共 {len(buses_all)} 条母线，表中列出前 120 条，全量明细见配套 Excel。" if len(buses_all) > 120 else None
-        bus_head = ["母线", "U/kV", "U/p.u.", "相角/°", "Pg/MW", "Qg/Mvar", "Pd/MW", "Qd/Mvar"]
+        bus_head = ["母线", "U\n/kV", "U\n/p.u.", "相角\n/°", "Pg\n/MW", "Qg\n/Mvar", "Pd\n/MW", "Qd\n/Mvar"]
         doc.table(bus_head, bus_rows, caption=f"{lbl}母线电压与注入功率",
                   align=["left", "right", "right", "right", "right", "right", "right", "right"],
                   note=bus_note)
@@ -528,7 +532,7 @@ def build_powerflow_report(
             for br in branches_all[:120]
         ]
         br_note = f"共 {len(branches_all)} 条支路，表中列出前 120 条，全量明细见配套 Excel。" if len(branches_all) > 120 else None
-        br_head = ["支路", "首端", "末端", "Pi/MW", "Qi/Mvar", "Pj/MW", "Qj/Mvar", "损耗/MW"]
+        br_head = ["支路", "首端", "末端", "Pi\n/MW", "Qi\n/Mvar", "Pj\n/MW", "Qj\n/Mvar", "损耗\n/MW"]
         doc.table(br_head, br_rows, caption=f"{lbl}支路潮流与损耗",
                   align=["left", "center", "center", "right", "right", "right", "right", "right"],
                   note=br_note)
@@ -578,7 +582,7 @@ def build_powerflow_report(
             doc.paragraph(
                 f"以“{left_lbl}”为基准对比“{right_lbl}”工况：全网有功网损变化 {_signed(comparison_summary['loss_delta_mw'], 3)} MW，"
                 f"最低母线电压变化 {_signed(comparison_summary['vmin_delta'], 4)} p.u.。"
-                "各节点电压偏移与支路潮流变化列于下表。",
+                f"各节点电压偏移与支路潮流变化列于表\u00a0{doc._table_no + 1}～表\u00a0{doc._table_no + 2}。",
                 indent=True,
             )
 
@@ -616,10 +620,10 @@ def build_powerflow_report(
         viol_n = len(n1_matrix) - pass_n - div_n
         doc.paragraph(
             f"共校核 {len(n1_matrix)} 项单一元件开断方式：通过 {pass_n} 项，越限 {viol_n} 项，不收敛 {div_n} 项。"
-            "各开断方式下的极值母线电压、最重负载支路及校核结论见下表。",
+            f"各开断方式下的极值母线电压、最重负载支路及校核结论见表\u00a0{doc._table_no + 1}。",
             indent=True,
         )
-        n1_head = ["开断元件", "收敛", "最低电压母线", "Umin/p.u.", "电压越限数", "最重负载支路", "最大负载率/%", "结论"]
+        n1_head = ["开断元件", "收敛", "最低电压\n母线", "Umin\n/p.u.", "电压\n越限", "最重负载\n支路", "最大负载\n率/%", "结论"]
         n1_rows = [
             [r["outage"], "是" if r["converged"] else "否", r["min_bus"], _num(r["min_vm"], 4),
              r["v_violations"], r["max_branch"], _num(r["max_load_pct"], 2), r["status"]]
@@ -641,7 +645,7 @@ def build_powerflow_report(
     if drawings:
         sec += 1
         doc.heading(_sec_title(sec, "系统接线图与潮流分布图"), 1)
-        doc.paragraph("以下图纸均由电力系统仿真软件原生导出，未经人工或脚本重绘。", indent=True)
+        doc.paragraph("以下图纸均由电力系统仿真软件原生导出，未经人工或脚本重绘。", indent=True, keep_next=True)
         for d_idx, d in enumerate(drawings, 1):
             png_path = _prepare_native_drawing(Path(d["path"]), dest, d_idx, drawing_dpi)
             doc.image(png_path, caption=str(d.get("caption") or "原生导出潮流分布图"))

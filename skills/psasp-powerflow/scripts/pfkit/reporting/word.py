@@ -96,8 +96,13 @@ def _png_size(raw: bytes) -> tuple[int, int]:
 
 
 def _text_weight(text) -> float:
-    s = str(text or "")
-    return max(3.5, min(28.0, sum(1.85 if ord(ch) > 127 else 1.0 for ch in s)))
+    lines = str(text or "").split("\n")
+    best = 3.5
+    for line in lines:
+        w = sum(1.95 if ord(ch) > 127 else 1.0 for ch in line)
+        if w > best:
+            best = w
+    return min(28.0, best)
 
 
 def _column_pcts(header: list, rows: list[list], explicit: list[float] | None = None) -> list[int]:
@@ -112,12 +117,14 @@ def _column_pcts(header: list, rows: list[list], explicit: list[float] | None = 
         for idx in range(ncols):
             hw = _text_weight(header[idx])
             bw = max((_text_weight(r[idx]) for r in sample if idx < len(r)), default=hw)
-            weights.append(max(hw, bw * 0.92))
+            weights.append(max(hw * 1.05, bw * 0.96, 4.2))
     total = sum(weights) or 1.0
-    pcts = [max(300, int(round(5000.0 * w / total))) for w in weights]
+    min_pct = 380 if ncols <= 8 else 320
+    pcts = [max(min_pct, int(round(5000.0 * w / total))) for w in weights]
     diff = 5000 - sum(pcts)
     if pcts:
-        pcts[0] = max(300, pcts[0] + diff)
+        widest = max(range(ncols), key=lambda i: pcts[i])
+        pcts[widest] = max(min_pct, pcts[widest] + diff)
     return pcts
 
 
@@ -131,10 +138,12 @@ class Document:
         self._fig_no = 0
         self.paragraph(title, style="Title")
 
-    def paragraph(self, text, *, style=None, bold=False, center=False, indent=False):
+    def paragraph(self, text, *, style=None, bold=False, center=False, indent=False, keep_next=False):
         parts = []
         if style:
             parts.append(f'<w:pStyle w:val="{style}"/>')
+        if keep_next:
+            parts.append("<w:keepNext/>")
         if center:
             parts.append('<w:jc w:val="center"/>')
         if indent:
@@ -175,12 +184,29 @@ class Document:
 
         pcts = _column_pcts(header, rows, col_widths)
         grid = "".join(
-            f'<w:gridCol w:w="{max(400, int(round(_BODY_WIDTH_DXA * p / 5000.0)))}"/>'
+            f'<w:gridCol w:w="{max(420, int(round(_BODY_WIDTH_DXA * p / 5000.0)))}"/>'
             for p in pcts
         )
         col_aligns = align if (align and len(align) == len(header)) else ["center"] * len(header)
+        # Wide academic tables (>= 7 columns) use GB/T 7713 small-five (9pt) and tighter horizontal cell padding
+        # to eliminate awkward single-character wraps while keeping <= 6 column tables at five-point (10.5pt).
+        font_sz = 18 if len(header) >= 7 else 21
+        cell_mar = (
+            '<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="55" w:type="dxa"/>'
+            '<w:bottom w:w="50" w:type="dxa"/><w:right w:w="55" w:type="dxa"/></w:tblCellMar>'
+            if len(header) >= 7 else ""
+        )
+        keep_short_table = 1 <= len(rows) <= 10
 
-        def cell(text, col_idx: int, *, bold=False, header_rule=False):
+        def _text_runs(raw_text, rpr_xml: str) -> str:
+            parts = []
+            for k, seg in enumerate(str(raw_text).split("\n")):
+                if k:
+                    parts.append("<w:r><w:br/></w:r>")
+                parts.append(f'<w:r><w:rPr>{rpr_xml}</w:rPr><w:t xml:space="preserve">{escape(seg)}</w:t></w:r>')
+            return "".join(parts)
+
+        def cell(text, col_idx: int, *, bold=False, header_rule=False, keep_next=False):
             r_bold = "<w:b/>" if bold else ""
             font_east = "黑体" if bold else "宋体"
             jc = "center" if bold else col_aligns[col_idx]
@@ -188,25 +214,30 @@ class Document:
                 '<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>'
                 if header_rule else ""
             )
+            kn = "<w:keepNext/>" if keep_next else ""
             w_pct = pcts[col_idx] if col_idx < len(pcts) else 0
+            rpr = f"{_fonts(font_east, font_sz)}{r_bold}"
             return (
                 f'<w:tc><w:tcPr><w:tcW w:w="{w_pct}" w:type="pct"/>{tc_borders}<w:vAlign w:val="center"/></w:tcPr>'
-                f'<w:p><w:pPr><w:jc w:val="{jc}"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
-                f'<w:r><w:rPr>{_fonts(font_east, 21)}{r_bold}</w:rPr>'
-                f'<w:t xml:space="preserve">{escape(str(text))}</w:t></w:r></w:p></w:tc>'
+                f'<w:p><w:pPr><w:jc w:val="{jc}"/>{kn}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+                f'{_text_runs(text, rpr)}</w:p></w:tc>'
             )
 
         xml = [
             '<w:tbl><w:tblPr><w:tblStyle w:val="ThreeLine"/><w:tblW w:w="5000" w:type="pct"/>'
-            '<w:jc w:val="center"/><w:tblLayout w:type="autofit"/></w:tblPr>'
+            f'<w:jc w:val="center"/>{cell_mar}<w:tblLayout w:type="fixed"/></w:tblPr>'
             f'<w:tblGrid>{grid}</w:tblGrid>'
         ]
         # Header row: repeat across pages, prevent split, 0.75pt midrule underneath.
         xml.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>"
-                   + "".join(cell(h, idx, bold=True, header_rule=True) for idx, h in enumerate(header)) + "</w:tr>")
-        for row in rows:
+                   + "".join(cell(h, idx, bold=True, header_rule=True, keep_next=keep_short_table)
+                             for idx, h in enumerate(header)) + "</w:tr>")
+        last_idx = len(rows) - 1
+        for r_idx, row in enumerate(rows):
+            kn = keep_short_table and r_idx < last_idx
             xml.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>"
-                       + "".join(cell("" if (idx >= len(row) or row[idx] is None) else row[idx], idx)
+                       + "".join(cell("" if (idx >= len(row) or row[idx] is None) else row[idx],
+                                      idx, keep_next=(kn and idx == 0))
                                  for idx in range(len(header))) + "</w:tr>")
         xml.append("</w:tbl>")
         self.body.append("".join(xml))
@@ -218,7 +249,7 @@ class Document:
         else:
             self.body.append('<w:p><w:pPr><w:spacing w:before="0" w:after="80" w:line="120" w:lineRule="exact"/></w:pPr></w:p>')
 
-    def image(self, png_path: str | Path, *, caption: str | None = None, width_cm: float = 14.2):
+    def image(self, png_path: str | Path, *, caption: str | None = None, width_cm: float = 15.0):
         """Embed a verified native-exported PNG figure with centered five-point caption."""
         path = Path(png_path)
         check(path.is_file(), f"插图文件不存在：{path.name}")

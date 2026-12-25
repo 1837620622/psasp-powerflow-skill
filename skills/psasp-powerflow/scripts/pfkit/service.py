@@ -92,13 +92,15 @@ def checked_result(path):
 
 
 def ensure_native(src, profile, root):
-    info = protocol.detect(src)
-    check("lf-ac-input-prefix" in info["candidates"], "未匹配本机 LF 输入前缀，暂停执行")
+    allow_dc = bool(profile.get("allow_dc", False))
+    info = protocol.detect(src, {"allow_dc": True} if allow_dc else None)
+    check("lf-ac-input-prefix" in info["candidates"] or (allow_dc and "lf-acdc-input-prefix" in info["candidates"]),
+          "未匹配本机 LF 输入前缀，暂停执行")
     check(not info["probe"]["family_conflict"] and not any("冲突" in w for w in info["warnings"]),
           "程序版本或项目家族冲突，请先核对本机软件")
     # The parent project, unlike a copied Temp, may carry the only version evidence.
     if src != root and src.name.casefold() == "temp":
-        parent = protocol.detect(src.parent)
+        parent = protocol.detect(src.parent, {"allow_dc": True} if allow_dc else None)
         check(parent.get("lf_directory", "").casefold() == "temp" and
               parent.get("input_hash") == info["input_hash"] and
               not any("冲突" in w for w in parent["warnings"]),
@@ -546,7 +548,7 @@ class Service:
             check(path, f"{command} 需要工作区相对路径")
             req.src = self.resolve(path)
         if command in ("temp", "diagnose"):
-            check(set(opt) <= {"max_age_hours"}, "诊断仅接受 max_age_hours")
+            check(set(opt) <= {"max_age_hours", "allow_dc"}, "诊断仅接受 max_age_hours 和 allow_dc")
         if command in _READ_ONLY:
             return handler(req)
         if command in ("native", "import", "batch"):

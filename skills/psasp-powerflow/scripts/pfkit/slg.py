@@ -365,6 +365,27 @@ def inspect_slg(slg_path: str | Path, *, lf_folder: str | Path | None = None) ->
     return result
 
 
+_ELEM_RADIUS = {
+    "generator": 22.0,
+    "load": 20.0,
+    "transformer_2w": 24.0,
+    "transformer_3w": 36.0,
+    "pcap": 18.0,
+}
+
+
+def _element_boxes(doc: dict) -> list[tuple[str, tuple[float, float, float, float]]]:
+    """非母线元件本体的近似占位矩形，防止标注压住元件符号。"""
+    boxes = []
+    for el in doc["elements"]:
+        r = _ELEM_RADIUS.get(el["kind"])
+        if r is None:
+            continue
+        x, y = float(el["x"]), float(el["y"])
+        boxes.append((el["name"], (x - r, y - r, x + r, y + r)))
+    return boxes
+
+
 def _candidate_offsets(el: dict, lb: dict, font_pt: int) -> list[tuple[int, int]]:
     scale = max(font_pt, 8) / 10.0
     bw = len(lb["text"]) * (11.5 if any(ord(c) > 127 for c in lb["text"]) else 6.8) * scale
@@ -379,12 +400,15 @@ def _candidate_offsets(el: dict, lb: dict, font_pt: int) -> list[tuple[int, int]
         else:
             base += [(hw - bw - 8, -22), (hw + 10, 5), (hw - bw - 8, 22), (hw - bw - 8, -22), (hw - bw - 8, 40)]
     elif kind == "generator":
-        base += [(-bw // 2, -32), (-bw // 2, 26), (22, -6), (-bw - 22, -6), (-bw // 2, -48), (-bw // 2, 42)]
+        base += [(-bw // 2, -36), (-bw // 2, 34), (28, -6), (-bw - 28, -6),
+                 (-bw // 2, -56), (-bw // 2, 52), (28, -32), (-bw - 28, -32)]
     elif kind == "load":
-        ring = [(-bw // 2, 26), (18, 6), (-bw - 18, 6), (-bw // 2, -24), (-bw // 2, 44), (22, 28)]
+        ring = [(-bw // 2, 32), (26, 6), (-bw - 26, 6), (-bw // 2, -30),
+                (-bw // 2, 52), (28, 32), (-bw - 28, 32), (28, -24)]
         base += ring[idx % len(ring):] + ring[:idx % len(ring)]
     elif kind == "pcap":
-        ring = [(-bw // 2, 26), (-bw // 2, 44), (20, 6), (-bw - 20, 6), (20, 28), (-bw - 20, 28)]
+        ring = [(-bw // 2, 30), (-bw // 2, 50), (26, 6), (-bw - 26, 6),
+                (26, 30), (-bw - 26, 30), (26, -24), (-bw - 26, -24)]
         base += ring[idx % len(ring):] + ring[:idx % len(ring)]
     elif kind == "transformer_3w":
         # Stagger 10 winding/flow label slots across distinct quadrants and two rings.
@@ -455,14 +479,11 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
                 x2, y2 = pts[p + 1]
                 if x1 != x2 and y1 != y2:
                     if abs(x1 - x2) <= tol:
-                        mx = (x1 + x2) // 2
-                        pts[p] = (mx, y1)
-                        pts[p + 1] = (mx, y2)
+                        # 对齐母线侧第一端点，避免把连接端扯离母线
+                        pts[p + 1] = (x1, y2)
                         snapped += 1
                     elif abs(y1 - y2) <= tol:
-                        my = (y1 + y2) // 2
-                        pts[p] = (x1, my)
-                        pts[p + 1] = (x2, my)
+                        pts[p + 1] = (x2, y1)
                         snapped += 1
             w["pts"] = pts
         if snapped:
@@ -471,6 +492,7 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
     # 3. Conflict-free label placement (zero overlap, zero wire hit)
     if opts.get("reposition_labels", True):
         segs = _segments(doc)
+        elem_boxes = _element_boxes(doc)
         placed: list[tuple[float, float, float, float]] = []
         moved = 0
         active = _active_labels(doc)
@@ -479,9 +501,10 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
             cur_dx, cur_dy = lb["dx"], lb["dy"]
             def _penalty(box, dx, dy, base_dx=cur_dx, base_dy=cur_dy):
                 ov = sum(1 for pb in placed if _rect_overlap(box, pb, pad=1.0))
+                sym = sum(1 for _, eb in elem_boxes if _rect_overlap(box, eb, pad=1.0))
                 hit = sum(1 for _, p1, p2 in segs if _seg_hits_rect(p1, p2, box, pad=1.5))
                 dist = abs(dx - base_dx) + abs(dy - base_dy)
-                return (ov * 100 + hit * 20, dist)
+                return (ov * 100 + sym * 60 + hit * 20, dist)
 
             best = (cur_dx, cur_dy, cur_box)
             best_cost = _penalty(cur_box, cur_dx, cur_dy)
@@ -528,7 +551,7 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
     )
 
 
-def extract_bus_positions(source: Path | bytes, *, target_spacing: float = 280.0) -> dict:
+def extract_bus_positions(source: Path | bytes, *, target_spacing: float = 520.0) -> dict:
     """Read-only extraction of PSASP .slg bus geometry mapped to PowSyBl NAD fixed_positions."""
     check(type(target_spacing) in (int, float) and 60.0 <= float(target_spacing) <= 2000.0,
           "target_spacing 须在 60 至 2000 之间")
@@ -554,7 +577,7 @@ def extract_bus_positions(source: Path | bytes, *, target_spacing: float = 280.0
     ref_dist = nn_dists[len(nn_dists) // 2] if nn_dists else 100.0
     scale = max(0.25, min(8.0, float(target_spacing) / max(ref_dist, 1.0)))
 
-    positions = []
+    scaled: list[tuple[dict, float, float]] = []
     seen_ids: set[str] = set()
     for b in sorted(buses, key=lambda item: (item["num"], item["rid"])):
         vl_id = f"VL{b['num']}"
@@ -563,18 +586,31 @@ def extract_bus_positions(source: Path | bytes, *, target_spacing: float = 280.0
         seen_ids.add(vl_id)
         nx = round((float(b["x"]) - cx) * scale, 2)
         ny = round((float(b["y"]) - cy) * scale, 2)
+        scaled.append((b, nx, ny))
+
+    positions = []
+    for b, nx, ny in scaled:
+        # Place legend to the right by default, or below when another bus sits close on the right.
+        right_blocked = any(
+            ob is not b and 0.0 < (ox - nx) < 460.0 and abs(oy - ny) < 130.0
+            for ob, ox, oy in scaled
+        )
+        if right_blocked:
+            lsx, lsy, lcx, lcy = 45.0, 60.0, 45.0, 85.0
+        else:
+            lsx, lsy, lcx, lcy = 95.0, -40.0, 95.0, -15.0
         positions.append(dict(
-            id=vl_id,
+            id=f"VL{b['num']}",
             bus_no=int(b["num"]),
             name=str(b["name"]),
             raw_x=int(b["x"]),
             raw_y=int(b["y"]),
             x=nx,
             y=ny,
-            legend_shift_x=90.0,
-            legend_shift_y=-35.0,
-            legend_connection_shift_x=0.0,
-            legend_connection_shift_y=0.0,
+            legend_shift_x=lsx,
+            legend_shift_y=lsy,
+            legend_connection_shift_x=lcx,
+            legend_connection_shift_y=lcy,
         ))
     return dict(
         ok=True,

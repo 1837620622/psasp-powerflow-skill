@@ -10,7 +10,7 @@ from .desktop import GUIS, _target, _version
 
 TARGET = "7.4.1"
 ENGINES = ("WMLFRTMsg.exe", "Wmlfmsg.exe")
-SC_ENGINES = ("wmms.exe", "mscnew.exe")
+SC_ENGINES = ("mscnew.exe",)  # wmms.exe 是马达启动计算（MSCalc），不是短路核心
 
 
 def file_family(version):
@@ -76,6 +76,9 @@ def _configured(key):
             path = _target()
         elif key == "PSASP_SC_EXE":
             path = _local(key)
+            if path.is_file() and path.name.lower() == "wmms.exe":
+                return dict(status="misconfigured-motor-exe", **_metadata(path),
+                            detail="wmms.exe 为马达启动模块（MSCalc），PSASP 7.x 短路核心程序为 mscnew.exe")
             check(path.is_file() and path.name.lower() in {v.lower() for v in SC_ENGINES},
                   "不支持的短路计算程序文件")
             pinned = os.environ.get("PSASP_SC_SHA256")

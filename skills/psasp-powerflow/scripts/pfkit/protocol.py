@@ -123,9 +123,11 @@ def _age(options):
 def detect(folder, options=None):
     """Describe one project and at most one job. No execution or inferred units."""
     options = {} if options is None else options
-    check(isinstance(options, dict) and set(options) <= {"max_age_hours"},
-          "detect 仅支持 max_age_hours")
+    check(isinstance(options, dict) and set(options) <= {"max_age_hours", "allow_dc"},
+          "detect 仅支持 max_age_hours 和 allow_dc")
     age = _age(options)
+    allow_dc = options.get("allow_dc", False)
+    check(type(allow_dc) is bool, "allow_dc 须为布尔值")
     root = Path(folder)
     report = dict(ok=False, read_only=True, project_family="unknown", protocol="unknown",
                   candidates=[], probe=probe(), files={}, layout_fingerprint=None,
@@ -161,18 +163,19 @@ def detect(folder, options=None):
         report["files"] = evidence
         layout = report["layout"] = _layout(data)
         report["layout_fingerprint"] = fingerprint(layout)
-        state = native._diagnose(data, evidence, age)
+        state = native._diagnose(data, evidence, age, allow_dc=allow_dc)
         report.update(case=state["case"], input_hash=state["input_hash"])
         report["warnings"].extend(state["warnings"])
         report["issues"].extend(state["issues"])
         if state["ready_to_run"]:
-            report["candidates"].append("lf-ac-input-prefix")
+            report["candidates"].append("lf-acdc-input-prefix" if allow_dc else "lf-ac-input-prefix")
         if state["ok"]:
-            nodes, _, _ = native._parse_rows(data, state["case"])
+            nodes, _, _ = native._parse_rows(data, state["case"], allow_dc=allow_dc)
             native._source_rows(data, {str(n): dict(pg=None, qg=None, pd=None, qd=None)
                                        for n in nodes}, 1)
-            report["protocol"] = _PROTOCOL
-            report["candidates"].append(_PROTOCOL)
+            protocol_name = "lf-acdc-csv-candidate" if allow_dc else _PROTOCOL
+            report["protocol"] = protocol_name
+            report["candidates"].append(protocol_name)
             report["ok"] = True
     except (OSError, ValueError, IndexError, OverflowError) as exc:
         report["issues"].append("无法读取工程目录或文件" if isinstance(exc, OSError) else str(exc))

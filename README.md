@@ -10,7 +10,7 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**v2.8.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.0/psasp-powerflow-skill-v2.8.0.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.8.1 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.1/psasp-powerflow-skill-v2.8.1.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
@@ -18,7 +18,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 面向 PSASP 7.4.1 的普通交流潮流流程。本次在 Windows 的 PSASP 7 系列安装上完成两套作业求解、工程复开和软件直接导图验证，并用原生结果及导出文件验证解析、双工况校验和 PNG 转存。实测工程版本与文件版本见[实机核对记录](docs/compatibility.md#已完成的实机核对)。
 
-> **三大核心准则（v2.8.0 科研出版与工程级交付）**
+> **三大核心准则（v2.8.1 科研出版与工程级交付）**
 > 1. **零 AI 出图 · 100% 原生软件导图与 PSASP 视觉对齐**：彻底移除 `diagrams.py` 及全部自绘 SVG 逻辑并设静态防回退测试。支持两条零自绘路线：① **无头出图**——经 `xiidm` 将纯交流 `LF.L*` / `grid.json` 转为 IEC `XIIDM 1.17`（可提取 `.slg` 母线几何坐标写入 `nad_positions.json`），由工业级 **PowSyBl** 通过官方 `style="psasp"` 参数原生启用中文母线名、PSASP 7.4.1 原厂电压配色（500/220/110/35/10 kV）与固定坐标布局，自动逐读数/逐箭头校验并通过本机无头 Edge/Chrome 无损转存 300/600 DPI 白底 PNG；② **PSASP 界面导图**——从 `PSASP.exe` / `curve.exe` / `PSASPGEO.exe` 导出 `EMF`/`BMP`/`PNG`/`DXF`，`EMF` 经 Windows GDI+ 无损渲染为 150/300/600 DPI 白底 PNG（非白像素守恒与防切边校验）。
 > 2. **原生 `.slg` 单线图美学排版与多专业实机适配**：支持 `psasp70-1.0.6` 全字节无损往返、0–100 美观体检评分、轻微斜线正交拉直、全槽位标注避让、元件级 Qt4 `QFont` 字号升级与母线坐标提取（拓扑连接集合 100% 守恒）；支持 PSASP 7.4.1 交直流潮流（`allow_dc=true` 解析 `LF.L4`/`LF.NL4`/`LF.NP4`）、短路核心模块纠偏（`mscnew.exe` 为真短路核心、`wmms.exe` 为马达启动）、13 列 `STANA.DAT` + `STCRIT.RES` 暂稳曲线指标与 `SST.EG1` 小干扰频段阻尼分析。
 > 3. **去 AI 味全栈学术报告 · 零 Python 泄露交付 · 一键清理**：同步输出国标 GB/T 7713 五号三线表 Word（宋体/黑体 + Times New Roman、智能列宽、首行缩进、表注、页眉页码与真图 PNG 嵌入）、带公式 Excel 与 IEEE/SCI 可直接复制的 LaTeX `booktabs` 三线表（`.tex`），内置双工况对比、调压/无功补偿前后对比与 N-1 静态安全越限矩阵；过程脚本收口至 `_psasp_tmp/<用途>/`，交付前经 `packagedelivery` 拦截 `.py`/缓存/日志/隐私路径并独立解压复验，收尾由 `cleanup` 一键清空临时残余。
@@ -26,7 +26,7 @@ Windows · Linux　/　CLI · MCP · Python API
 ## 把这段发给电脑上的 Codex 或 Claude Code
 
 ```text
-按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.0/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
+按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.1/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
 ```
 
 | 目前怎么使用 | 安装 | 以后怎么更新 |
@@ -68,7 +68,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.0/psasp-powerflow-skill-v2.8.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.1/psasp-powerflow-skill-v2.8.1.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.1/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 
@@ -265,6 +265,14 @@ if ($LASTEXITCODE -ne 0) { throw '未获得本次计算许可' }
 - [操作顺序](skills/psasp-powerflow/SKILL.md) · [原生潮流和批量工况](skills/psasp-powerflow/references/native.md) · [菜单和按钮](skills/psasp-powerflow/references/navigation.md) · [截图和画布](skills/psasp-powerflow/references/desktop.md)
 - [暂态与小干扰](skills/psasp-powerflow/references/dynamics.md) · [MATPOWER、OpenDSS、PowSyBl](skills/psasp-powerflow/references/bridges.md) · [参考项目与贡献说明](CONTRIBUTORS.md)
 
-## 作者及使用条件
+## 商业授权与法律条款
 
-作者 [传康Kk](https://github.com/1837620622)。本项目原创部分为公开可见的专有代码，非开源，仅供参考。**个人学习、安装、使用或修改均需事先取得作者书面授权。禁止商用，未经许可禁止爬虫抓取、批量采集、训练和再发布。** 需要授权请联系作者。公开仓库不能技术性阻止他人读取。具体范围和例外见 [LICENSE](LICENSE) 及[第三方声明](THIRD_PARTY_NOTICES.md)。
+作者 [传康Kk](https://github.com/1837620622)（Copyright © 2026，保留所有权利）。本项目原创部分为**公开展示源码的专有商业软件，非开源**。代码可见仅用于查阅与评估，不构成安装、运行、复制、修改、分发或商用的默示许可。
+
+- **书面分级授权**：个人非商业/学术研究授权、商业单席位/团队内部授权、商业集成/OEM/机构培训授权，均须事先取得作者签发的书面授权函（含主体、等级、席位、期限、版本与授权编号）。平台内 Fork 不构成运行、修改、二次分发或商业使用许可。
+- **严禁行为**：未经书面授权，严禁付费代做、有偿咨询、商业培训、转售分许可、去除署名、换名二发/上架第三方市场、爬虫批量抓取及用于语料库或 AI 大模型训练/微调/蒸馏，亦禁止绕过本软件安全门禁或第三方软件许可限制。
+- **商业交付隔离**：经授权对外交付时，仅交付独立电网模型、真实软件原生真图与计算分析报告，严禁向终端客户交付本软件 Python 源码、内部脚本、缓存日志或授权凭证。
+- **第三方自备与安全红线**：本软件不含 PSASP 等任何厂商软件、加密狗或商业数据，与各厂商无官方隶属关系；按“现状（AS IS）”提供，输出严禁未经注册电气工程师或具备资质人员独立复核直接用于实际电网调度、继电保护实装整定或其他安全关键决策。
+- **法律适用与追责**：适用中华人民共和国法律，争议由作者所在地有管辖权的人民法院管辖；侵权或超范围使用将自动终止授权并保留公证取证、平台投诉下架及诉讼追偿权利。
+
+完整正式条款与申请模板见 [LICENSE](LICENSE)、[商业授权说明](docs/commercial-license.md) 及 [第三方声明](THIRD_PARTY_NOTICES.md)。

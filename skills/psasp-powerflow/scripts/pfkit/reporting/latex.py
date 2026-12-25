@@ -17,14 +17,21 @@ _TEX_MAP = {
     "}": r"\}",
     "~": r"\textasciitilde{}",
     "^": r"\textasciicircum{}",
+    "°": r"$^{\circ}$",
+    "Δ": r"$\Delta$",
+    "±": r"$\pm$",
+    "∠": r"$\angle$",
+    "—": r"---",
+    "–": r"--",
+    "−": r"$-$",
 }
 
 
 def escape_tex(value) -> str:
-    """Escape LaTeX special characters without altering numeric precision."""
+    """Escape LaTeX special characters and common scientific Unicode glyphs cleanly."""
     if value is None:
         return "---"
-    text = str(value)
+    text = " ".join(part.strip() for part in str(value).splitlines() if part.strip())
     return "".join(_TEX_MAP.get(ch, ch) for ch in text)
 
 
