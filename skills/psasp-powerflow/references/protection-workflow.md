@@ -7,7 +7,7 @@
 - 独立计算来源为 `theory-python`、`setting-python`，与 PSASP 原生结果分开保存。原生短路只经 `scnative` 留存原始文件，数值必须由 `scimport` 按明确映射导入，再用 `sccompare` 对比，偏差只作解释。
 - `scnative` 先设置 `PSASP_SC_EXE`，再由操作者本人在独立终端按[单次确认](consent.md)运行 `approve.py`。程序名和报表格式未在 7.4.1 实机核对，不要猜测字段。
 - 整定系数、灵敏度判据仅在允许范围内通过 `coefficients`、`criteria` 覆盖，交付文件逐项注明来源。灵敏度不足时先按规则修正并记录前后定值，仍不满足时保留不通过结论，不要为了通过而放宽判据。
-- `setting` 生成继电保护整定计算.xlsx（含公式）、保护定值单.xlsx、灵敏度及配合校验.xlsx、整定计算书.docx、定值编制说明.docx、计算复核报告.docx、短路电流计算表.xlsx、电网原始参数表.xlsx、保护配合曲线和保护配置图。CLI 退出码 2 表示有校验未通过，文件仍已生成。
+- `setting` 生成继电保护整定计算.xlsx（含公式）、保护定值单.xlsx、灵敏度及配合校验.xlsx、整定计算书.docx（学术三线表）、定值编制说明.docx、计算复核报告.docx、短路电流计算表.xlsx、电网原始参数表.xlsx。不生成程序自绘示意图，所有接线图、分布图与曲线图一律由真实软件（PSASP / `curve.exe` / 显式选用的 PowSyBl）原生导出。CLI 退出码 2 表示有校验未通过，文件仍已生成。
 - `model` 的 `write_cards` 只生成候选 LF/ST 卡片，列出未核对的字段，导入原软件前要在现场复核，导入后重新打开计算。
 - 先核对 `invariant_ok` 和 `invariant_checks`，再看 `failed`、`findings`、`skipped_stages` 和 `operating_ok`。另读 `remote_checks` 的越区与 `trip_checks` 的误切，核对起动、发令、实际开断三个时刻。遇到拆环、只选部分保护、未覆盖最大或最小方式、恰好达到下限，分别说明。原始反例与正例分开保存，不把不同接线的定值移植到原网。
 - `not_applicable` 和 `not_applicable_count` 单列，不补零也不计作通过。双端 `reclose_status=UNVERIFIED` 只表示有条件推演。未取到检同期或检无压证据时，不得宣称合闸成功。

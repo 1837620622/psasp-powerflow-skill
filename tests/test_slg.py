@@ -9,8 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/psasp-power
 from pfkit import slg
 
 
-def _put_label(rec: bytearray, start: int, index: int, text: str, x: int, y: int, dx: int, dy: int):
+def _put_label(rec: bytearray, start: int, index: int, text: str, x: int, y: int, dx: int, dy: int,
+               *, font_name: str = "宋体", font_pt: int = 9, font_weight: int = 50):
     a = start + index * 222
+    fn_raw = font_name.encode("gb18030")[:63]
+    rec[a - 91:a - 91 + len(fn_raw)] = fn_raw
+    struct.pack_into("<ii", rec, a - 27, font_pt, font_weight)
     raw = text.encode("gb18030")[:63]
     rec[a:a + len(raw)] = raw
     struct.pack_into("<ii", rec, a + 78, dx, dy)
@@ -49,12 +53,14 @@ def _synthetic_slg() -> bytes:
     _put_label(gen, 157, 0, "Gen_1", 120, 120, -20, -20)
     _put_label(gen, 157, 1, "1.00+j0.00", 120, 120, -20, -20)
 
-    # Line 1 (1294B)
+    # Line 1 (1294B) including J-end flow (index 3) and loss (index 4) colliding deliberately
     line = bytearray(1294)
     line[0] = 4
     struct.pack_into("<5i", line, 28, 301, 1, 4, 400, 200)
     _put_label(line, 157, 0, "AC_1", 400, 200, -10, 0)
     _put_label(line, 157, 2, "0.01+j0.04", 400, 200, -10, 2)
+    _put_label(line, 157, 3, "0.52-j0.07", 400, 200, -10, 2)
+    _put_label(line, 157, 4, "0.00-j0.04", 400, 200, -10, 2)
 
     # Wire 1: slightly slanted (2px off) between Bus1 and Line1
     w1 = bytearray(100)
@@ -99,3 +105,18 @@ class SLGTests(unittest.TestCase):
                 slg.beautify_slg(src, src)
             after_info = slg.inspect_slg(dst)
             self.assertEqual(after_info["font"]["size"], 12)
+            # Verify every editable element label's Qt4 QFont size upgraded to 12pt
+            parsed_after = slg.parse_slg(dst.read_bytes())
+            label_fonts = [
+                lb["font_size"]
+                for el in parsed_after["elements"]
+                for lb in el["labels"]
+                if lb["font_editable"]
+            ]
+            self.assertTrue(label_fonts)
+            self.assertTrue(all(pt == 12 for pt in label_fonts), label_fonts)
+            # Verify line J-end flow (index 3) and loss (index 4) were repositioned cleanly
+            line_after = next(el for el in parsed_after["elements"] if el["kind"] == "acline")
+            self.assertEqual(line_after["labels"][3]["text"], "0.52-j0.07")
+            self.assertEqual(line_after["labels"][4]["text"], "0.00-j0.04")
+            self.assertEqual(res["after"]["label_overlaps"], 0)

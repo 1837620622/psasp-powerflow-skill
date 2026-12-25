@@ -1,5 +1,24 @@
 # 版本记录
 
+## 2.6.1
+
+### 零 AI 出图强化、原生预览防切边与模块补全
+
+- **全面重写 `README.md` 并彻底清零旧文档残留**：醒目置顶“严禁 AI / Python 自绘电网图；全部正式图与预览图 100% 由真实软件模块原生导出”准则；清理 `README.md`、`docs/release.md`、`references/protection-workflow.md`、`references/protection.md` 中的旧自绘图描述与误写命令名 `package_delivery`；在 `references/api.md` 补齐 `slg`、`balance`、`report`、`packagedelivery`、`cleanup` 与 `render_emf_to_png` 示例。
+- **GDI+ 原生 `EMF` 预览防切边与双工况升级**：`render_emf_to_png` 新增 `rclBounds` vs `rclFrame` 换算核验，防止静默切边并返回 `warnings`；`_flow_pixels` 新增 `.emf` 渲染像素查重（Windows）；双工况 `collect` 扩展支持 `.png`（与 `PSASP.exe` 导出过滤器一致）。
+- **模块盘点补全**：`discovery.py` 新增 `WMCURVE.EXE`、`GraphCfg.exe`、`View3D.exe`、`opf_report.exe` 4 个官方模块（共盘点 17 个）。
+
+### `.slg` 元件级 Qt4 `QFont` 字号同步升级与全槽位避让
+
+- 深度解码全部 7 类元件标注块 `a - 91 .. a - 19` 处的真实 Qt4 `QFont` 字段（字体名、字号 `pt`、字重 `weight`），`beautify_slg(..., font_size=12)` 现可同步升级头部默认字号与全部可编辑元件标注字号。
+- 取消 `_active_labels` 对线路/变压器/负荷/电容的硬编码槽位过滤，补全线路 J 端潮流、损耗与三绕组变全部 10 槽无冲突象限避让；`small_font` 体检同时覆盖元件标注字号分布。
+
+### 学术潮流报告精准修复与交付复验加固
+
+- 修复 `powerflow_report.py` 兼容 `native.read_result()` 自动按 `base_kv * vm` 兜底计算 `kv`；严格过滤三绕组虚拟星点不计入真实母线数与电压合格率；计入 `shunts` 并联支路有功/无功损耗参与闭合核算。
+- 修复 `_default_voltage_band` 实现真实 GB/T 12325-2008 分压等级限值（35 kV 及以上 ±5%、20 kV 及以下三相 ±7%、0.22 kV 单相 −10%～+7%，支持 `v_limits` 覆盖）；规范多工况 Word 章节编号（`4.1`、`4.2`）并扩展 Excel `功率平衡汇总` 动态公式列。
+- `workspace_mgr.py` 的 `_verify_extracted` 新增工程内 `LF.L1`+`LF.LP1` 潮流卡片收敛与无全零复验；重名冲突提示列出具体文件名；`cleanup_workspace` 增加 Windows 只读文件自动解锁清理容错。
+
 ## 2.6.0
 
 ### 彻底移除 AI / Python 自绘示意图（100% 真实软件原生导图）
@@ -28,7 +47,7 @@
 ### 临时目录收口、零 Python 泄露洁净交付与 MCP 协议升级
 
 - 新增 `pfkit/workspace_mgr.py`：过程脚本统一收口至 `_psasp_tmp/<用途>/`；`package_delivery` 采用严格白名单 + 零泄露黑名单拦截 `.py`/`.pyc`/`__pycache__`/`runs/`/`_psasp_tmp`/`临时文件`/`scratch-*`/`.log`/`support.zip`/本机隐私路径，打包后自动在独立临时目录解压复验 CRC、SHA-256、工程/SLG/图纸完整性；`cleanup_workspace` 安全清理残余临时目录并保护原工程与交付成品。
-- 新增 5 个 CLI 与 MCP 命令（`slg`/`psasp_slg`、`balance`/`psasp_balance`、`report`/`psasp_report`、`package_delivery`/`psasp_package_delivery`、`cleanup`/`psasp_cleanup`），MCP 工具组新增 `deliver`（CLI 共 43 条，MCP 非 UI 共 42 项）；修复 `install.py` 兼容带 `-B` 启动参数的 MCP 注册识别。
+- 新增 5 个 CLI 与 MCP 命令（`slg`/`psasp_slg`、`balance`/`psasp_balance`、`report`/`psasp_report`、`packagedelivery`/`psasp_package_delivery`、`cleanup`/`psasp_cleanup`），MCP 工具组新增 `deliver`（CLI 共 43 条，MCP 非 UI 共 42 项）；修复 `install.py` 兼容带 `-B` 启动参数的 MCP 注册识别。
 - 完成本机真实 PSASP7 全链路冒烟测试（发现、诊断、原生潮流求解、功率平衡与学术报告、WinError 740 权限保护、Qt4 MSAA 菜单枚举、SLG 美化、零泄露拦截打包、一键清理、离线 MYD 数据库只读检查）。
 
 ## 2.5.1

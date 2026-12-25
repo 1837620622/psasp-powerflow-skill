@@ -10,18 +10,23 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**v2.6.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.0/psasp-powerflow-skill-v2.6.0.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.6.1 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.1/psasp-powerflow-skill-v2.6.1.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
-在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。v2.6 起**彻底移除全部 AI/Python 自绘示意图**（正式图纸 100% 由真实软件导出，首选 `EMF` 矢量图 + 300/600 DPI 高清无损转存 PNG），新增原生 `.slg` 单线图解析与智能美学排版、Qt4 MSAA 菜单探测、学术**三线表** Word 潮流/整定报告、功率平衡与国标电压合格率核算、零 Python 泄露洁净交付打包与一键清理。日常优先用 CLI，43 条 CLI 命令按次执行。显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
+在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。**严禁使用任何 AI 或 Python 自绘电网图与示意图**：所有正式图与预览图 100% 由真实电力仿真软件模块原生导出（PSASP 7.4.1 首选 `EMF` 矢量图，支持 `BMP` / `PNG` / `DXF`；预览图可经原生 `EMF` 无损转存白底高清 PNG 或由显式选用的 PowSyBl 原生绘图模块导出，与原软件预览效果一致）。日常优先用 CLI，43 条 CLI 命令按次执行。显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
 
 面向 PSASP 7.4.1 的普通交流潮流流程。本次在 Windows 的 PSASP 7 系列安装上完成两套作业求解、工程复开和软件直接导图验证，并用原生结果及导出文件验证解析、双工况校验和 PNG 转存。实测工程版本与文件版本见[实机核对记录](docs/compatibility.md#已完成的实机核对)。
+
+> **三大核心准则（v2.6.1 科研与工程级交付）**
+> 1. **零 AI 出图 · 100% 原生软件导图与一致预览**：彻底移除 `diagrams.py` 及全部自绘 SVG 逻辑并设静态防回退测试。电气接线图、地理接线图、潮流/短路分布图及曲线图一律从 `PSASP.exe`（`EMF`/`BMP`/`PNG`/`DXF`）、`curve.exe`（`EMF`/`BMP`/`Word`/`Excel`）、`PSASPGEO.exe`（`EMF`/`DXF`）或用户显式选用的 PowSyBl（`pypowsybl`）原生绘图模块导出。`EMF` 矢量图经 Windows GDI+ 无损渲染为 150/300/600 DPI 白底 PNG 预览图（非白像素守恒校验、精确 `pHYs` DPI、零重绘、边界防切边告警，预览效果与原软件一致）。
+> 2. **原生 `.slg` 单线图美学排版与拓扑 100% 守恒**：支持 `psasp70-1.0.6` 全字节无损往返、0–100 美观体检评分、轻微斜线正交拉直、全标注槽位（含线路 J 端潮流/损耗与三绕组变全部 10 槽）无冲突避让，以及头部默认字号与全部元件级 Qt4 `QFont` 字号同步升级（如 `9 pt → 11–12 pt`）。仅写出新副本，强断言拓扑连接集合 100% 不变；优化后回原软件打开直接导出高清真图。
+> 3. **学术三线表报告 · 零 Python 泄露交付 · 一键清理**：Word 文档遵循国标 GB/T 7713 学术三线表（顶底 `1.5 pt`、表头下 `0.75 pt`、零竖线、跨页重复表头、自动表题/图题、真图 PNG 嵌入与页脚页码）；功率平衡按三绕组虚拟星点过滤与并联支路损耗闭合核算，电压质量按 GB/T 12325-2008 分压等级考核（35 kV 及以上 ±5%、20 kV 及以下三相 ±7%、0.22 kV 单相 −10%～+7%）；过程脚本收口至 `_psasp_tmp/<用途>/`，交付前经 `packagedelivery` 拦截 `.py`/缓存/日志/隐私路径并独立解压复验（含工程、DB、SLG、潮流卡片与真图），收尾由 `cleanup` 一键清空临时残余。
 
 ## 把这段发给电脑上的 Codex 或 Claude Code
 
 ```text
-按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.6.0/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
+按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.6.1/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
 ```
 
 | 目前怎么使用 | 安装 | 以后怎么更新 |
@@ -40,7 +45,7 @@ Windows · Linux　/　CLI · MCP · Python API
 | 导出全是零，先查一下，别重算 | 定位作业，检查近期结果、迭代与全零信号，提示留存现场和核对所需的导出列 |
 | 用这份工程做线路 N-1，再导出潮流分布图 | 列出工况计划，核对输入后再运行。完成后按图种从原软件收图 |
 | 这台电脑上的 PSASP 是什么版本 | 检查本机程序和版本线索，冲突时列出候选路径 |
-| 按参数表做 110kV 线路保护整定，出定值单和计算书 | 检查模型，算各运行方式短路电流，整定电流、零序、距离、变压器保护和重合闸，校验灵敏度与配合，生成 Excel、Word 和配合曲线 |
+| 按参数表做 110kV 线路保护整定，出定值单和计算书 | 检查模型，算各运行方式短路电流，整定电流、零序、距离、变压器保护和重合闸，校验灵敏度与配合，生成学术三线表计算书、定值单与带公式 Excel；图形与曲线一律由真实软件原生导出 |
 | 算短路电流并和 PSASP 原生结果对比 | 独立计算四种故障，原生结果按映射导入后逐项对比，两侧分开保存 |
 
 助手先用 CLI 的 `route --request -` 从标准输入读取任务原话，路径单独传入，不把原话拼进命令。已有 MCP 会话也可用 `psasp_route`。识别任务时不执行求解，缺少软件或作业信息时只补齐所需信息。原工程只读，真实计算需要在本机确认当次输入。详见[命令与接口](skills/psasp-powerflow/references/api.md)。
@@ -63,7 +68,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.0/psasp-powerflow-skill-v2.6.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.1/psasp-powerflow-skill-v2.6.1.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.1/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 
@@ -81,7 +86,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 工作目录和自动清理
 
-临时检查优先通过标准输入执行。需要保留的辅助脚本统一放到工作区的“临时文件”中。已有脚本可按文件名分组归档，默认保留原件。详见[脚本整理与校验](skills/psasp-powerflow/references/cleanup.md#辅助脚本)。
+临时检查优先通过标准输入执行。新建过程辅助脚本统一收口至工作区的 `_psasp_tmp/<用途>/`（旧版“临时文件”目录亦兼容安全清理）。客户交付前使用 `packagedelivery` 执行白名单打包与零 Python/缓存/日志/隐私强拦截，并自动解压复验工程、DB、SLG、潮流卡片与原生真图；收尾运行 `cleanup` 一键清空临时残余。详见[托管临时目录与清理规则](skills/psasp-powerflow/references/cleanup.md)。
 
 工作目录以用途开头，不加日期，也不用数字给目录排序。每次运行生成独立短标识，按返回的 `run` 找结果，按 `manifest.json` 里的 `utc` 查时间。旧目录可以按原路径核验，无需重命名。
 
@@ -133,13 +138,13 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 | 取图和选菜单 | `desktop`、`capture`、`menu`、`invoke`、`observe`、`act`、`export`、`collect` | 真实窗口 PNG、画布裁切或软件另存文件 |
 | 已有动态结果和离线表 | `dynamics`、`database` | 暂态通道、小干扰模式、可识别的基础表 |
 | 其他软件与交付校验 | `bridge`、`verify` | 独立引擎的原生结果、清单校验 |
-| 电网建模与候选卡片 | `model` | 模型检查、电网原始参数表、保护配置图、候选 LF/ST 卡片 |
-| 短路计算与原生对比 | `shortcircuit`、`scnative`、`scimport`、`sccompare` | 短路电流计算表、分布图、原生原始文件、导入结果、误差对比 |
-| 继电保护整定与校验 | `setting` | 整定计算表（含公式）、定值单、校验表、整定计算书、定值编制说明、复核报告、配合曲线 |
+| 电网建模与候选卡片 | `model` | 模型检查、电网原始参数表、原生导图清单、候选 LF/ST 卡片 |
+| 短路计算与原生对比 | `shortcircuit`、`scnative`、`scimport`、`sccompare` | 短路电流计算表、原生导图清单、原生原始文件、导入结果、误差对比 |
+| 继电保护整定与校验 | `setting` | 整定计算表（含公式）、定值单、校验表、学术三线表整定计算书、定值编制说明、复核报告 |
 | 保护动作仿真 | `simulate` | 动作时序、切除时间、选择性判断 |
-| 单线图解析与美化排版 | `slg` | 拓扑校验、0–100 美观体检评分、正交拉直与无冲突标注原生 `.slg` 副本 |
-| 功率平衡与学术报告 | `balance`、`report` | 全网功率平衡误差、GB/T 12325 电压合格率、学术三线表 Word 与 Excel 汇总表 |
-| 洁净交付打包与清理 | `packagedelivery`、`cleanup` | 拦截 Python/缓存/日志/隐私路径的交付 ZIP（含解压复验）与临时目录清理 |
+| 单线图解析与美化排版 | `slg` | 拓扑校验、0–100 美观体检评分、元件级字号同步放大、正交拉直与全槽位无冲突标注原生 `.slg` 副本 |
+| 功率平衡与学术报告 | `balance`、`report` | 全网功率平衡误差（含并联支路）、GB/T 12325-2008 分压电压合格率、学术三线表 Word 与带公式 Excel 汇总表 |
+| 洁净交付打包与清理 | `packagedelivery`、`cleanup` | 拦截 Python/缓存/日志/隐私路径的交付 ZIP（含工程/SLG/潮流卡片/真图解压复验）与临时目录清理 |
 
 参数表格式、整定系数、校验规则、交付文件和原生短路对比流程见[建模、短路与整定](skills/psasp-powerflow/references/protection.md)。独立计算与 PSASP 原生结果分开保存，原生短路程序的接口仍需 7.4.1 现场验收。
 
@@ -164,7 +169,7 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 
 [四套参数与逐项对照](docs/paired-studies.md) · [逐项查看故障点、计算式和未核实条件](docs/relay-audit.md) · [核对运行目录与实机结果](docs/verification.md)
 
-打开灵敏度及配合校验.xlsx 的异常定位页，按原记录序号追溯。方向复核页中的候选值不替换定值。保护配置图保留安装侧，配合曲线按分支给出距离、时限和运行方式。独立计算图与软件原生图分开交付。
+打开灵敏度及配合校验.xlsx 的异常定位页，按原记录序号追溯。方向复核页中的候选值不替换定值。严禁程序自绘示意图；接线图、潮流/短路分布图及保护曲线一律由 PSASP / `curve.exe` / 显式选用的 PowSyBl 等真实软件原生导出，预览效果与原软件画面完全一致。
 
 ### 短路结果怎样算核对通过
 

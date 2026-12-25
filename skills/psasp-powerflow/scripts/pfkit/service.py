@@ -200,8 +200,8 @@ def _collect(req):
           "双工况收图需要两个独立的原图保存路径")
     paths = [Path(name.replace("\\", "/")) for name in names]
     check({path.stem for path in paths} == deliver.FLOW_PAIR_STEMS
-          and all(path.suffix.lower() in (".bmp", ".emf") for path in paths),
-          "双工况保存名应为最大负荷潮流分布图、最小负荷潮流分布图，格式 BMP 或 EMF")
+          and all(path.suffix.lower() in (".bmp", ".emf", ".png") for path in paths),
+          "双工况保存名应为最大负荷潮流分布图、最小负荷潮流分布图，格式 EMF、BMP 或 PNG（科研论文首选 EMF）")
     receipt = deliver.collect(req.service.root, req.dest, collect_options)
     return flowpair.recheck_pair(req.service.root, maximum, minimum, cases, receipt)
 

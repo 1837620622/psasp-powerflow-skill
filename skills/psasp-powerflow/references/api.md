@@ -148,3 +148,43 @@ print(result["run"], result["ok"], result["files"])
 ```
 
 `setting` 返回的 `settings`、`checks`、`coordination` 被截断时，用 `psasp_read_page` 按 `run` 和表名分页读取。参数格式和规则见[建模、短路与整定](protection.md)。
+
+## 单线图美学、功率平衡、学术报告与洁净交付
+
+v2.6.1 提供以下 5 条 CLI 命令（MCP 对应 `deliver` 工具组及 `psasp_slg`）：
+
+```python
+# 1. 原生 .slg 单线图解析与美观排版（仅写新副本，拓扑 100% 守恒，头部与元件级字号同步升级）
+slg_audit = svc.call("slg", "Job/SLG_1.slg", options={"mode": "inspect", "lf_folder": "Job/Temp"})
+slg_pretty = svc.call("slg", "Job/SLG_1.slg", options={
+    "mode": "beautify", "output": "Job/SLG_1_pretty.slg",
+    "font_size": 12, "orthogonalize": True, "reposition_labels": True,
+})
+
+# 2. 全网功率平衡误差（含并联支路与虚拟星点过滤）与 GB/T 12325-2008 分压电压合格率核算
+bal = svc.call("balance", "runs/NATIVE_RUN", options={"load_limit_pct": 80.0})
+
+# 3. 学术三线表 Word（嵌入经核验的真实软件导出 PNG）与带公式 Excel 报告
+rep = svc.call("report", options={
+    "title": "110 kV 电网双工况潮流计算分析报告",
+    "cases": [
+        {"label": "最大负荷", "run": "runs/MAX_RUN"},
+        {"label": "最小负荷", "run": "runs/MIN_RUN"},
+    ],
+    "drawings": [{"path": "最大负荷潮流分布图.png", "caption": "PSASP 原生导图（300 DPI）"}],
+})
+
+# 4. 白名单洁净交付打包（零 Python/缓存/日志/隐私强拦截 + 独立解压复验工程/DB/SLG/潮流卡片/真图）
+pkg = svc.call("packagedelivery", options={
+    "project_dir": "Job_Clean",
+    "drawings": ["最大负荷潮流分布图.emf", "最大负荷潮流分布图.png"],
+    "reports": ["runs/REPORT_RUN/潮流计算分析报告.docx", "runs/REPORT_RUN/潮流计算汇总表.xlsx"],
+    "archive_name": "交付成果包.zip",
+})
+
+# 5. 安全清理托管临时目录（先预览再执行，绝不触碰原工程/Temp/交付 ZIP）
+preview = svc.call("cleanup", options={"dry_run": True})
+done = svc.call("cleanup", options={"dry_run": False})
+```
+
+原生 `EMF` 矢量图需要高清预览 PNG 时，调用 `pfkit.deliver.render_emf_to_png(emf_bytes, dpi=300, trim_margin_px=24)`（Windows GDI+ 无损渲染、纯白背景、非白像素守恒、边界防切边告警，严禁任何重绘）。

@@ -27,9 +27,13 @@ _MODULES = {
     "WMOPF70.exe": "opf",
     "WmRelay.exe": "relay",
     "curve.exe": "curve_viewer",
+    "WMCURVE.EXE": "curve_viewer_legacy",
     "PSASPGEO.exe": "geographic_diagram",
+    "GraphCfg.exe": "graph_config",
+    "View3D.exe": "view_3d",
     "lf_report.exe": "powerflow_report",
     "sc_report.exe": "short_circuit_report",
+    "opf_report.exe": "opf_report",
 }
 _BINS = ("bin", ".program", "program")
 _LIMIT = 128

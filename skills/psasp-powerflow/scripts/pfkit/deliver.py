@@ -138,10 +138,16 @@ def _verify_raster(blob, ext):
 
 
 def _flow_pixels(blob, ext):
-    """核对两工况位图的实际像素，避开 BMP 文件头或 PNG 元数据差异。"""
+    """核对两工况位图或原生 EMF 的实际像素，避开文件头或元数据差异。"""
     from io import BytesIO
+    import sys
     from PIL import Image
 
+    if ext == ".emf":
+        if sys.platform != "win32":
+            return None
+        blob, _ = render_emf_to_png(blob, dpi=150, trim_margin_px=0)
+        ext = ".png"
     fmt = {".bmp": "BMP", ".png": "PNG"}.get(ext)
     if not fmt:
         return None
@@ -172,14 +178,26 @@ def render_emf_to_png(emf_bytes: bytes, *, dpi: int = 300, trim_margin_px: int =
     check(type(trim_margin_px) is int and 0 <= trim_margin_px <= 200, "trim_margin_px 须为 0 至 200 的整数")
     _check_content(".emf", emf_bytes)
 
-    # Read rclFrame (0.01 mm units) from ENHMETAHEADER to determine physical size.
+    # Read rclBounds, rclFrame (0.01 mm), szlDevice and szlMillimeters from ENHMETAHEADER.
+    bl, bt, br, bb = struct.unpack_from("<4i", emf_bytes, 8)
     fl, ft, fr, fb = struct.unpack_from("<4i", emf_bytes, 24)
+    dev_cx, dev_cy = struct.unpack_from("<2i", emf_bytes, 72)
+    mm_cx, mm_cy = struct.unpack_from("<2i", emf_bytes, 80)
     w_mm = (fr - fl) / 100.0
     h_mm = (fb - ft) / 100.0
+    warnings_list: list[str] = []
     if w_mm <= 0 or h_mm <= 0:
-        bl, bt, br, bb = struct.unpack_from("<4i", emf_bytes, 8)
         w_mm = max(10.0, (br - bl) * 25.4 / 96.0)
         h_mm = max(10.0, (bb - bt) * 25.4 / 96.0)
+    elif dev_cx > 0 and dev_cy > 0 and mm_cx > 0 and mm_cy > 0:
+        frame_px_w = w_mm * dev_cx / mm_cx
+        frame_px_h = h_mm * dev_cy / mm_cy
+        # Compare content span (br - bl, bb - bt) against rclFrame span rather than absolute
+        # right/bottom coordinates, since GDI auto-frames start at a non-zero left/top offset.
+        tol_w = max(4.0, frame_px_w * 0.02)
+        tol_h = max(4.0, frame_px_h * 0.02)
+        if (br - bl) > frame_px_w + tol_w or (bb - bt) > frame_px_h + tol_h:
+            warnings_list.append("EMF 图形内容边界略大于 rclFrame，请在原软件适当留白后重新导出")
     px_w = max(64, int(round(w_mm / 25.4 * dpi)))
     px_h = max(64, int(round(h_mm / 25.4 * dpi)))
     # Clamp extreme canvases while preserving aspect ratio (<= 64 MP).
@@ -287,6 +305,7 @@ def render_emf_to_png(emf_bytes: bytes, *, dpi: int = 300, trim_margin_px: int =
         info = dict(width=img.width, height=img.height, rendered_width=px_w, rendered_height=px_h,
                     dpi=round(eff_dpi, 2), trimmed=trimmed, trim_margin_px=trim_margin_px,
                     source_format="EMF", renderer="Windows.GDI+",
+                    warnings=warnings_list,
                     sha256=hashlib.sha256(png_bytes).hexdigest())
         return png_bytes, info
     finally:
