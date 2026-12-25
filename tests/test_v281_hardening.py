@@ -150,7 +150,7 @@ class V281HardeningTests(unittest.TestCase):
                 "base_mva": 100.0, "expected_input_hash": st["input_hash"],
                 "require_trace": True, "allow_dc": True, "max_age_hours": 87600,
             }), encoding="utf-8")
-            with patch.dict(os.environ, PSASP_LF_EXE=str(fake_lf)):
+            with patch.object(native, "_executable", return_value=fake_lf):
                 req = consent._request(svc, "native", "Proj/Temp", profile="acdc_profile.json")
                 self.assertEqual(req["engine"], "PSASP")
                 self.assertEqual(req["input_hash"], st["input_hash"])
