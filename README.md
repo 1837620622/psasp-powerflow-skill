@@ -10,11 +10,11 @@ Windows · Linux　/　CLI · MCP · Python API
 [![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.13-35658B)](docs/clients.md)
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 
-[**v2.6.1 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.1/psasp-powerflow-skill-v2.6.1.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
+[**v2.7.0 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.7.0/psasp-powerflow-skill-v2.7.0.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
-在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。**严禁使用任何 AI 或 Python 自绘电网图与示意图**：所有正式图与预览图 100% 由真实电力仿真软件模块原生导出（PSASP 7.4.1 首选 `EMF` 矢量图，支持 `BMP` / `PNG` / `DXF`；预览图可经原生 `EMF` 无损转存白底高清 PNG 或由显式选用的 PowSyBl 原生绘图模块导出，与原软件预览效果一致）。日常优先用 CLI，43 条 CLI 命令按次执行。显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
+在 PSASP 里检查潮流收敛、批量运行工况、核对导出表，留存原生图纸。**严禁使用任何 AI 或 Python 自绘电网图与示意图**：所有正式图与预览图 100% 由真实电力仿真软件模块原生导出（支持两条合规路线：① **无头出图**——经 `xiidm` 将纯交流 PSASP/电网模型转为 IEC `XIIDM 1.17`，由工业级 **PowSyBl** 不启动任何桌面 GUI 无头求解并导出矢量 `SVG` 与自动逐读数/逐箭头校验；② **PSASP 原生界面导图**——导出 `EMF`/`BMP`/`PNG`/`DXF`，预览图经 Windows GDI+ 无损转存白底高清 PNG，与原软件预览效果一致）。日常优先用 CLI，44 条 CLI 命令按次执行。显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别。[查看版本与软件范围](docs/compatibility.md)
 
 面向 PSASP 7.4.1 的普通交流潮流流程。本次在 Windows 的 PSASP 7 系列安装上完成两套作业求解、工程复开和软件直接导图验证，并用原生结果及导出文件验证解析、双工况校验和 PNG 转存。实测工程版本与文件版本见[实机核对记录](docs/compatibility.md#已完成的实机核对)。
 
@@ -26,7 +26,7 @@ Windows · Linux　/　CLI · MCP · Python API
 ## 把这段发给电脑上的 Codex 或 Claude Code
 
 ```text
-按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.6.1/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
+按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.7.0/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
 ```
 
 | 目前怎么使用 | 安装 | 以后怎么更新 |
@@ -68,7 +68,7 @@ Windows · Linux　/　CLI · MCP · Python API
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.1/psasp-powerflow-skill-v2.6.1.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.6.1/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.7.0/psasp-powerflow-skill-v2.7.0.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.7.0/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[授权条件](#作者及使用条件)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 
@@ -113,7 +113,7 @@ PSASP 求解、外部子进程计算和实机窗口取证各自使用新建的 `
 | --- | --- |
 | `pf.py` | 文件、批量工况、归档检查。普通 CLI 无需启动 MCP |
 | `mcp_once.py` | 在一个进程内调用一个 FastMCP 工具，成功或出错后退出 |
-| `mcp_server.py` | 由客户端托管 stdio。用 `PSASP_MCP_PROFILE` 选择 `inspect`、`audit`、`solve`、`draw`、`protect`、`deliver` 或 `all`。全组默认 42 项，另有 3 项窗口操作需要显式启用 |
+| `mcp_server.py` | 由客户端托管 stdio。用 `PSASP_MCP_PROFILE` 选择 `inspect`、`audit`、`solve`、`draw`、`protect`、`deliver` 或 `all`。全组默认 43 项，另有 3 项窗口操作需要显式启用 |
 
 在完整解压目录用安装好的 Python 执行一次诊断，不需要打开 PSASP。默认采用 `PSASP_WORKSPACE`，未设置时使用当前用户目录下的 `PSASP-Work`。
 
@@ -145,6 +145,7 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 | 单线图解析与美化排版 | `slg` | 拓扑校验、0–100 美观体检评分、元件级字号同步放大、正交拉直与全槽位无冲突标注原生 `.slg` 副本 |
 | 功率平衡与学术报告 | `balance`、`report` | 全网功率平衡误差（含并联支路）、GB/T 12325-2008 分压电压合格率、学术三线表 Word 与带公式 Excel 汇总表 |
 | 洁净交付打包与清理 | `packagedelivery`、`cleanup` | 拦截 Python/缓存/日志/隐私路径的交付 ZIP（含工程/SLG/潮流卡片/真图解压复验）与临时目录清理 |
+| 无头出图转换 | `xiidm` | 纯交流 `LF.L*` / `grid.json` → 标准 IEC `XIIDM 1.17` 与跨引擎映射（供 PowSyBl 无头求解与原生 SVG 出图校验） |
 
 参数表格式、整定系数、校验规则、交付文件和原生短路对比流程见[建模、短路与整定](skills/psasp-powerflow/references/protection.md)。独立计算与 PSASP 原生结果分开保存，原生短路程序的接口仍需 7.4.1 现场验收。
 
@@ -202,6 +203,13 @@ $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 分别打开截图和诊断命令输出的 `run` 目录。`screenshot.png` 保留整窗，`view.png` 保留客户区或指定裁切范围。要原始矢量图，就先运行 `& $py $pf export line.emf --root $work`，再在软件里把图另存到工作区的 `line.emf`，文件名要新建，扩展名要选该版本实际支持的格式。工具只接收文件，不把截图转成矢量图。
 
 若卡片里有数，跟着[校准说明](skills/psasp-powerflow/references/protocol.md)确定电压、相角、功率和支路方向，再按[表格核对](skills/psasp-powerflow/references/audit.md)查零值落在哪一列。若卡片已经被覆盖，先找原作业备份或在本机重算，不能凭截图补齐其余结果。
+
+## 如何无头出图（不启动任何桌面 GUI 软件）
+
+| 路线 | 是否启动桌面软件 | 出图来源与正确性保证 | 适用场景 |
+| --- | --- | --- | --- |
+| **PowSyBl 原生无头出图（`xiidm` → `bridge`）** | **否（全无头）** | 由工业级 **OpenLoadFlow + PowSyBl Diagram** 直接导出 `single-line.svg` / `multi-station.svg` / `network-area.svg`；开启 `checks=true` 自动逐图元核验有功/无功读数、测量类型与箭头方向（含 `-0`），写入 `diagram-verification.json` | 不想启动桌面软件、CI/服务器批量出图、拓扑核验与跨引擎潮流对账（需另装可选 `pypowsybl==1.16.1`，不冒充 PSASP 界面图） |
+| **PSASP 原生导图 + 无头高清预览** | 仅导图环节需在 PSASP 窗口点选（求解与 `.slg` 美化均无头） | PE 实证 PSASP 7.4.1 的 `PSASP.exe` / `SLGUiLib.dll` / `curve.exe` 为 32 位 Qt4 GUI 且无无头导图命令行；故采用“无头 `WMLFRTMsg.exe` 求解 → 无头 `slg` 美化（12 pt 元件级字号）→ PSASP 原生导出 `EMF` → 无头 GDI+ 300/600 DPI 转 PNG 预览” | 课程设计、科研论文与客户正式要求 PSASP 原生主接线图风格交付 |
 
 ## PowSyBl 原生潮流和出图
 
