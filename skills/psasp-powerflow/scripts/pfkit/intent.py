@@ -60,6 +60,7 @@ _TOOLS = {
     "report": ("audit", "psasp_report"),
     "packagedelivery": ("deliver", "psasp_package_delivery"),
     "cleanup": ("deliver", "psasp_cleanup"),
+    "xiidm": ("draw", "psasp_xiidm"),
 }
 _PROTECT = ("setting", "shortcircuit", "simulate", "model")
 _MODEL_SUFFIX = (".json", ".xlsx", ".xlsm")
@@ -87,6 +88,8 @@ def _intent(text):
         return "packagedelivery"
     if has(r"美化.{0,8}(?:单线图|接线图|slg)|slg.{0,6}(?:检查|体检|美化|排版)"):
         return "slg"
+    if has(r"无头出图|不启动软件.*出图|转\s*xiidm|xiidm|powsybl.*出图|headless.*(?:diagram|svg|plot)"):
+        return "xiidm"
     if has(r"功率平衡|网损核算|电压合格率|voltage compliance"):
         return "balance"
     if has(r"潮流.{0,8}(?:报告|分析书|三线表)|生成.{0,6}潮流报告"):

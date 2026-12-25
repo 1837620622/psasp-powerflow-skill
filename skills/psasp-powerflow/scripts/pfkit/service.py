@@ -395,6 +395,14 @@ def _cleanup(req):
     )
 
 
+def _xiidm(req):
+    from . import xiidm
+    check(req.src is not None and req.src.exists(), "请指定 PSASP 纯交流 LF 目录或电网模型文件")
+    if req.src.is_dir() and any(p.name.upper() == "LF.L1" for p in req.src.iterdir()):
+        return xiidm.from_lf_folder(req.src, req.dest, req.opt)
+    return xiidm.from_grid_model(req.src, req.dest, req.opt)
+
+
 HANDLERS = {
     "doctor": _doctor,
     "route": _route,
@@ -439,6 +447,7 @@ HANDLERS = {
     "report": _report,
     "packagedelivery": _package_delivery,
     "cleanup": _cleanup,
+    "xiidm": _xiidm,
 }
 
 # Preserve CLI help and doctor ordering without maintaining a second command list.

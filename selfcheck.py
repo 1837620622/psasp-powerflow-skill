@@ -36,9 +36,10 @@ async def smoke(root, profile="inspect"):
                 check(len(names) == 11 and "psasp_native" not in names and "psasp_read_page" in names
                       and "psasp_demo" not in names, "MCP 默认工具清单不一致")
             else:
-                check(len(names) == 42 and {"psasp_native", "psasp_model", "psasp_collect_drawings",
+                check(len(names) == 43 and {"psasp_native", "psasp_model", "psasp_collect_drawings",
                                             "psasp_setting", "psasp_temp", "psasp_slg", "psasp_balance",
-                                            "psasp_report", "psasp_package_delivery", "psasp_cleanup"} <= names
+                                            "psasp_report", "psasp_package_delivery", "psasp_cleanup",
+                                            "psasp_xiidm"} <= names
                       and not {"psasp_act", "psasp_invoke", "psasp_operate"} & names,
                       "MCP 完整工具组不一致")
                 route = await client.call_tool("psasp_route", {"request": "只需最大最小负荷潮流图，不操作电脑"})

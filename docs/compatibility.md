@@ -17,6 +17,8 @@ v2.6.0 新增实机验证：自动发现选中本地安装目录并盘点 13 个
 
 v2.6.1 精修验证：扩展盘点 17 个 PSASP 7.4.1 官方模块（补充 `WMCURVE.EXE`、`GraphCfg.exe`、`View3D.exe`、`opf_report.exe`）；实测原生 `.slg` 全部 7 类元件标注块内 Qt4 `QFont` 字号（`9 pt`）同步升级与全槽位避让并保持 100% 字节等长与拓扑守恒；验证 `powerflow_report` 对真实 `native.read_result()` 的 `base_kv * vm` 兜底、三绕组虚拟星点过滤、并联支路损耗闭合及 GB/T 12325-2008 分压电压考核；验证交付 ZIP 内潮流卡片（`LF.L1`+`LF.LP1`）收敛复验、EMF 边界防切边告警、双工况 PNG/EMF 像素查重以及 Windows 只读文件安全清理容错。
 
+v2.7.0 无头出图与复杂项目核验：新增 `xiidm` 纯标准库转换器（PSASP 纯交流 `LF.L*` / `grid.json` → IEC `XIIDM 1.17`），结合可选 `pypowsybl==1.16.1` 在不启动任何桌面 GUI 条件下完成无头求解、导出真实 `NAD` / `SLD` / `MATRIX` SVG 与自动逐读数/逐箭头校验（`diagram-verification.json`）。在真实 PSASP 7.4.1 纯交流 8 母线 16 支路工程副本（含双回线、非标准变比变压器、并联电容器与 PV/PQ/平衡节点）上实测：`xiidm` 修正了 `LF.L5` 控制码（`ctrl<=0` 为 Vθ/PV、`ctrl>0` 为 PQ）、`LF.L2` 并联电容负电抗表示以及 `LF.L3` 变压器变比与二次侧阻抗 `tap²` 折算，在 `distributed_slack=false` 单平衡模式下两引擎 8 母线最大电压偏差 ≤ **0.00005 p.u.**、最大相角偏差 ≤ **0.001°**，无头导出的 4 张矢量图（56 处读数与箭头）100% 校验通过。PE 级核实 PSASP 7.4.1 `PSASP.exe` / `SLGUiLib.dll` / `curve.exe` 为 32 位 Qt4 GUI 且无命令行导图开关，故两套路线边界清晰。
+
 自动化回归另外检查双工况卡片完整性、错误工况拦截、图纸来源记录、像素查重、临时脚本和截图遮挡处理。短路、暂态、小干扰及其他补丁的原生接口仍须在对应安装验证。
 
 ## 接口适用范围

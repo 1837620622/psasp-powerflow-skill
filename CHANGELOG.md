@@ -1,5 +1,18 @@
 # 版本记录
 
+## 2.7.0
+
+### 无头出图（PSASP / `grid.json` → IEC `XIIDM 1.17` → PowSyBl）与自动图元核验
+
+- 新增 `pfkit/xiidm.py`（纯标准库 XML 生成，零绘图逻辑）：支持将 PSASP 纯交流 `LF.L*` 目录或经校验的 `grid.json` 电网模型无头转换为标准 IEC `XIIDM 1.17`（自动按变压器合并 `substation`、无损聚合三绕组虚拟星点为 `threeWindingsTransformer`、写入 GB/T 12325 电压上下限及热稳限值、生成 `psasp_to_powsybl_mapping.json` 对照模板，拒绝含直流卡 `LF.L4` 的工程）；经真实 PSASP 7.4.1 8 母线算例对账校验 `LF.L5` PV/PQ 控制码、`LF.L2` 并联电容负电抗以及 `LF.L3` 变压器 `tap` 方向与 `tap²` 阻抗折算，电压误差 ≤ `5e-5 p.u.`、相角误差 ≤ `0.001°`。
+- 升级 `pfkit/powsybl.py`：支持可选 `distributed_slack`（默认 `True`，设 `False` 时与 PSASP 单平衡节点数学模型严格等价）；新增 `_verify_diagrams`，在 `checks=true` 时自动对无头导出的每张 `NAD` / `SLD` / `MATRIX` 原生 SVG 逐节点、逐读数、逐箭头（含 `-0`）核验，结果落盘 `diagram-verification.json`，错误立即拦停。
+- 新增 `xiidm` CLI 命令与 `psasp_xiidm` MCP 工具（CLI 共 44 条，MCP 非 UI 全组共 43 项，默认 `inspect` 仍保持 11 个），并在 `intent.py` 支持识别“无头出图 / 转 XIIDM / PowSyBl 出图”请求。
+
+### 复杂项目全链路 MCP 端到端压测
+
+- 新增 `tests/test_xiidm.py`（含可选 `pypowsybl` 活体无头出图验证）与 `tests/test_mcp_complex_e2e.py`（覆盖 9 类复杂数据错误注入与精准检出）。
+- 在 `README.md` 明确说明“零 AI 出图 · 两条合规路线对比”（PowSyBl 全无头原生矢量出图 vs PSASP 界面导出 EMF + GDI+ 无头预览）。
+
 ## 2.6.1
 
 ### 零 AI 出图强化、原生预览防切边与模块补全

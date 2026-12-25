@@ -17,14 +17,15 @@ from .common import Problem, _physical, check, digest, fingerprint, inside, load
 
 
 def _options(options, example):
-    allowed = {"container", "containers", "matrix", "method", "nad", "checks", "validation_threshold", "timeout"}
+    allowed = {"container", "containers", "matrix", "method", "nad", "checks",
+               "validation_threshold", "timeout", "distributed_slack"}
     check(isinstance(options, dict) and set(options) <= allowed, "未知的 PowSyBl 参数")
     timeout = options.get("timeout", 120)
     check(type(timeout) is int and 1 <= timeout <= 3600, "timeout 为 1 至 3600 的整数")
     method = options.get("method", "ac")
     check(method in ("ac", "dc"), "PowSyBl 只接受 ac 或 dc")
-    for key in ("nad", "checks"):
-        check(type(options.get(key, False)) is bool, f"{key} 须为布尔值")
+    for key in ("nad", "checks", "distributed_slack"):
+        check(type(options.get(key, key == "distributed_slack")) is bool, f"{key} 须为布尔值")
     check(not options.get("checks") or method == "ac", "交流结果校验不能用于直流潮流")
     threshold = options.get("validation_threshold", .01)
     check("validation_threshold" not in options or options.get("checks"), "启用 checks 后再指定校验容差")
@@ -145,6 +146,135 @@ def _validation(pp, network, frames, threshold, dest):
                                       for r in ends))
     save(dest / "validation.json", summary)
     return summary
+
+
+def _verify_diagrams(dest: Path, diagrams: list[dict], frames: dict, levels_count: int,
+                     stations_df) -> dict:
+    """Verify every PowSyBl-exported SVG against solved power-flow terminal values.
+
+    Checks node/edge counts on NAD diagrams, and checks displayed P/Q numbers,
+    measurement types and arrow directions (including `-0`) on every feeder in
+    SLD / MATRIX diagrams. Never modifies or redraws any SVG file.
+    """
+    # Build lookup: voltage_level_id -> substation_id, and terminal power map.
+    vl_to_sub = {str(vid): str(row["substation_id"]) for vid, row in frames["voltage-levels_map"].items()}
+    readings_by_vl: dict[str, dict[str, float]] = {}
+
+    def _put(vl_id: str, key: str, value):
+        val = _finite(value)
+        if val is None:
+            return
+        readings_by_vl.setdefault(str(vl_id), {})[key] = val
+
+    for row in frames["lines"]:
+        for end, suffix in (("1", "_ONE"), ("2", "_TWO")):
+            if row.get("connected" + end, True):
+                _put(row[f"voltage_level{end}_id"], f"{row['id']}{suffix}_ARROW_ACTIVE", row["p" + end])
+                _put(row[f"voltage_level{end}_id"], f"{row['id']}{suffix}_ARROW_REACTIVE", row["q" + end])
+    for row in frames["transformers"]:
+        for end, suffix in (("1", "_ONE"), ("2", "_TWO")):
+            if row.get("connected" + end, True):
+                _put(row[f"voltage_level{end}_id"], f"{row['id']}{suffix}_ARROW_ACTIVE", row["p" + end])
+                _put(row[f"voltage_level{end}_id"], f"{row['id']}{suffix}_ARROW_REACTIVE", row["q" + end])
+    for row in frames.get("transformers3", []):
+        for end, suffix in (("1", "_ONE"), ("2", "_TWO"), ("3", "_THREE")):
+            if row.get("connected" + end, True):
+                _put(row[f"voltage_level{end}_id"], f"{row['id']}{suffix}_ARROW_ACTIVE", row["p" + end])
+                _put(row[f"voltage_level{end}_id"], f"{row['id']}{suffix}_ARROW_REACTIVE", row["q" + end])
+    for tbl in ("loads", "generators"):
+        for row in frames[tbl]:
+            if row.get("connected", True):
+                _put(row["voltage_level_id"], f"{row['id']}_ARROW_ACTIVE", row["p"])
+                _put(row["voltage_level_id"], f"{row['id']}_ARROW_REACTIVE", row["q"])
+
+    sub_ids_set = {str(s) for s in stations_df.index}
+    checked_diagrams = 0
+    checked_readings = 0
+    arrow_checks_passed = 0
+    mismatches: list[str] = []
+    details: list[dict] = []
+
+    for item in diagrams:
+        svg_path = dest / item["file"]
+        tree = _read_svg(svg_path)
+        kind = item["kind"]
+        if kind == "NAD":
+            vl_group = tree.find(".//{*}g[@class='nad-vl-nodes']")
+            edge_group = tree.find(".//{*}g[@class='nad-branch-edges']")
+            vl_n = len(vl_group) if vl_group is not None else 0
+            edge_n = len(edge_group) if edge_group is not None else 0
+            if vl_n != levels_count:
+                mismatches.append(f"{item['file']}: NAD 节点数 {vl_n} 与电压等级数 {levels_count} 不符")
+            details.append(dict(file=item["file"], kind="NAD", vl_nodes=vl_n, branch_edges=edge_n))
+            checked_diagrams += 1
+            continue
+
+        # Determine which voltage levels belong to this SLD or MATRIX diagram.
+        if kind == "SLD":
+            target = str(item["container"])
+            if target in sub_ids_set:
+                target_vls = {vl for vl, s in vl_to_sub.items() if s == target}
+            else:
+                target_vls = {target}
+        else:
+            flat_subs = {str(s) for row in item["matrix"] for s in row}
+            target_vls = {vl for vl, s in vl_to_sub.items() if s in flat_subs}
+
+        expected: dict[str, float] = {}
+        for vl in target_vls:
+            expected.update(readings_by_vl.get(vl, {}))
+
+        seen_n = 0
+        arrows_ok = 0
+        for group in tree.findall(".//{*}g"):
+            classes = group.get("class", "").split()
+            if "sld-feeder-info" not in classes:
+                continue
+            raw_id = group.get("id", "")
+            if len(raw_id) <= 2:
+                continue
+            key = re.sub(r"_(\d+)_", lambda m: chr(int(m.group(1))), raw_id[2:])
+            if key not in expected:
+                continue
+            value = expected[key]
+            label = group.findtext("{*}text")
+            if label is None:
+                mismatches.append(f"{item['file']}: {key} 缺少数值标签")
+                continue
+            try:
+                disp = float(label)
+            except ValueError:
+                mismatches.append(f"{item['file']}: {key} 标签无法解析为数值 ({label!r})")
+                continue
+            if abs(disp - value) > 0.500001:
+                mismatches.append(f"{item['file']}: {key} 显示 {label} 与计算值 {value:.4f} 偏差超过舍入容差")
+            direction = "sld-in" if math.copysign(1.0, value) < 0 else "sld-out"
+            actual_dirs = set(classes) & {"sld-in", "sld-out"}
+            if actual_dirs != {direction}:
+                mismatches.append(f"{item['file']}: {key} 箭头方向 {actual_dirs} 与符号期望 {direction} 不一致")
+            else:
+                arrows_ok += 1
+            measure = "sld-reactive-power" if key.endswith("_REACTIVE") else "sld-active-power"
+            if measure not in classes:
+                mismatches.append(f"{item['file']}: {key} 功率类型标注缺失 {measure}")
+            seen_n += 1
+
+        checked_readings += seen_n
+        arrow_checks_passed += arrows_ok
+        details.append(dict(file=item["file"], kind=kind, verified_readings=seen_n, arrows_ok=arrows_ok))
+        checked_diagrams += 1
+
+    report = dict(
+        ok=not mismatches,
+        checked_diagrams=checked_diagrams,
+        checked_readings=checked_readings,
+        arrow_checks_passed=arrow_checks_passed,
+        mismatches=mismatches,
+        details=details,
+    )
+    save(dest / "diagram-verification.json", report)
+    check(not mismatches, f"PowSyBl 无头导图校验未通过：{'；'.join(mismatches[:5])}")
+    return report
 
 
 def _diagram(network, dest, container, index):
@@ -279,7 +409,11 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
     provider = "OpenLoadFlow"
     check(provider in pp.loadflow.get_provider_names(), "未安装 OpenLoadFlow")
     execute = pp.loadflow.run_ac if method == "ac" else pp.loadflow.run_dc
-    results = execute(network, provider=provider)
+    if options.get("distributed_slack", True):
+        results = execute(network, provider=provider)
+    else:
+        lf_params = pp.loadflow.Parameters(distributed_slack=False)
+        results = execute(network, parameters=lf_params, provider=provider)
     components = [_component(r) for r in results]
     states = [c["status"] for c in components]
     save(dest / "components.json", components)
@@ -288,9 +422,11 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
     for name, frame in (("buses", network.get_buses()), ("lines", network.get_lines()),
                         ("generators", network.get_generators()), ("loads", network.get_loads()),
                         ("transformers", network.get_2_windings_transformers()),
+                        ("transformers3", network.get_3_windings_transformers()),
                         ("voltage-levels", levels), ("substations", stations)):
         frames[name] = frame.reset_index().to_dict("records")
         table(dest / (name + ".csv"), frames[name])
+    frames["voltage-levels_map"] = {str(r["id"]): r for r in frames["voltage-levels"]}
     validation = _validation(pp, network, frames, threshold, dest) if options.get("checks") else None
     diagrams = [_diagram(network, dest, target, i) for i, target in enumerate(ids, 1)]
     if options.get("nad"):
@@ -298,10 +434,15 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
     if matrix:
         diagrams.append(_matrix_diagram(network, dest, matrix))
     table(dest / "diagrams.csv", diagrams)
-    counts = {name.replace("-", "_"): len(rows) for name, rows in frames.items()}
+    diagram_verification = None
+    if options.get("checks") and diagrams:
+        diagram_verification = _verify_diagrams(dest, diagrams, frames, len(levels), stations)
+    counts = {name.replace("-", "_"): len(rows) for name, rows in frames.items()
+              if name != "voltage-levels_map"}
     item = dict(source="powsybl-native", engine=provider, method=method,
                 network=network_id, binding_version=importlib.metadata.version("pypowsybl"),
                 converged=True, states=states, **counts, validation=validation,
+                diagram_verification=diagram_verification,
                 voltage_level_ids=list(levels.index), substation_ids=list(stations.index),
                 diagram_sha256=diagrams[0]["sha256"] if ids else None,
                 container=ids[0] if ids else None, diagrams=diagrams)

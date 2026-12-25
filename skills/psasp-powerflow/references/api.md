@@ -185,6 +185,11 @@ pkg = svc.call("packagedelivery", options={
 # 5. 安全清理托管临时目录（先预览再执行，绝不触碰原工程/Temp/交付 ZIP）
 preview = svc.call("cleanup", options={"dry_run": True})
 done = svc.call("cleanup", options={"dry_run": False})
+
+# 6. 纯交流 LF 目录 / grid.json 转换为标准 IEC XIIDM 1.17（供 PowSyBl 无头出图与跨引擎对账）
+conv = svc.call("xiidm", "Job/Temp")
+# 随后经本机单次确认运行 PowSyBl 无头潮流并自动核验 SVG 读数与箭头：
+# bridge(engine="powsybl", path=conv["run"] + "/network.xiidm", options={"checks": True, "nad": True, "containers": conv["voltage_level_ids"][:2]})
 ```
 
 原生 `EMF` 矢量图需要高清预览 PNG 时，调用 `pfkit.deliver.render_emf_to_png(emf_bytes, dpi=300, trim_margin_px=24)`（Windows GDI+ 无损渲染、纯白背景、非白像素守恒、边界防切边告警，严禁任何重绘）。

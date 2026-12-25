@@ -42,7 +42,7 @@ class MCPTests(unittest.TestCase):
                 async with ClientSession(*streams) as client:
                     await client.initialize()
                     items = {tool.name: tool for tool in (await client.list_tools()).tools}
-                    self.assertEqual(len(items), 42)
+                    self.assertEqual(len(items), 43)
                     self.assertIsNotNone(items["psasp_doctor"].outputSchema)
                     self.assertTrue(items["psasp_native"].annotations.destructiveHint)
                     self.assertTrue(items["psasp_temp"].annotations.readOnlyHint)
@@ -186,6 +186,9 @@ class MCPTests(unittest.TestCase):
                     (root / "sample.slg").write_bytes(slg_mod._synthetic_slg())
                     slg_info = await invoke("slg", path="sample.slg", action="inspect")
                     self.assertTrue(slg_info["roundtrip_exact"])
+                    xiidm_out = await invoke("xiidm", path=job)
+                    self.assertTrue(xiidm_out["ok"])
+                    self.assertEqual(xiidm_out["xiidm_file"], "network.xiidm")
 
                     await refuse("native", folder=job, profile=profile)
                     await refuse("batch", folder=job, plan_run=plan["run"], plan_hash=plan["plan_hash"], profile=profile)

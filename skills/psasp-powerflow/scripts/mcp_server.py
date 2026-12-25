@@ -35,9 +35,9 @@ _GROUPS = {
     "audit": _CORE | {"temp", "diagnose", "calibrate", "import", "database", "dynamics",
                       "audit_export", "compare", "snapshot", "balance", "report"},
     "solve": _CORE | {"temp", "diagnose", "detect", "calibrate", "import", "patch_copy",
-                      "restore", "prepare", "native", "batch", "fieldtest", "bridge", "compare"},
+                      "restore", "prepare", "native", "batch", "fieldtest", "bridge", "compare", "xiidm"},
     "draw": _CORE | {"window", "figure", "menu", "collect_export", "observe", "collect_drawings",
-                     "invoke", "operate", "act", "slg"},
+                     "invoke", "operate", "act", "slg", "xiidm"},
     "protect": _CORE | {"model", "short_circuit", "sc_native", "sc_import", "sc_compare", "setting", "simulate"},
     "deliver": _CORE | {"package_delivery", "cleanup", "balance", "report", "collect_drawings"},
 }
@@ -415,6 +415,12 @@ def server(root, *, profile=None, only=None):
         """Preview or safely remove residual temporary folders (_psasp_tmp, __pycache__, empty scratch-*)."""
         return svc.call("cleanup", options={"dry_run": dry_run, "include_legacy_tmp": include_legacy_tmp})
 
+    @tool(annotations=NEW)
+    def psasp_xiidm(path: str, mode: str | None = None) -> dict[str, Any]:
+        """Convert a pure-AC PSASP LF folder or grid model to IEC XIIDM 1.17 for headless PowSyBl studies and SVG export."""
+        opts: dict[str, Any] = {} if mode is None else {"mode": mode}
+        return svc.call("xiidm", path, options=opts)
+
     @app.resource("psasp://guide/sop", mime_type="text/markdown")
     def native_guide() -> str:
         """Native operation order, prerequisites and data requirements."""
@@ -451,6 +457,16 @@ def server(root, *, profile=None, only=None):
 
 
 if __name__ == "__main__":
+    import importlib
+
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    # Preload openpyxl on the main thread before starting the stdio event loop;
+    # on Windows with optional numpy/OpenBLAS installed (via pypowsybl),
+    # lazy-importing openpyxl inside the worker thread can deadlock DllMain.
+    try:
+        importlib.import_module("openpyxl")
+    except ImportError:
+        pass
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=os.getenv("PSASP_WORKSPACE"))
     group = parser.add_mutually_exclusive_group()
