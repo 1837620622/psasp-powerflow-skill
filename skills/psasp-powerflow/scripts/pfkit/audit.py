@@ -439,7 +439,7 @@ def diff(left, right, atol=None):
                     delta = number(gap)
                 changes.append(dict(table=name, id=k, field=f, before=x, after=y, delta=delta))
     check(compared or changes, "两份结果没有可比的数值，请检查母线和支路数据")
-    return dict(changed=len(changes), differences=changes, reversed_branches=reversed_branches,
+    return dict(changed=len(changes), ok=not changes, differences=changes, reversed_branches=reversed_branches,
                 compared=compared, atol=limits)
 
 

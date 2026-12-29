@@ -112,4 +112,4 @@ def compare(result: dict, other: Path, options: dict, dest: Path) -> dict:
                 network=meta.get("network"), mapped_buses=len(by_bus), mapped_branches=len(seen),
                 unmapped_psasp_buses=len(buses) - len(by_bus),
                 unmapped_psasp_branches=len(branches) - len(seen), compared=len(rows),
-                changed=len(failures), differences=failures, measurements="measurements.csv")
+                changed=len(failures), ok=not failures, differences=failures, measurements="measurements.csv")

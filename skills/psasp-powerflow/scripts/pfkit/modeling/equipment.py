@@ -52,5 +52,5 @@ def source(item, level, base_mva):
 
 def generator(item, base_mva):
     k = base_mva / item["sn_mva"]
-    z0 = complex(0, item["x0"] * k) if item.get("grounded") and item.get("x0") else None
+    z0 = complex(0, item["x0"] * k) if item.get("grounded") and item.get("x0") is not None else None
     return dict(z1=complex(0, item["xd2"] * k), z2=complex(0, item["x2"] * k), z0=z0)

@@ -278,7 +278,7 @@ class Document:
         if note:
             self.body.append(
                 '<w:p><w:pPr><w:pStyle w:val="TableNote"/></w:pPr>'
-                f'<w:r><w:t xml:space="preserve">注：{escape(str(note))}</w:t></w:r></w:p>'
+                f'<w:r><w:t xml:space="preserve">注：{_xml_text(note)}</w:t></w:r></w:p>'
             )
         else:
             self.body.append('<w:p><w:pPr><w:spacing w:before="0" w:after="80" w:line="120" w:lineRule="exact"/></w:pPr></w:p>')
@@ -332,7 +332,7 @@ class Document:
             self.body.append(
                 '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="160" w:line="240" w:lineRule="auto"/></w:pPr>'
                 f'<w:r><w:rPr>{_fonts("宋体", 21)}</w:rPr>'
-                f'<w:t xml:space="preserve">图 {self._fig_no}  {escape(str(caption))}</w:t></w:r></w:p>'
+                f'<w:t xml:space="preserve">图 {self._fig_no}  {_xml_text(caption)}</w:t></w:r></w:p>'
             )
 
     def save(self, path):
@@ -405,7 +405,7 @@ class Document:
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
             'xmlns:dc="http://purl.org/dc/elements/1.1/">'
-            f'<dc:title>{escape(self.title)}</dc:title></cp:coreProperties>'
+            f'<dc:title>{_xml_text(self.title)}</dc:title></cp:coreProperties>'
         )
         parts: dict[str, bytes] = {
             "[Content_Types].xml": ct.encode("utf-8"),

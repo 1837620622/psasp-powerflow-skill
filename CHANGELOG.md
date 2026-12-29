@@ -1,5 +1,16 @@
 # 版本记录
 
+## 2.8.4
+
+### 2026-12-30 审计最小修复
+
+- **短路批量位置百分比（`short_circuit/batch.py`）**：`positions` 与 `lines` 的列表值统一按 0～100 百分数解析，修复 `0 < p <= 1` 的取值（如 `positions: [1]`、`[0.5]`、`lines: {"L1": [1, 0.5]}`）被误作标幺分数导致 1% 位置被静默吞掉的问题；`parse_location` 字典形式 `position` 的 0～1 分数语义保持不变。
+- **发电机接地与零序电抗配对（`modeling/network.py`、`modeling/equipment.py`）**：建模时校验 `grounded` 与 `x0` 须同时给出或同时省略，不再静默忽略（接地缺 `x0` 会按无零序通路计算）；`equipment.generator()` 改用显式 `is not None` 判断 `x0`。
+- **Word 报告 XML 清洗补齐（`reporting/word.py`）**：表注、图题与 `docProps/core.xml` 的 `<dc:title>` 改用 `_xml_text()`，控制字符不再导致 `.docx` 损坏。
+- **`diff` 退出码契约对齐（`audit.py`、`crosscheck.py`、`references/audit.md`、`references/api.md`）**：两份结果 `diff` 与跨引擎对照均返回 `ok`（`changed == 0` 为 true），差异超出容差时 CLI 按文档返回退出码 2。
+- **文档与版本对齐**：`references/protection.md` 明确 `positions`/`lines` 为 0～100 百分数、字典形式 `position` 为 0～1 分数，以及 `generators` 的 `grounded`/`x0` 配对要求；版本号更新至 2.8.4。
+- **回归测试**：新增 `tests/test_v284_audit_fixes.py`。
+
 ## 2.8.3
 
 ### 计算、保护整定、仿真与安全边界收尾修复

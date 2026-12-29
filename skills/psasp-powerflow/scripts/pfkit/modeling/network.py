@@ -479,10 +479,14 @@ def normalize(raw: dict) -> dict:
             sn = _f(g, "pn_mw", where=w) / _f(g, "cos_phi", 0.85, positive=True, where=w)
         check(sn is not None and sn > 0, f"{w} 缺少额定容量 sn_mva")
         xd2 = _f(g, "xd2", positive=True, where=w)
+        x0 = _f(g, "x0", required=False, positive=True, where=w)
+        grounded = _flag(g.get("grounded"), False)
+        check(grounded == (x0 is not None),
+              f"{w} 的 grounded 与 x0 须同时给出或同时省略（接地须给 x0，给出 x0 须设 grounded=true）")
         model["generators"].append(dict(
             id=gid, name=str(g.get("name") or gid), bus=bus(g, "bus", w), sn_mva=sn, xd2=xd2,
-            x2=_f(g, "x2", xd2, positive=True, where=w), x0=_f(g, "x0", required=False, positive=True, where=w),
-            grounded=_flag(g.get("grounded"), False), p_mw=_f(g, "p_mw", 0.0, where=w),
+            x2=_f(g, "x2", xd2, positive=True, where=w), x0=x0,
+            grounded=grounded, p_mw=_f(g, "p_mw", 0.0, where=w),
             in_service=_flag(g.get("in_service"))))
 
     for n, ld in enumerate(raw.get("loads") or [], 1):

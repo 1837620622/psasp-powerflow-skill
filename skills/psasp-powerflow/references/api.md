@@ -134,7 +134,7 @@ result = svc.call("bridge", "grid.xiidm", engine="powsybl", confirm=True,
 python scripts/pf.py diff runs/PSASP_RUN --other runs/POWSYBL_RUN --options mapping.json --root "$HOME/PSASP-Work"
 ```
 
-MCP 调用 `psasp_compare(left, right, mapping)`，或 Python 调用 `svc.call("diff", left, other=right, options=mapping)`。跨引擎对照使用 `mapping.tolerance`，不能混用两份 PSASP 结果的 `atol`。读取 `measurements.csv` 的两侧原值、差值、容差、端点交换标记和 `exceeds`。`changed` 是超出容差的字段数，`unmapped_psasp_buses` 和 `unmapped_psasp_branches` 表示未覆盖的范围。零差异仅适用于已比对的量，不能据此认定整个模型等价。
+MCP 调用 `psasp_compare(left, right, mapping)`，或 Python 调用 `svc.call("diff", left, other=right, options=mapping)`。跨引擎对照使用 `mapping.tolerance`，不能混用两份 PSASP 结果的 `atol`。读取 `measurements.csv` 的两侧原值、差值、容差、端点交换标记和 `exceeds`。`changed` 是超出容差的字段数，`ok` 在 `changed == 0` 时为 true（CLI 退出码 0，否则 2），`unmapped_psasp_buses` 和 `unmapped_psasp_branches` 表示未覆盖的范围。零差异仅适用于已比对的量，不能据此认定整个模型等价。
 
 ## 短路计算与继电保护整定
 

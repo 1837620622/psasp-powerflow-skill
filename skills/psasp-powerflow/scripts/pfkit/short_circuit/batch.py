@@ -126,7 +126,7 @@ def run(model, options):
     check(not unknown, f"未知线路 {sorted(map(str, unknown))}")
     for x in model["lines"]:
         for p in _positions(lines.get(x["id"], [])) + positions:
-            frac = p / 100 if p > 1 else p
+            frac = p / 100.0
             endpoint, _, frac = _endpoint(x, x["id"], frac)
             if endpoint is None or endpoint not in locations:
                 locations.append(f"{x['id']}@{frac * 100:g}%")

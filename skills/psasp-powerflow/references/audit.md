@@ -28,7 +28,7 @@ python scripts/pf.py diff runs/RUN --root "$HOME/PSASP-Work" --other runs/RUN2
 - MATCH 表示本次映射字段通过。EMPTY 表示缺少有效数据。ALL_ZERO、ZERO_COLUMN、PARTIAL_ZERO 分别提示全表所选量、某整列或部分值出现异常零。MISMATCH 包括缺项和其他差异。检查 summary.json 与存在时的 issues.csv。核对状态不能直接推出软件故障。
 - diff 对比两个封存结果。先按编号匹配。同编号支路的元件类型、回路号或端点冲突时停止对照，并联支路也须对应同一母线。若原生支路编号随端点互换而改变，只有元件类型、回路号一致且反向编号未被占用时，才配对并对调两端量，按流入支路为正的定义比较，不取绝对值。相角参考不一致时应先处理基准。
 - 两份 PSASP 结果的 `diff` 使用按字段的绝对容差，`vm` 默认为 1e-9，其余字段默认为 1e-6，单位与各字段一致。差值绝对值等于阈值时通过，记录增删、单侧缺值仍报差异。compared 统计双方都有数值的字段对数。两份结果都为空或只有缺值时停止，不将其判为一致。反向支路按左侧端点定义应用容差。`fieldtest` 对照基准时沿用这些默认值。
-- 如需调整，在工作区保存 `diff-options.json`，内容例如 `{"atol":{"vm":1e-8,"pi":0}}`。上面的 `diff` 命令附加 `--options diff-options.json` 即可。未指定的字段沿用默认值，0 表示严格比较。返回的 `atol` 列出所有实际使用的阈值。导出表核对 `audit` 仍接收单个数值作为 `atol`。
+- 如需调整，在工作区保存 `diff-options.json`，内容例如 `{"atol":{"vm":1e-8,"pi":0}}`。上面的 `diff` 命令附加 `--options diff-options.json` 即可。未指定的字段沿用默认值，0 表示严格比较。返回的 `atol` 列出所有实际使用的阈值。导出表核对 `audit` 仍接收单个数值作为 `atol`。`diff` 返回 `ok`：`changed == 0` 时为 true，CLI 退出码 0；存在超出容差的差异时为 false，退出码 2。
 
 对关闭并复制后的数据库，可运行 `database db --root "$HOME/PSASP-Work"`，只读取固定行布局的 MYD 候选表。支持 cdb_bus、cdb_acline、cdb_trans_2w、cdb_generat、cdb_load。核对行数、名称、标称电压、单位和本机报表后方可引用。跳过未知表，不能据此判断最后一次潮流结果。任何原始数据库、现场截图、业务文件和运行输出都应留在受控工作区。
 

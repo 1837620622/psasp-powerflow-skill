@@ -19,7 +19,7 @@
 | `modes` | 运行方式 | `name`、`kind`（max、min、normal、maintenance） | `source_level`（max 或 min）、`out`（停运设备编号，可写三绕组变压器编号）、`neutral`（{变压器: 接地方式}）、`grounded_out`（停运且两端接地的互感线路） |
 | `protections` | 保护配置 | `id`，以及 `line`、`transformer` 或 `bus` 之一 | `at`（安装母线，默认线路首端）、`types`、`ct`、`pt`、`max_load_a`、`downstream`、`t_downstream` |
 
-`types` 可选 `overcurrent`、`zero_sequence`、`distance`、`recloser`、`directional`、`pilot_differential`、`transformer`、`bus_differential`。没给运行方式时按全部投运的最大、最小两种方式计算，并写入假设。缺零序参数、缺正序电阻都会写进 `assumptions`，交付文件里能看到。
+`types` 可选 `overcurrent`、`zero_sequence`、`distance`、`recloser`、`directional`、`pilot_differential`、`transformer`、`bus_differential`。没给运行方式时按全部投运的最大、最小两种方式计算，并写入假设。缺零序参数、缺正序电阻都会写进 `assumptions`，交付文件里能看到。`generators` 的 `grounded` 与 `x0` 须同时给出或同时省略：接地且给 `x0` 才计零序通路，两者不一致时建模直接报错。
 
 三绕组变压器给出 `mv` 时按星形等值展开：新增内部母线 `编号.N` 和 `编号-H`、`编号-M`、`编号-L` 三个绕组支路。短路电压为按额定容量归算的两两值，绕组电阻忽略（DL/T 584-2017 7.1.2 a），星形等值出现小负值属正常。三角形绕组在星形点形成零序通路，YN 绕组按各自中性点接地方式串入。保护配置用 `transformer` 引用三绕组变压器编号，差动和后备灵敏度取中、低压两侧母线故障中的较小值。
 
@@ -49,7 +49,7 @@ python scripts/pf.py simulate grid.json --root "$HOME/PSASP-Work" --json '{"even
 
 `model` 默认只读建模。显式启用 `write_cards=true` 后可用 `mode` 指定生成候选卡片的方式，省略时使用模型首个方式。`pv_code` 默认 −1，只允许整数。生成卡片前核实本机的 PV 编码。
 
-`shortcircuit` 选项：`modes`、`types`（3ph、2ph、1ph、2phg）、`buses`（默认全部）、`lines`（{线路: [位置%]}）、`positions`（对全部线路）、`zf_ohm`（数值或列表）、`prefault_v`、`include_charging`、`voltages`。故障位置也可写成 `L1@50%`。
+`shortcircuit` 选项：`modes`、`types`（3ph、2ph、1ph、2phg）、`buses`（默认全部）、`lines`（{线路: [位置%]}）、`positions`（对全部线路）、`zf_ohm`（数值或列表）、`prefault_v`、`include_charging`、`voltages`。故障位置也可写成 `L1@50%`。`lines` 与 `positions` 的列表值一律为 0～100 的百分数（`[1]` 为 1%，`[0.5]` 为 0.5%）；`buses` 中字典形式 `{"line": "L1", "position": 0.5}` 的 `position` 为 0～1 分数（`0.5` 为 50%，`1` 为 100%）。
 
 程序对 `krel_*`、`dt` 和 `i0_last_max_a` 强制执行系数表上下限。时间级差支持 0.2～0.5 s，零序末段上限支持 100～300 A。变压器对侧的距离Ⅱ段系数 `krel_z2_transformer` 默认 0.7，支持 0.7～0.85，独立于线路间配合系数。这些是程序允许的输入范围，工程取值仍需按项目核定。自定义灵敏度分段只能收紧，跨档时逐档检查，末段延伸到余下里程。
 
