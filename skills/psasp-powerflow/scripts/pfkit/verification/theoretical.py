@@ -31,13 +31,23 @@ def _path(model, mode, target):
         z = equipment.transformer(x, model["base_mva"])["z1"]
         for a, b in ((x["hv"], x["lv"]), (x["lv"], x["hv"])):
             edges.setdefault(a, []).append((b, z, f"变压器 {x['id']}"))
-    n_edges = sum(len(v) for v in edges.values()) // 2
-    nodes = {k for k in edges} | {feeds[0]["bus"]}
-    if n_edges != len(nodes) - 1:
-        return None, "网络含环网，手算采用节点阻抗矩阵的戴维南等值"
     src = feeds[0]
     zs = (equipment.source(src, mode["source_level"], model["base_mva"])["z1"] if src in on["sources"]
           else equipment.generator(src, model["base_mva"])["z1"])
+    # 先遍历电源可达连通分量，保留平行双回多边，仅在可达分量上判定环路。
+    reachable = {src["bus"]}
+    bfs = [src["bus"]]
+    while bfs:
+        cur = bfs.pop()
+        for nxt, _, _ in edges.get(cur, []):
+            if nxt not in reachable:
+                reachable.add(nxt)
+                bfs.append(nxt)
+    if target not in reachable:
+        return None, "故障点与电源不连通"
+    reach_edges = sum(len(edges.get(u, [])) for u in reachable) // 2
+    if reach_edges != len(reachable) - 1:
+        return None, "网络含环网，手算采用节点阻抗矩阵的戴维南等值"
     stack, seen = [(src["bus"], zs, [f"电源 {src['id']}"])], set()
     while stack:
         node, z, names = stack.pop()
@@ -84,13 +94,18 @@ def hand_calc(model, mode_name, bus, prefault_v=1.0):
     steps.append(f"由节点阻抗矩阵得故障点戴维南等值：Z1Σ = {_c(z1)}，Z2Σ = {_c(z2)}，"
                  + (f"Z0Σ = {_c(z0)}。" if z0 is not None else "零序网络无接地点（Z0Σ → ∞）。"))
     v = prefault_v
+    check(abs(z1) > 1e-12, f"母线 {bus} 正序等值阻抗接近零，无法手算三相短路")
+    check(abs(z1 + z2) > 1e-12, f"母线 {bus} 正负序阻抗和接近零，无法手算两相短路")
     i3 = v / abs(z1) * ib
     i2 = math.sqrt(3) * v / abs(z1 + z2) * ib
     rows = [dict(type="3ph", formula="I(3) = E/|Z1Σ| × IB", value_ka=i3),
             dict(type="2ph", formula="I(2) = √3·E/|Z1Σ + Z2Σ| × IB", value_ka=i2)]
     if z0 is not None:
+        check(abs(z1 + z2 + z0) > 1e-12, f"母线 {bus} 三序阻抗和接近零，无法手算单相接地短路")
+        check(abs(z2 + z0) > 1e-12, f"母线 {bus} 负零序阻抗和接近零，无法手算两相接地短路")
         i1 = 3 * v / abs(z1 + z2 + z0) * ib
         zpar = z2 * z0 / (z2 + z0)
+        check(abs(z1 + zpar) > 1e-12, f"母线 {bus} 正序与并联负零序阻抗和接近零，无法手算两相接地短路")
         ia1 = v / (z1 + zpar)
         ia2 = -ia1 * z0 / (z2 + z0)
         ia0 = -ia1 * z2 / (z2 + z0)

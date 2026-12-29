@@ -64,16 +64,29 @@ def _rect_overlap(a: tuple[float, float, float, float], b: tuple[float, float, f
 
 
 def _seg_hits_rect(p1: tuple[int, int], p2: tuple[int, int], r: tuple[float, float, float, float], pad: float = 2.0) -> bool:
-    x1, y1 = p1
-    x2, y2 = p2
-    if min(x1, x2) > r[2] + pad or max(x1, x2) < r[0] - pad:
-        return False
-    if min(y1, y2) > r[3] + pad or max(y1, y2) < r[1] - pad:
-        return False
-    if x1 == x2 or y1 == y2:
-        return True
-    # Conservative diagonal fallback: bounding-box intersection
-    return True
+    """精确 Liang-Barsky 线段与轴对齐矩形（含外扩 pad）相交检测。"""
+    x1, y1 = float(p1[0]), float(p1[1])
+    x2, y2 = float(p2[0]), float(p2[1])
+    xmin, ymin, xmax, ymax = r[0] - pad, r[1] - pad, r[2] + pad, r[3] + pad
+    dx, dy = x2 - x1, y2 - y1
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x1 - xmin), (dx, xmax - x1), (-dy, y1 - ymin), (dy, ymax - y1)):
+        if p == 0.0:
+            if q < 0.0:
+                return False
+        else:
+            t = q / p
+            if p < 0.0:
+                if t > t1:
+                    return False
+                if t > t0:
+                    t0 = t
+            else:
+                if t < t0:
+                    return False
+                if t < t1:
+                    t1 = t
+    return t0 <= t1
 
 
 def _decode_header_font(header: bytes) -> dict:
@@ -278,10 +291,28 @@ def _score(doc: dict) -> dict:
     score -= min(15, slanted * 3)
 
     # 4. Tight margin (< 20 px from origin)
-    xs = [el["x"] - el["width"] // 2 for el in doc["elements"]]
-    ys = [el["y"] for el in doc["elements"]]
-    min_x, max_x = (min(xs), max(xs)) if xs else (0, 0)
-    min_y, max_y = (min(ys), max(ys)) if ys else (0, 0)
+    xs_lo, xs_hi, ys_lo, ys_hi = [], [], [], []
+    for el in doc["elements"]:
+        if el["kind"] == "bus":
+            hw = el["width"] // 2
+            if _bus_vertical(el):
+                xs_lo.append(el["x"])
+                xs_hi.append(el["x"])
+                ys_lo.append(el["y"] - hw)
+                ys_hi.append(el["y"] + hw)
+            else:
+                xs_lo.append(el["x"] - hw)
+                xs_hi.append(el["x"] + hw)
+                ys_lo.append(el["y"])
+                ys_hi.append(el["y"])
+        else:
+            hw = el["width"] // 2
+            xs_lo.append(el["x"] - hw)
+            xs_hi.append(el["x"] + hw)
+            ys_lo.append(el["y"])
+            ys_hi.append(el["y"])
+    min_x, max_x = (min(xs_lo), max(xs_hi)) if xs_lo else (0, 0)
+    min_y, max_y = (min(ys_lo), max(ys_hi)) if ys_lo else (0, 0)
     if min_x < 20 or min_y < 20:
         score -= 5
         issues.append(dict(code="tight_margin", severity="info",

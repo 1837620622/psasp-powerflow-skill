@@ -43,13 +43,60 @@ def _measure(folder, identity):
     return size
 
 
+_SAFE_ENV_KEYS = frozenset({
+    "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "OS",
+    "USERPROFILE", "USERNAME", "USERDOMAIN", "USERDOMAIN_ROAMINGPROFILE",
+    "HOMEDRIVE", "HOMEPATH", "HOME",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA",
+    "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
+    "LOCALAPPDATA", "APPDATA", "PUBLIC", "ALLUSERSPROFILE",
+    "TEMP", "TMP", "TMPDIR", "PATH", "PATHEXT",
+    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER",
+    "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM",
+    "SYSTEM", "USER", "PROGRAM",
+    "PYTHONDONTWRITEBYTECODE", "PYTHONUTF8", "PYTHONIOENCODING",
+})
+_SENSITIVE_ENV_PARTS = (
+    "API_KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "COOKIE", "AUTH",
+)
+_DANGEROUS_PYTHON_ENV = frozenset({
+    "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONEXECUTABLE",
+    "PYTHONUSERBASE", "PYTHONINSPECT", "PYTHONBREAKPOINT", "PYTHONCASEOK",
+    "PYTHONOPTIMIZE", "PYTHONWARNINGS",
+})
+
+
+def _sanitize_env(source=None) -> dict[str, str]:
+    """剔除敏感凭据与危险 Python 钩子环境变量，保留 PSASP 与系统运行必需项。"""
+    raw = os.environ if source is None else source
+    clean: dict[str, str] = {}
+    for key, val in raw.items():
+        if not isinstance(key, str) or not isinstance(val, str):
+            continue
+        up = key.upper()
+        if up.startswith("PSASP_"):
+            clean[key] = val
+            continue
+        if up in _DANGEROUS_PYTHON_ENV:
+            continue
+        if up in _SAFE_ENV_KEYS:
+            clean[key] = val
+            continue
+        if any(part in up for part in _SENSITIVE_ENV_PARTS):
+            continue
+        if up.startswith("PYTHON"):
+            continue
+        clean[key] = val
+    return clean
+
+
 @contextmanager
 def child_environment(parent, *, env=None, report=None):
     """Only a fresh directory owned by this call is eligible for removal."""
     root = workspace_root(parent, create=False)
     folder = Path(tempfile.mkdtemp(dir=root, prefix="scratch-"))
     identity = _physical(folder)
-    child = dict(os.environ if env is None else env)
+    child = _sanitize_env(os.environ if env is None else env)
     child.update(TMP=str(folder), TEMP=str(folder), TMPDIR=str(folder), PYTHONDONTWRITEBYTECODE="1")
     try:
         yield child

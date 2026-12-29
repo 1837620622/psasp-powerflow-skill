@@ -1,5 +1,14 @@
 # 版本记录
 
+## 2.8.6
+
+### 深度安全隔离、桌面防重放与物理精度加固
+
+- **环境隔离与零泄露审查升级（`scratch.py`、`workspace_mgr.py`、`bridges.py`、`service.py`、`tools/package.py`）**：`scratch.py` 新增 `_sanitize_env()` 剔除敏感凭据与危险 `PYTHON*` 钩子变量并接入 `child_environment()` 与 `desktop("launch")`；`run_staged_script()` 强校字符串参数并以 `-E -s -B` 启动；`_privacy_check()` 取消超限静默放行（统一 64 MB 上限）、拦截 OOXML 内嵌 `vbaProject.bin` 与禁用脚本扩展名、扫描 `.pdf` 明文路径/密钥并支持 UTF-16 解码复检；`bridges.run()` 复核授权 `input_hash` 与 MATPOWER 安装摘要并开启 `ignore_cleanup_errors=True`（由 `service._bridge()` 传入 `approval`）；`tools/package.py` 追加 `sk-`/`AIza`/`AKIA` 密钥扫描。
+- **桌面、导出监听与安装器加固（`desktop.py`、`windows_test.py`、`capture.ps1`、`route.py`、`collect_drawings.py`、`tools/auto_install.py`）**：`desktop.py` 的 `_target()` 改用 `_physical()` 拒链接/重解析点并新增 `_CONSUMED_TOKENS` 防写动作令牌重放；`windows_test.py` 禁止 `--confirm` 隐式加载 `profile.json`；`capture.ps1` 自动定位受信任 Python、`try/finally` 恢复环境变量并以 `-E -s -B -X utf8` 启动；`route.py` 的 `capture_export()` 轮询前后锁定父目录 `_physical` 身份；`collect_drawings.py` 校验 `trim_margin` 并保护 `.glob()` 异常；`tools/auto_install.py` 规范工作区 `.expanduser()` 并安全回退 `SystemRoot`。
+- **物理精度与原生卡片/数据库兼容性修复（`verification/theoretical.py`、`protection/transformer.py`、`slg.py`、`xiidm.py`、`audit.py`、`native.py`）**：`theoretical.py` 改为对电源可达连通分量计数判定环路（保留平行双回多边）并为全零阻抗加 `> 1e-12` 守卫；`transformer.py` 对三绕组变分中/低压侧独立求极值并跳过停运绕组；`slg.py` 实现精确 Liang-Barsky 斜线-矩形相交检测并按母线方向计算四至包络；`xiidm.py` 过滤未被在运支路引用的 `internal=True` 虚拟星点母线；`audit.py` 将非 `cdb_bus.Base_kV` 浮点 `NaN` 映射为 `None`（仍拒 `±Inf`）；`native.py` 新增 `_topology_with_deleted()` 支持 `NULL*` 删除槽位计数与 `LF.LP1` 跳过，保持 `_topology()` 2 元组兼容。
+- **回归测试**：新增 `tests/test_v286_deep_hardening.py` 共 17 项独立单元测试。
+
 ## 2.8.5
 
 ### 纵深安全加固、契约一致性与建模边界修复

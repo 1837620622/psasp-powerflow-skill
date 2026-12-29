@@ -18,7 +18,7 @@ from urllib.request import build_opener, HTTPRedirectHandler
 from zipfile import BadZipFile, ZipFile, ZIP_STORED, ZIP_DEFLATED
 from zlib import error as ZipDataError
 
-VERSION = "2.8.5"
+VERSION = "2.8.6"
 RELEASES = "https://github.com/1837620622/psasp-powerflow-skill/releases"
 LATEST = "https://api.github.com/repos/1837620622/psasp-powerflow-skill/releases/latest"
 MAX_ARCHIVE = 16_000_000
@@ -232,7 +232,7 @@ def stage(root, files, version=VERSION):
             and not str(root).startswith(("//", chr(92))), "请指定本地绝对安装目录")
     _version_key(version)
     folder = root / f"psasp-powerflow-skill-v{version}"
-    work = Path(os.getenv("PSASP_WORKSPACE") or Path.home() / "PSASP-Work")
+    work = Path(os.getenv("PSASP_WORKSPACE") or Path.home() / "PSASP-Work").expanduser()
     require(work.is_absolute() and not folder.resolve().is_relative_to(work.resolve())
             and not work.resolve().is_relative_to(folder.resolve()), "工作区和发行包目录不能重叠")
     for parent in (*reversed(root.parents), root):
@@ -261,7 +261,7 @@ def install(folder, runtime_only=False):
     for name in ("PYTHONPATH", "PYTHONHOME", "BASH_ENV", "ENV", "CDPATH"):
         env.pop(name, None)
     if os.name == "nt":
-        cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+        cmd = Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32/cmd.exe"
         args = [str(cmd), "/d", "/c", "01-install.cmd"]
     else:
         args = ["/bin/sh", "01-install.sh"]

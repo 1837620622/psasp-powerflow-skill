@@ -179,9 +179,13 @@ def main():
                 check(not quiet and consent._terminal(),
                       "请在本机交互终端确认，或先用 approve.py 授权后提供 --confirm")
             folder = get_case(work, choice, args, quiet or args.confirm)
-            cfg = _selected_path(work, args.profile, args.confirm) if args.profile else work / "profile.json"
-            if not args.profile and not cfg.exists():
+            if args.profile:
+                cfg = _selected_path(work, args.profile, args.confirm)
+            elif args.confirm:
                 cfg = None
+            else:
+                candidate = inside(work, "profile.json", existing=False)
+                cfg = candidate if candidate.exists() else None
             print("本次作业", folder)
             print("配置", cfg if cfg else "未校准，保留原始数值与原生卡片，不推断单位。")
             j.step("binding")

@@ -659,7 +659,13 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
     on = topology.active(m, mode)
     base_mva = float(m["base_mva"])
     buses = {b["id"]: b for b in m["buses"]}
-    bus_ids = [b["id"] for b in m["buses"]]
+    active_branch_buses = (
+        {ln["from"] for ln in on["lines"]}
+        | {ln["to"] for ln in on["lines"]}
+        | {t["hv"] for t in on["transformers"]}
+        | {t["lv"] for t in on["transformers"]}
+    )
+    bus_ids = [b["id"] for b in m["buses"] if not b.get("internal") or b["id"] in active_branch_buses]
 
     # Group transformer-connected buses into substations.
     uf = _UnionFind(bus_ids)

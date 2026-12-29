@@ -97,7 +97,10 @@ def database(folder, dest):
                         check(all(ch.isprintable() for ch in x), f"{name} 字符串含控制符")
                     else:
                         x = struct.unpack("<i" if typ == "int" else "<d", data)[0]
-                        check(math.isfinite(x), f"{name} 数值异常")
+                        if typ != "int" and math.isnan(x) and not (name == "cdb_bus" and col == "Base_kV"):
+                            x = None
+                        else:
+                            check(math.isfinite(x), f"{name} 数值异常")
                     record[col] = x
                 if name == "cdb_bus":
                     check(record.get("Bus_Name") and 0 < record["Base_kV"] < 2000,

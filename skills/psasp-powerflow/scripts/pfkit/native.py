@@ -205,17 +205,19 @@ def _key(row, col, field):
     return i, j, circuit
 
 
-def _topology(data, info):
-    nodes, elements = {}, {}
+def _topology_with_deleted(data, info):
+    nodes, elements, deleted_slots = {}, {}, set()
     for n, r in enumerate(_rows(data, "LF.L1"), 1):
         check(len(r) >= 2 and bool(r[0]), f"LF.L1 第 {n} 行缺名称或基准电压")
         base = number(r[1])
         # PSASP 7.x keeps deleted bus slots as 'NULL*' with Vbase == 0.0 in some projects (e.g. TESTPRO).
         if base == 0.0 and r[0].upper().startswith("NULL"):
+            deleted_slots.add(n)
             continue
         check(base > 0, f"LF.L1 第 {n} 行基准电压非法")
         nodes[n] = r[0], base
-    check(len(nodes) == info["bus_count"], "LF.L1 母线数量与 LF.L0 不符")
+    check(len(nodes) == info["bus_count"] or len(nodes) + len(deleted_slots) == info["bus_count"],
+          "LF.L1 母线数量与 LF.L0 不符")
     for k, count in ((2, "line_count"), (3, "transformer_count")):
         filename = f"LF.L{k}"
         rows = _rows(data, filename)
@@ -233,6 +235,11 @@ def _topology(data, info):
                     check(n in nodes, f"{filename} 引用了未知母线 {n}")
             by_key[key] = (flag, row)
         elements[k] = by_key
+    return nodes, elements, deleted_slots
+
+
+def _topology(data, info):
+    nodes, elements, _ = _topology_with_deleted(data, info)
     return nodes, elements
 
 
@@ -401,9 +408,9 @@ def inspect_temp(folder: Path, max_age_hours=168, *, allow_dc: bool = False) -> 
         if report["ready_to_run"]:
             # Inspect each result family independently. A broken voltage
             # card must not hide a complete set of zero branch flows.
-            nodes, elements = _topology(data, report["case"])
+            nodes, elements, deleted_slots = _topology_with_deleted(data, report["case"])
             indexed = {str(n): dict(pg=None, qg=None, pd=None, qd=None) for n in nodes}
-            for reader, args in ((_voltage_rows, (nodes, allow_dc)), (_branch_rows, (elements,)),
+            for reader, args in ((_voltage_rows, (nodes, allow_dc, deleted_slots)), (_branch_rows, (elements,)),
                                  (_source_rows, (indexed, 1))):
                 try:
                     reader(data, *args)
@@ -421,13 +428,14 @@ def inspect_temp(folder: Path, max_age_hours=168, *, allow_dc: bool = False) -> 
 
 
 def _parse_rows(data, case, *, power_tokens=None, allow_dc: bool = False):
-    nodes, elements = _topology(data, case)
-    voltages = _voltage_rows(data, nodes, allow_dc)
+    nodes, elements, deleted_slots = _topology_with_deleted(data, case)
+    voltages = _voltage_rows(data, nodes, allow_dc, deleted_slots)
     lines = _branch_rows(data, elements, power_tokens=power_tokens)
     return nodes, voltages, lines
 
 
-def _voltage_rows(data, nodes, allow_dc: bool = False):
+def _voltage_rows(data, nodes, allow_dc: bool = False, deleted_slots=None):
+    skipped = deleted_slots or set()
     voltages = {}
     for index, row in enumerate(_rows(data, "LF.LP1")):
         # 部分原生版本把创建时间写作首条 0 号说明记录，正常母线仍从 1 开始。
@@ -445,6 +453,8 @@ def _voltage_rows(data, nodes, allow_dc: bool = False):
                       "LF.LP1 和 LF.CAL 的作业时间不一致")
                 continue
         n = _int(row[0])
+        if n in skipped:
+            continue
         check(n in nodes, f"LF.LP1 引用了未知母线 {n}")
         check(n not in voltages, f"LF.LP1 母线重复 {n}")
         voltages[n] = _values(row, 1, 2, "LF.LP1")

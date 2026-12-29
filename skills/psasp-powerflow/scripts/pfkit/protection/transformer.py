@@ -47,10 +47,36 @@ def setting(ctx, p, down):
     balance = round(sec_hv / sec_lv, 4) if sec_hv and sec_lv else None
     far = ctx.far_buses(tr)
     sides = "中、低压侧" if tr.get("mv") else "低压侧"
-    ik2_lv, w = ctx.extreme(lambda r: ctx.tr_side(tr, r, "hv"), far, ["2ph"], mode_kind="min",
-                            elements=[tr["id"]], label=f"{p['id']} {sides}两相短路最小电流（高压侧）")
-    ik3_lv, w3 = ctx.extreme(lambda r: ctx.tr_side(tr, r, "hv"), far, ["3ph"], mode_kind="max",
-                            elements=[tr["id"]], label=f"{p['id']} {sides}三相短路最大电流（高压侧）")
+    if tr.get("mv"):
+        min_candidates = []
+        max_candidates = []
+        for s_key, s_label in (("mv", "中压侧"), ("lv", "低压侧")):
+            s_bus = tr.get(s_key)
+            if not s_bus:
+                continue
+            try:
+                min_candidates.append(ctx.extreme(
+                    lambda r: ctx.tr_side(tr, r, "hv"), [s_bus], ["2ph"], mode_kind="min",
+                    elements=[tr["id"]], label=f"{p['id']} {s_label}两相短路最小电流（高压侧）"))
+            except NoAvailableFault:
+                pass
+            try:
+                max_candidates.append(ctx.extreme(
+                    lambda r: ctx.tr_side(tr, r, "hv"), [s_bus], ["3ph"], mode_kind="max",
+                    elements=[tr["id"]], label=f"{p['id']} {s_label}三相短路最大电流（高压侧）"))
+            except NoAvailableFault:
+                pass
+        if not min_candidates:
+            raise NoAvailableFault(f"{p['id']} {sides}两相短路最小电流（高压侧） 没有可用的运行方式或故障点")
+        if not max_candidates:
+            raise NoAvailableFault(f"{p['id']} {sides}三相短路最大电流（高压侧） 没有可用的运行方式或故障点")
+        ik2_lv, w = min(min_candidates, key=lambda item: item[0])
+        ik3_lv, w3 = max(max_candidates, key=lambda item: item[0])
+    else:
+        ik2_lv, w = ctx.extreme(lambda r: ctx.tr_side(tr, r, "hv"), far, ["2ph"], mode_kind="min",
+                                elements=[tr["id"]], label=f"{p['id']} {sides}两相短路最小电流（高压侧）")
+        ik3_lv, w3 = ctx.extreme(lambda r: ctx.tr_side(tr, r, "hv"), far, ["3ph"], mode_kind="max",
+                                 elements=[tr["id"]], label=f"{p['id']} {sides}三相短路最大电流（高压侧）")
     side2 = "中压侧" if w["location"] == tr.get("mv") else "低压侧"
     side3 = "中压侧" if w3["location"] == tr.get("mv") else "低压侧"
     iop = k["idiff_min_ie"] * ie_hv

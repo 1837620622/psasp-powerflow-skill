@@ -97,6 +97,8 @@ def run_staged_script(root: str | Path, label: str, name: str, args=(), *, timeo
     label = _safe_label(label)
     _safe_script_name(name)
     check(type(timeout) is int and 1 <= timeout <= 1800, "timeout 须为 1 至 1800 秒整数")
+    arg_list = list(args)
+    check(all(isinstance(a, str) and "\0" not in a for a in arg_list), "脚本参数必须为不含空字符的字符串")
     folder = inside(base, f"{TMP_ROOT_NAME}/{label}")
     path = inside(folder, name)
     checksum = digest(path)
@@ -104,7 +106,7 @@ def run_staged_script(root: str | Path, label: str, name: str, args=(), *, timeo
     with child_environment(folder, report=cleanup) as env:
         env.update(PSASP_HELPER_WORKSPACE=str(base), PYTHONUTF8="1")
         try:
-            proc = subprocess.run([sys.executable, "-B", str(path), *args],
+            proc = subprocess.run([sys.executable, "-E", "-s", "-B", str(path), *arg_list],
                                   cwd=env["TEMP"], env=env, timeout=timeout,
                                   stdin=subprocess.DEVNULL, capture_output=True, check=False)
             ok = proc.returncode == 0
@@ -138,37 +140,76 @@ def _is_blocked_rel(rel_parts: tuple[str, ...], is_dir: bool) -> str | None:
     return None
 
 
+_PRIVACY_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _decode_for_privacy(data: bytes) -> list[bytes]:
+    """将 UTF-16 BOM 或特征空字节文本归一为 UTF-8，确保隐私正则不漏检宽字符编码。"""
+    candidates = [data]
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            candidates.append(data.decode("utf-16").encode("utf-8", errors="ignore"))
+        except UnicodeDecodeError:
+            pass
+    elif b"\x00" in data and len(data) >= 4 and len(data) % 2 == 0:
+        sample = data[:min(len(data), 4096)]
+        odd_nul = sample[1::2].count(0)
+        even_nul = sample[0::2].count(0)
+        half = max(1, len(sample) // 2)
+        if odd_nul > half * 0.4 or even_nul > half * 0.4:
+            enc = "utf-16-le" if odd_nul >= even_nul else "utf-16-be"
+            try:
+                candidates.append(data.decode(enc, errors="ignore").encode("utf-8", errors="ignore"))
+            except UnicodeError:
+                pass
+    return candidates
+
+
+def _check_privacy_bytes(data: bytes, label: str) -> None:
+    for blob in _decode_for_privacy(data):
+        check(not _PRIVACY_RE.search(blob),
+              f"文件 {label} 包含本机隐私路径或凭据痕迹，已拦截")
+
+
 def _privacy_check(path: Path) -> None:
     ext = path.suffix.casefold()
-    # Scan OOXML archives (.docx/.xlsx) internally for leaked host paths or secrets.
+    size = path.stat().st_size
+    # Scan OOXML archives (.docx/.xlsx) internally for leaked host paths, secrets, or macros/scripts.
     if ext in {".docx", ".xlsx"}:
-        if path.stat().st_size > 32 * 1024 * 1024:
-            return
+        check(size <= _PRIVACY_MAX_BYTES,
+              f"交付文档 {path.name} 超过 64 MB 隐私审查上限，已拦截")
         try:
             with zipfile.ZipFile(path, "r") as zf:
                 scanned = 0
                 for info in zf.infolist():
                     name_low = info.filename.casefold()
+                    member_ext = Path(name_low).suffix
+                    check(not name_low.endswith("vbaproject.bin"),
+                          f"交付文档 {path.name} 含宏文件 {info.filename}，已拦截")
+                    check(member_ext not in _BLOCKED_EXTS,
+                          f"交付文档 {path.name} 内嵌禁用文件 {info.filename}，已拦截")
                     if not (name_low.endswith(".xml") or name_low.endswith(".rels")):
                         continue
-                    if info.file_size > 4 * 1024 * 1024:
-                        continue
                     scanned += info.file_size
-                    if scanned > 16 * 1024 * 1024:
-                        break
+                    check(info.file_size <= _PRIVACY_MAX_BYTES and scanned <= _PRIVACY_MAX_BYTES,
+                          f"交付文档 {path.name} 解压体积超过 64 MB 审查上限，已拦截")
                     data = zf.read(info)
-                    check(not _PRIVACY_RE.search(data),
-                          f"文件 {path.name}（{info.filename}）包含本机隐私路径或凭据痕迹，已拦截")
+                    _check_privacy_bytes(data, f"{path.name}（{info.filename}）")
         except zipfile.BadZipFile:
             check(False, f"交付文档 ZIP 结构损坏：{path.name}")
         return
-    # Skip large or compressed binary media formats; text/SVG/cards are scanned directly.
-    if ext in {".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff", ".pdf", ".emf", ".wmf"}:
+    # Scan PDFs for plaintext host paths or credentials instead of silently skipping.
+    if ext == ".pdf":
+        check(size <= _PRIVACY_MAX_BYTES,
+              f"交付 PDF {path.name} 超过 64 MB 隐私审查上限，已拦截")
+        _check_privacy_bytes(path.read_bytes(), path.name)
         return
-    if path.stat().st_size > 8 * 1024 * 1024:
+    # Skip binary image/vector formats; text/SVG/cards are scanned directly.
+    if ext in {".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff", ".emf", ".wmf"}:
         return
-    raw = path.read_bytes()
-    check(not _PRIVACY_RE.search(raw), f"文件 {path.name} 包含本机隐私路径或凭据痕迹，已拦截")
+    check(size <= _PRIVACY_MAX_BYTES,
+          f"交付文件 {path.name} 超过 64 MB 隐私审查上限，已拦截")
+    _check_privacy_bytes(path.read_bytes(), path.name)
 
 
 def _has_dc(lf_dir: Path) -> bool:

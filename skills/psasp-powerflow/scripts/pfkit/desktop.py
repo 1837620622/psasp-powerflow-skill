@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes as c
 import json
 import os
+import stat
 import struct
 import subprocess
 import sys
@@ -14,7 +15,8 @@ from ctypes import wintypes as w
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .common import Problem, check, digest, env_path, fingerprint
+from .common import Problem, _physical, check, digest, env_path, fingerprint
+from .scratch import _sanitize_env
 
 # Local name candidates only. Neither a name nor a resource version proves compatibility.
 GUIS = ("PSASP.exe", "PSASP6.exe", "PSASP6.1.exe", "PSASP6.2.exe", "PSASP6.3.exe",
@@ -33,6 +35,7 @@ TOKEN_TTL = 300
 EDIT = {"invoke", "click", "click_at", "menu", "select", "set_text"}
 ACTIONS = READ | EDIT | {"launch", "macro"}
 _LOCK = threading.Lock()
+_CONSUMED_TOKENS: dict[str, int] = {}
 WM_GETTEXT, WM_SETTEXT, WM_COMMAND = 0x0D, 0x0C, 0x111
 BM_CLICK, CB_FINDSTRINGEXACT, CB_SETCURSEL = 0xF5, 0x158, 0x14E
 WM_LBUTTONDOWN, WM_LBUTTONUP = 0x201, 0x202
@@ -57,7 +60,8 @@ def _target(application="psasp"):
     check(raw and not raw.startswith(("\\", "//")), f"请设置 {key}，指向本机对应图形程序")
     path = env_path(key)
     names = {name.lower() for name in allowed}
-    check(path and path.is_file() and path.name.lower() in names
+    check(path and _physical(path) is not None and stat.S_ISREG(_physical(path).st_mode)
+          and path.name.lower() in names
           and Path(raw).name.lower() in names and not str(path).startswith(("\\", "//")),
           f"只允许已配置的本机 {application} 图形程序")
     if os.name == "nt":
@@ -143,6 +147,15 @@ def _verify_token(state, value):
         stamp = -1
     check(0 <= int(time.time()) - stamp <= TOKEN_TTL and value == _token(state, stamp),
           "控件快照已过期或已变更，请重新获取 controls")
+
+
+def _consume_token(value):
+    now = int(time.time())
+    expired = [tok for tok, ts in _CONSUMED_TOKENS.items() if now - ts > TOKEN_TTL]
+    for tok in expired:
+        del _CONSUMED_TOKENS[tok]
+    check(value not in _CONSUMED_TOKENS, "控件快照令牌已被写动作消费，请重新获取 controls")
+    _CONSUMED_TOKENS[value] = now
 
 
 def _role(cls, style):
@@ -835,7 +848,9 @@ def _dispatch(api, action, opts, dest):
             output[group + "_matched"] = len(rows)
             output[group] = rows[offset:offset + 20]
         return output
-    _verify_token(state, opts.get("token"))
+    token = opts.get("token")
+    _verify_token(state, token)
+    _consume_token(token)
     if action == "macro":
         return _macro(api, state, opts.get("steps"))
     return dict(_action(api, state, action, opts), verified_simulation=False)
@@ -857,9 +872,10 @@ def desktop(action: str, options: dict, dest: Path) -> dict:
         if action == "launch":
             check(not set(options) - {"application", "confirm"}, "启动时不接受其他参数")
             try:
-                proc = subprocess.Popen([str(path)], cwd=path.parent, shell=False,
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL, close_fds=True)
+                proc = subprocess.Popen([str(path)], cwd=path.parent, env=_sanitize_env(os.environ),
+                                        shell=False, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        close_fds=True)
             except OSError as exc:
                 if getattr(exc, "winerror", None) == 740:
                     raise Problem(f"{path.name} 需要管理员权限才能启动（WinError 740），请以管理员身份打开 PSASP 后再连接") from exc

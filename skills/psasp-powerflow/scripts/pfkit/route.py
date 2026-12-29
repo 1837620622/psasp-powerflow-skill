@@ -5,12 +5,13 @@ import importlib.util
 import locale
 import os
 import re
+import stat
 import time
 import xml.etree.ElementTree as ET
 import sys
 
 from . import native, protocol
-from .common import check, digest, load, Problem
+from .common import check, digest, load, Problem, _physical
 from .desktop import GUI_APPLICATIONS
 
 EXPORT = {".png", ".jpg", ".jpeg", ".bmp", ".wmf", ".emf", ".pdf", ".svg",
@@ -119,19 +120,26 @@ def capture_export(path, dest, since_ns, seconds):
     check(type(seconds) is int and 1 <= seconds <= 300, "等待时间限 1 至 300 秒")
     ext = path.suffix.lower()
     check(ext in EXPORT, "不支持的导出文件后缀")
+    parent_stat = _physical(path.parent)
+    check(parent_stat is not None and stat.S_ISDIR(parent_stat.st_mode), "导出父目录不存在或为链接")
     previous, deadline = None, time.monotonic() + seconds
     while time.monotonic() < deadline:
+        cur_parent = _physical(path.parent)
+        check(cur_parent is not None and stat.S_ISDIR(cur_parent.st_mode)
+              and os.path.samestat(parent_stat, cur_parent), "导出父目录身份变化，已停止监听")
         if path.exists():
-            check(path.is_file() and not path.is_symlink() and path.resolve() == path
-                  and path.lstat().st_nlink == 1,
+            st = _physical(path)
+            check(st is not None and stat.S_ISREG(st.st_mode) and path.resolve() == path
+                  and st.st_nlink == 1,
                   "目标必须为普通文件")
-            st = path.stat()
             check(st.st_size <= 64_000_000, "文件太大")
             check(st.st_mtime_ns >= since_ns - 2_000_000_000, "导出文件早于本次请求")
             current = (st.st_size, st.st_mtime_ns)
             if st.st_size and previous == current:
                 blob = path.read_bytes()
-                check(len(blob) == st.st_size and path.stat().st_mtime_ns == st.st_mtime_ns,
+                after = _physical(path)
+                check(after is not None and os.path.samestat(st, after)
+                      and len(blob) == st.st_size and after.st_mtime_ns == st.st_mtime_ns,
                       "软件仍在写入，请稍后核对")
                 from .deliver import _check_content, _DRAWINGS
                 if ext in _DRAWINGS:

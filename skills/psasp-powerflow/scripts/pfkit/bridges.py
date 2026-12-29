@@ -207,8 +207,19 @@ def _evidence(folder, dest, name):
     return out
 
 
-def _matpower(case, folder, dest, timeout):
+def _matpower(case, folder, dest, timeout, *, expected_install=None):
     exe, root = _installation(dest.resolve().parents[1])
+    runpf_sha = digest(root / "lib/runpf.m")
+    if isinstance(expected_install, dict):
+        expected_rt = expected_install.get("runtime") or {}
+        if expected_rt.get("path"):
+            check(str(exe) == expected_rt["path"], "MATPOWER 可执行文件路径与授权时不一致")
+        if expected_rt.get("sha256"):
+            check(digest(exe) == expected_rt["sha256"], "MATPOWER 可执行文件摘要与授权时不一致")
+        if expected_install.get("root"):
+            check(str(root) == expected_install["root"], "MATPOWER 目录与授权时不一致")
+        if expected_install.get("runpf"):
+            check(runpf_sha == expected_install["runpf"], "MATPOWER runpf.m 摘要与授权时不一致")
     for key in ("baseMVA", "bus", "gen", "branch", "gencost"):
         if key in case:
             with (folder / (key + ".csv")).open("x", newline="", encoding="ascii") as f:
@@ -226,7 +237,7 @@ def _matpower(case, folder, dest, timeout):
     check(len(status) == 3 and status[0] in ("0", "1") and status[1] and status[2].isdigit(),
           "MATPOWER 未返回有效的收敛标志、版本和迭代次数")
     info = dict(source="MATPOWER runpf", runtime=exe.name, version=status[1],
-                runpf_sha256=digest(root / "lib/runpf.m"), iterations=int(status[2]),
+                runpf_sha256=runpf_sha, iterations=int(status[2]),
                 converged=status[0] == "1", base_mva=case["baseMVA"])
     if not info["converged"]:
         return info
@@ -288,7 +299,7 @@ def _opendss(model, folder, dest, timeout):
     return dict(info, nodes=len(names), branches=len(model["lines"]), loads=len(model["loads"]))
 
 
-def run(engine, src: Path, dest: Path, options: dict) -> dict:
+def run(engine, src: Path, dest: Path, options: dict, *, approval: dict | None = None) -> dict:
     """Called after Service has checked the workspace and explicit authorization."""
     check(isinstance(engine, str) and engine in _FORMATS, "仅支持 matpower 或 opendss")
     check(isinstance(options, dict) and options.keys() <= {"timeout"}, "仅允许设置 timeout 秒数")
@@ -304,12 +315,20 @@ def run(engine, src: Path, dest: Path, options: dict) -> dict:
     after = src.stat()
     check(os.path.samestat(before, after) and before.st_size == len(blob)
           and before.st_mtime_ns == after.st_mtime_ns, "输入正在变化，暂停运行")
+    input_hash = hashlib.sha256(blob).hexdigest()
+    expected_install = None
+    if approval is not None:
+        check(isinstance(approval, dict), "授权记录格式无效")
+        if "input_hash" in approval:
+            check(approval["input_hash"] == input_hash, "输入文件摘要与授权时不一致，已拦截")
+        expected_install = approval.get("installation")
     text, info = textcodec.decode_with_info(blob)
-    with tempfile.TemporaryDirectory(prefix="native-pf-") as temp:
+    with tempfile.TemporaryDirectory(prefix="native-pf-", ignore_cleanup_errors=True) as temp:
         if engine == "matpower":
-            result = _matpower(_parse_m(text), Path(temp), dest, timeout)
+            result = _matpower(_parse_m(text), Path(temp), dest, timeout,
+                               expected_install=expected_install)
         else:
             model = json.loads(text, object_pairs_hook=unique, parse_constant=number)
             result = _opendss(model, Path(temp), dest, timeout)
-    return dict(result, engine=engine, input_hash=hashlib.sha256(blob).hexdigest(),
+    return dict(result, engine=engine, input_hash=input_hash,
                 input_format=info)

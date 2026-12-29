@@ -58,6 +58,8 @@ def prompt(label, parse):
 
 def choose(args, quiet):
     check(1 <= args.timeout <= 3600, "等待时间须为 1 至 3600 秒")
+    trim_margin = getattr(args, "trim_margin", 24)
+    check(type(trim_margin) is int and 0 <= trim_margin <= 200, "trim-margin 须为 0 至 200 像素")
     if quiet:
         check(args.drawings and args.format, "非交互模式请指定 --drawings 和 --format")
     if args.drawings is None:
@@ -83,8 +85,11 @@ def announce(stop, folder, names, timeout, quiet, cases=None):
     # collect creates exports/ only after checking all targets. The folder itself
     # belongs to this invocation, so a previous batch cannot signal readiness.
     while not stop.is_set():
-        active = any(p.is_dir() and not p.is_symlink()
-                     for p in (folder / "runs").glob("collect-*/exports"))
+        try:
+            active = any(p.is_dir() and not p.is_symlink()
+                         for p in (folder / "runs").glob("collect-*/exports"))
+        except OSError:
+            active = False
         if active:
             files = [str(folder / name) for name in names]
             if quiet:

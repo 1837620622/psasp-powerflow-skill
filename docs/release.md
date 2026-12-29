@@ -1,18 +1,17 @@
-## PSASP Powerflow v2.8.5
+## PSASP Powerflow v2.8.6
 
-[安装与更新](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.5/docs/install.md) · [商业授权说明](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.5/docs/commercial-license.md) · [实机验收](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.5/docs/verification.md) · [版本与兼容范围](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.5/docs/compatibility.md)
+[安装与更新](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.6/docs/install.md) · [商业授权说明](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.6/docs/commercial-license.md) · [实机验收](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.6/docs/verification.md) · [版本与兼容范围](https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.6/docs/compatibility.md)
 
 ### 核心升级
 
-- **修正 `v2.8.4` 遗留瑕疵**：`batch.parse_location()` 对字典形式 `position > 1` 直接报错以对齐 0～1 分数文档契约，位置格式化精度升级至 `:.12g` 消除撞名；`CHANGELOG.md` 去除小标题日期。
-- **文件名逃逸、无头 SVG 隔离与 Junction 防护**：`workspace_mgr.package_delivery()` 与 `service._slg()` 经 `_segment()` + `inside()` 封堵 Windows 盘符与 NTFS 交替数据流，复验失败自动清除残包；`deliver.py` 扩展禁标签清单、拒绝 CDATA 与实体绕过、在 HTML 外壳注入 CSP 并为 Chromium 启用禁网参数；`audit.inventory()` 与 `workspace_mgr._dir_size()` 改用 `lstat()` 显式栈防 Windows Junction 越界与未捕获崩溃，清理前校验子树无跨挂载点。
-- **数值与授权防篡改加固**：`powerflow_report.py` 严校 `v_limits` 拒绝 `±Infinity`/`NaN`/倒置上下界并修复反推 `base_kv` 浮点尾差；`powsybl.py` 授权前预读 `slg_positions` 并核验 SHA-256、用 `number()` 校验坐标并防 `TemporaryDirectory` 异常覆盖；`service._report()` 禁止 `n1_results` 无 `run` 注入未核验结果；`slg.py` 增加 `_physical()` 有界读与布尔校验；`mcp_server.py` 兼容无参 `arguments=None` 并递归拒非有限浮点；`common.number()` 限制 128 字符长度防超长数字 DoS，`new_run()` 补齐创建后物理校验。
-- **安装启动器与建模补盲**：`tools/bootstrap.ps1` 与 `01-install.sh` 排除当前目录、源码目录、工作区及链接路径防二进制植入；`02-test.cmd`/`03-collect.cmd` 补齐 `-E -s -B`；`install.py` 拒绝 UNC 工作区；`modeling/network.py` 拒负 `x0m_ohm`、校验钟点数 `0..12` 与中/低压三角形绕组非法接地；`modeling/project.py` 在 `ST.L2`/`ST.L3` 正确输出停运标志 `0`。
-- 新增 `tests/test_v285_security_and_audit_fixes.py` 14 项回归测试。
+- **子进程隔离、隐私审查与防篡改加固**：`scratch.py` 新增 `_sanitize_env()` 剔除凭据与危险 `PYTHON*` 钩子并接入 `child_environment()` 与 `desktop("launch")`；`workspace_mgr.py` 强化 `run_staged_script()` 参数校验与 `-E -s -B` 隔离，`_privacy_check()` 取消超限静默放行（统一 64 MB 拦截）、拦截 OOXML 内嵌 `vbaProject.bin` 与禁用脚本扩展名、扫描 `.pdf` 明文路径/密钥并支持 UTF-16 BOM/空字节解码复检；`bridges.py`/`service.py` 复核授权 `input_hash` 与 MATPOWER 安装摘要并对临时目录启用 `ignore_cleanup_errors=True`。
+- **桌面、启动器与打包安全收紧**：`desktop.py` 的 `_target()` 改用 `_physical()` 拒链接/重解析点并新增 `_CONSUMED_TOKENS` 防写动作令牌重放；`windows_test.py` 禁止 `--confirm` 隐式加载 `profile.json`；`capture.ps1` 自动定位非 `WindowsApps`/非重解析点 Python、`try/finally` 恢复编码环境并以 `-E -s -B -X utf8` 启动；`route.py` 锁定导出父目录与目标文件 `_physical` 身份；`collect_drawings.py` 校验 `trim_margin` 并保护 `.glob()`；`tools/package.py` 追加 API 密钥检测；`tools/auto_install.py` 规范工作区 `.expanduser()` 并兼容缺失 `SystemRoot`。
+- **物理精度、解析兼容性与单线图检测升级**：`theoretical.py` 在电源可达连通分量上判定环路（保留平行双回多边）并为全零等值阻抗加 `> 1e-12` 守卫；`transformer.py` 对三绕组变分侧独立求极值并跳过停运绕组；`slg.py` 采用精确 Liang-Barsky 斜线-矩形相交并按母线方向计算四至包络；`xiidm.py` 过滤未被在运支路引用的 `internal=True` 虚拟星点母线；`audit.py` 将非 `cdb_bus.Base_kV` 的浮点 `NaN` 映射为 `None`（仍拒 `±Inf`）；`native.py` 新增 `_topology_with_deleted()` 支持 `NULL*` 占位槽位计数与 `LF.LP1` 跳过并保持 `_topology()` 2 元组兼容。
+- 新增 `tests/test_v286_deep_hardening.py` 17 项回归测试。
 
 ### 升级
 
 - 已安装用户运行 `04-update.cmd` 或 `sh 04-update.sh`；CC Switch 用户同步仓库后更新运行环境。
 - 默认按需启动 MCP。手动安装时可根据需要设置 `PSASP_REGISTER_MCP=1` 注册。
 - 如需 PowSyBl 无头出图，请在安装前设置 `PSASP_WITH_POWSYBL=1`（或单独安装可选 `pypowsybl==1.16.1`）。
-- 可下载 `psasp-powerflow-skill-v2.8.5.zip`，校验 `SHA256SUMS.txt` 后按安装指南部署。
+- 可下载 `psasp-powerflow-skill-v2.8.6.zip`，校验 `SHA256SUMS.txt` 后按安装指南部署。

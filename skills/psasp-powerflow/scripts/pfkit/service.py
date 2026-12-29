@@ -310,7 +310,7 @@ def _bridge(req):
         from . import powsybl
         payload = powsybl._launch(req)
     else:
-        payload = bridges.run(req.engine, req.src, req.dest, req.opt)
+        payload = bridges.run(req.engine, req.src, req.dest, req.opt, approval=req.approval)
     payload["ok"] = payload.get("converged") is True
     return payload
 
