@@ -482,17 +482,17 @@ class _Win:
                 return
             for i in range(got.value):
                 item = arr[i]
-                nm, en = _acc_info(ptr, i + 1)
-                if item.vt == 3:
-                    if nm:
-                        cmd_seq[0] += 1
-                        items.append(dict(command=0x8000 + cmd_seq[0],
-                                          path=" / ".join((*ancestors, nm)),
-                                          enabled=en, backend="msaa"))
-                elif item.vt == 9 and item.data and depth < 1:
-                    sub = c.c_void_p(item.data)
-                    sacc = c.c_void_p()
-                    try:
+                try:
+                    nm, en = _acc_info(ptr, i + 1)
+                    if item.vt == 3:
+                        if nm:
+                            cmd_seq[0] += 1
+                            items.append(dict(command=0x8000 + cmd_seq[0],
+                                              path=" / ".join((*ancestors, nm)),
+                                              enabled=en, backend="msaa"))
+                    elif item.vt == 9 and item.data and depth < 1:
+                        sub = c.c_void_p(item.data)
+                        sacc = c.c_void_p()
                         svt = c.cast(sub, c.POINTER(c.POINTER(c.c_void_p))).contents
                         qi = c.WINFUNCTYPE(c.c_long, c.c_void_p, c.POINTER(_GUID), c.POINTER(c.c_void_p))(svt[0])
                         before_len = len(items)
@@ -511,8 +511,8 @@ class _Win:
                             items.append(dict(command=0x8000 + cmd_seq[0],
                                               path=" / ".join((*ancestors, nm)),
                                               enabled=en, backend="msaa"))
-                    finally:
-                        oleaut.VariantClear(c.byref(item))
+                finally:
+                    oleaut.VariantClear(c.byref(item))
 
         co_hr = ole32.CoInitialize(None)
         results = []

@@ -167,7 +167,12 @@ class Context:
                     if node not in net.index:
                         self.sequential.append(dict(item=label, **where, checked_at=spot, status="DEENERGIZED"))
                         continue
-                    value = measure(self.fault(name, spot, kind))
+                    fault_after = self.fault(name, spot, kind)
+                    value = measure(fault_after)
+                    if (value is not None and value <= 1e-6 and kind in ("1ph", "2phg")
+                            and (not fault_after.get("zero_path") or fault_after.get("i3i0_ka", 0.0) <= 1e-6)):
+                        self.sequential.append(dict(item=label, **where, checked_at=spot, status="NO_ZERO_PATH"))
+                        continue
                     check(value is not None and value > 1e-6, f"{label} 在 {name} 后仍无有效故障电流")
                     self.sequential.append(dict(item=label, **where, checked_at=spot, status="EVALUATED", current_ka=value))
                     where = dict(mode=name, location=spot, type=kind, sequential=True)

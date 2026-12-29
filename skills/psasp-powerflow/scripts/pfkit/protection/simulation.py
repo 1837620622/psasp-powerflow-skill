@@ -97,11 +97,12 @@ def _picked_stages(net, result, entries, prots, three):
     """Yield *all* picked-up elements. A slower stage may still be timing after a topology change."""
     for pid, entry in entries.items():
         p = prots[pid]
-        if p.get("transformer") and entry.get("transformer"):
+        if p.get("transformer") and entry.get("transformer") and not entry["transformer"].get("skipped"):
             tid = p["transformer"]
             branch = three[tid]["windings"]["H"] if tid in three else tid
             hv = next((b["imax_ka"] for b in result["branches"] if b["id"] == branch), 0.0)
-            backup = next((s for s in entry["transformer"]["stages"] if s["key"] == "TBAK"), None)
+            backup = next((s for s in entry["transformer"].get("stages", [])
+                           if s.get("key") == "TBAK" and not s.get("skipped") and "iset_ka" in s), None)
             if backup and hv >= backup["iset_ka"]:
                 yield pid, "transformer", backup, hv
         if not p.get("line"):
@@ -244,7 +245,14 @@ def simulate(model, setting_result, events, coeffs):
                     cleared = t_now
                 timers.clear()
             if r is None and not pending:
-                arc = {pid: entries[pid]["recloser"]["stages"][0] for pid in opened if entries[pid].get("recloser")}
+                arc = {}
+                for pid in opened:
+                    rec = entries[pid].get("recloser")
+                    if not rec or rec.get("skipped"):
+                        continue
+                    stages = rec.get("stages") or []
+                    if stages and not stages[0].get("skipped") and "t_s" in stages[0]:
+                        arc[pid] = stages[0]
                 if not arc or reclosed:
                     break
                 if step == MAX_ACTIONS:
@@ -278,7 +286,8 @@ def simulate(model, setting_result, events, coeffs):
             picked = _picked_stages(net, r, entries, prots, three) if r and not negligible else ()
             t_now, trips = _next_trips(picked, t_now, timers, pending, reclosed, tb)
             if not trips:
-                seq.append(dict(t_s=round(t_now, 3), event="无保护动作，故障未切除", fault_ka=round(r["fault_ka"], 4)))
+                seq.append(dict(t_s=round(t_now, 3), event="无保护动作，故障未切除",
+                                fault_ka=round(r["fault_ka"], 4) if r else None))
                 break
             for pid, trip in sorted(trips.items()):
                 p = prots[pid]

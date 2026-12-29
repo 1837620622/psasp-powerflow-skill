@@ -70,7 +70,7 @@ def setting(ctx, p, down):
         return dict(stage="零序Ⅱ段", key="I02", iset_ka=i2, t_s=slow["t_s"] + k["dt"], basis=basis,
                     partner=partner, partner_stage=key, line_stage="I02" if changed else key,
                     reference_where=ref.get("where"), time_partner=time_partner, formula=formula, values=values,
-                    where=w_min, checks=[judge("灵敏系数", imin / i2, need, basis="本线末端接地故障最小 3I0")])
+                    where=w_min, checks=[judge("灵敏系数", imin / i2 if i2 > 0 else 0.0, need, basis="本线末端接地故障最小 3I0")])
 
     s2 = pick(partners, False)
     revisions = []
@@ -78,7 +78,7 @@ def setting(ctx, p, down):
         alt = pick(alternatives, True)
         if alt["iset_ka"] < s2["iset_ka"]:
             def record(s):
-                return dict(iset_ka=s["iset_ka"], t_s=s["t_s"], ksen=imin / s["iset_ka"])
+                return dict(iset_ka=s["iset_ka"], t_s=s["t_s"], ksen=imin / s["iset_ka"] if s["iset_ka"] > 0 else 0.0)
             revisions.append(dict(stage="零序Ⅱ段", before=record(s2), after=record(alt),
                                   reason="与下级零序Ⅰ段配合时灵敏度不足，改与下级零序Ⅱ段配合"))
             s2 = alt
@@ -88,9 +88,11 @@ def setting(ctx, p, down):
     for q in ctx.downstream(p):
         res = down.get(q["id"], {}).get("zero_sequence")
         if res and res.get("stages"):
-            t_down.append(res["stages"][-1]["t_s"])
+            valid_t = [s["t_s"] for s in res["stages"] if not s.get("skipped") and "t_s" in s]
+            if valid_t:
+                t_down.append(valid_t[-1])
     t3 = max([s2["t_s"] + k["dt"]] + [t + k["dt"] for t in t_down])
-    checks = [judge("近后备灵敏系数", imin / i3, k.required("ksen_i3_near"), basis="本线末端接地故障")]
+    checks = [judge("近后备灵敏系数", imin / i3 if i3 > 0 else 0.0, k.required("ksen_i3_near"), basis="本线末端接地故障")]
     for q in ctx.downstream(p):
         if not q.get("line"):
             continue
@@ -99,7 +101,7 @@ def setting(ctx, p, down):
                                  elements=[p["line"], q["line"]], label=f"{p['id']} 零序末段远后备 {q['id']}")
         except NoAvailableFault:
             continue
-        checks.append(judge(f"远后备灵敏系数（{q['id']} 末端）", rem / i3, k.required("ksen_i3_remote"),
+        checks.append(judge(f"远后备灵敏系数（{q['id']} 末端）", rem / i3 if i3 > 0 else 0.0, k.required("ksen_i3_remote"),
                             basis="相邻线路末端接地故障"))
     s3 = dict(stage="零序Ⅲ段", key="I03", iset_ka=i3, t_s=t3, values=dict(I0_min_ka=imin), where=w_min,
               formula=f"I03 ≤ {k['i0_last_max_a']:g} A，且不大于 0.8×I02", basis="最末段按规程上限及灵敏度取值",

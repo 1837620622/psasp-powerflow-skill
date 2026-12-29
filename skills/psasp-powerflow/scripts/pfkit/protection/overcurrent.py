@@ -144,7 +144,7 @@ def stage2(ctx, p, down, first=None):
                      where=where, line_stage="I2" if changed else "I1", time_partner=slow["partner"],
                      t_s=slow["t_s"] + ctx.k["dt"],
                      values=dict(item["values"], Ik2_min_ka=ikmin, Ksen_required=need),
-                     checks=[judge("灵敏系数", ikmin / iset, need, basis="Ⅱ段按本线末端最小两相短路校验")])
+                     checks=[judge("灵敏系数", ikmin / iset if iset > 0 else 0.0, need, basis="Ⅱ段按本线末端最小两相短路校验")])
         if changed:
             prefix = "灵敏度不足，改" if item["partner_stage"] == "I2" else "改与下级电流Ⅱ段配合，"
             stage["basis"] = prefix + item["basis"]
@@ -157,7 +157,7 @@ def stage2(ctx, p, down, first=None):
         alt = pick(revised, True)
         if alt["iset_ka"] < stage["iset_ka"]:
             def record(s):
-                return dict(iset_ka=s["iset_ka"], t_s=s["t_s"], ksen=ikmin / s["iset_ka"])
+                return dict(iset_ka=s["iset_ka"], t_s=s["t_s"], ksen=ikmin / s["iset_ka"] if s["iset_ka"] > 0 else 0.0)
             revision = dict(stage="Ⅱ段", before=record(stage), after=record(alt),
                             reason="与下级Ⅰ段配合时灵敏度不满足")
             stage = alt
@@ -175,8 +175,9 @@ def stage3(ctx, p, down, *, t2=0.0):
         res = down.get(q["id"], {})
         for key in ("overcurrent", "transformer"):
             if res.get(key):
-                t_down.append(max(s.get("t2_s", s.get("t_s", 0.0)) for s in res[key]["stages"]
-                                  if not s.get("skipped")))
+                active_t = [s.get("t2_s", s.get("t_s", 0.0)) for s in res[key]["stages"] if not s.get("skipped")]
+                if active_t:
+                    t_down.append(max(active_t))
     t = max([t2, *t_down]) + k["dt"]
     near, w_near = ctx.end_min(p, lambda r: ctx.through(p, r), ["2ph"], f"{p['id']} Ⅲ段近后备")
     checks = [judge("近后备灵敏系数", near / iset, k.required("ksen_i3_near"), basis="本线末端最小两相短路")]

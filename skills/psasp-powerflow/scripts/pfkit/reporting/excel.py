@@ -1,6 +1,9 @@
 """Plain result workbooks: model parameters, power flow and short-circuit tables."""
 from __future__ import annotations
 
+import math
+import re
+
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -23,16 +26,39 @@ def _value(v):
     if isinstance(v, dict):
         return v.get("text") or ", ".join(f"{k}={x}" for k, x in v.items())
     if isinstance(v, float):
+        if math.isnan(v):
+            return "—"
+        if math.isinf(v):
+            return "∞" if v > 0 else "-∞"
         r = round(v, 6)
         return 0.0 if r == 0.0 else r
     return v
 
 
+def safe_sheet_name(book, title: str) -> str:
+    """清洗工作表名非法字符、截断至 31 字符并避免重名。"""
+    cleaned = re.sub(r"[:\\/?*\[\]]", "_", str(title or "Sheet")).strip().strip("'") or "Sheet"
+    base = cleaned[:31].strip("'") or "Sheet"
+    existing = {ws.title.casefold() for ws in book.worksheets}
+    if base.casefold() not in existing:
+        return base
+    n = 2
+    while True:
+        suffix = f"_{n}"
+        cand = (base[:31 - len(suffix)].strip("'") or "Sheet") + suffix
+        if cand.casefold() not in existing:
+            return cand
+        n += 1
+
+
 def sheet(book, title, header, rows, *, widths=None):
-    ws = book.create_sheet(title[:31])
+    ws = book.create_sheet(safe_sheet_name(book, title))
     ws.append([h for h, _ in header])
     for row in rows:
-        ws.append([_value(row.get(k)) if isinstance(row, dict) else _value(row[i]) for i, (_, k) in enumerate(header)])
+        ws.append([
+            _value(row.get(k)) if isinstance(row, dict) else _value(row[i] if i < len(row) else None)
+            for i, (_, k) in enumerate(header)
+        ])
     finish(ws, widths)
     return ws
 
@@ -61,6 +87,11 @@ def finish(ws, widths=None, *, formula_columns=()):
             # openpyxl auto-detects formulas and Excel errors even in labels and identifiers.
             if c.data_type == "e" or (c.data_type == "f" and (r == 1 or c.column_letter not in formula_columns)):
                 c.data_type = "s"
+                c.quotePrefix = True
+            elif (isinstance(c.value, str) and (r == 1 or c.column_letter not in formula_columns)
+                  and c.value.lstrip().startswith(("=", "+", "-", "@"))):
+                c.data_type = "s"
+                c.quotePrefix = True
             if r == 1:
                 c.fill = HEAD_FILL
                 c.font = HEAD

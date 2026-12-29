@@ -39,7 +39,8 @@ def _project(root, label):
     check(root.name.casefold() not in {"temp", "native-temp", "runs", "db", ".git"}
           and not any(p.suffix.casefold() == ".psasp" or p.name.casefold() in {"lf.l0", "manifest.json"}
                       for p in root.iterdir()), "请使用工程、原始卡片和封存结果之外的工作区")
-    check(label and all(c.isalpha() or c in "-_" for c in label), "用途名只用文字、短横线或下划线")
+    check(isinstance(label, str) and 1 <= len(label) <= 48 and all(c.isalnum() or c in "-_" for c in label),
+          "用途名仅用 1 至 48 位文字、数字、短横线或下划线")
     return root
 
 
@@ -153,7 +154,7 @@ def run_script(root, label, name, arguments=(), *, timeout=120):
     path = inside(work, name)
     original = _stamp(path)
     checksum = digest(path)
-    check(type(timeout) is int and timeout > 0, "timeout 应为正整数秒")
+    check(type(timeout) is int and 1 <= timeout <= 3600, "timeout 应为 1 至 3600 之间的整数秒")
     report = {}
     result = dict(directory=str(work), file=str(path), sha256=checksum, cleanup=report)
     with child_environment(work, report=report) as env:
@@ -193,7 +194,9 @@ def main(argv=None):
         check(not args.move or args.archive, "--move 仅用于明确列出的压缩归档")
         check(not args.args or args.run, "--args 仅用于运行自建脚本")
         if args.save:
-            result = save_script(args.root, args.label, args.save, sys.stdin.buffer.read())
+            raw = sys.stdin.buffer.read(8_000_001)
+            check(len(raw) <= 8_000_000, "辅助脚本超出 8 MB 上限")
+            result = save_script(args.root, args.label, args.save, raw)
         elif args.run:
             result = run_script(args.root, args.label, args.run, args.args, timeout=args.timeout)
         else:

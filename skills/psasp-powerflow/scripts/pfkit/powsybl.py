@@ -13,7 +13,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from . import bridges, consent
-from .common import Problem, _physical, check, digest, fingerprint, inside, load, save, table
+from .common import Problem, _physical, check, digest, fingerprint, inside, load, number, save, table
 
 
 def _options(options, example):
@@ -231,7 +231,7 @@ def _verify_diagrams(dest: Path, diagrams: list[dict], frames: dict, levels_coun
                     continue
                 for geom in grp_el.iter():
                     pts = (geom.get("points") or "") + " " + (geom.get("d") or "")
-                    if "NaN" in pts or "nan" in pts.lower().split():
+                    if re.search(r"(?<![a-z])[mlhvcsqtaz]?nan(?![a-z])", pts, re.I):
                         mismatches.append(f"{item['file']}: NAD 图形坐标含无效值 NaN")
                         break
                 else:
@@ -560,12 +560,13 @@ def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str], frames: dict |
         if vid not in valid_ids or vid in seen:
             continue
         seen.add(vid)
-        x, y = float(item["x"]), float(item["y"])
+        check(isinstance(item, dict) and "x" in item and "y" in item, "slg_positions 坐标项缺少 x 或 y")
+        x, y = number(item["x"]), number(item["y"])
         coords[vid] = (x, y)
-        lsx = float(item.get("legend_shift_x", 95.0))
-        lsy = float(item.get("legend_shift_y", -40.0))
-        lcx = float(item.get("legend_connection_shift_x", lsx))
-        lcy = float(item.get("legend_connection_shift_y", lsy + 25.0))
+        lsx = number(item.get("legend_shift_x", 95.0))
+        lsy = number(item.get("legend_shift_y", -40.0))
+        lcx = number(item.get("legend_connection_shift_x", lsx))
+        lcy = number(item.get("legend_connection_shift_y", lsy + 25.0))
         # Guard against zero connection shift which causes NaN text-edge polylines in PowSyBl NAD.
         if vid in valid_vl_ids and abs(lcx) < 1e-6 and abs(lcy) < 1e-6:
             lcx = lsx if abs(lsx) >= 1e-6 else 95.0

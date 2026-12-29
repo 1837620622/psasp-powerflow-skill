@@ -42,10 +42,11 @@ def neutral_pu(neutral, kv, base_mva):
 
 def source(item, level, base_mva):
     sk = item["sk_max_mva"] if level == "max" else item["sk_min_mva"]
-    x1 = base_mva / sk
-    z1 = complex(item.get("r_x", 0.0) * x1, x1)
+    rx = item.get("r_x", 0.0)
+    x1 = (base_mva / sk) / math.hypot(1.0, rx)
+    z1 = complex(rx * x1, x1)
     x0 = item.get("x0_max_pu") if level == "max" else item.get("x0_min_pu")
-    z0 = complex(0, x0) if x0 else z1 * item.get("x0_x1", 1.0)
+    z0 = complex(0, x0) if x0 is not None else z1 * item.get("x0_x1", 1.0)
     return dict(z1=z1, z2=z1, z0=z0 if item.get("grounded", True) else None)
 
 

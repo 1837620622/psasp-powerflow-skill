@@ -32,8 +32,15 @@ def _fmt(value: float) -> str:
     return f"{value:.8g}"
 
 
+def _attr(text) -> str:
+    return escape(str(text), {'"': "&quot;", "'": "&apos;"})
+
+
 def _xml_id(raw: str) -> str:
-    return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in str(raw)).strip("_") or "E"
+    cleaned = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in str(raw)).strip("_-") or "E"
+    if not cleaned[0].isalpha() and cleaned[0] != "_":
+        return f"N_{cleaned}"
+    return cleaned
 
 
 class _UniqueIdAllocator:
@@ -253,10 +260,12 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
         qmin_pu = _opt_num(row, col_pg + 5)
         pmax_pu = _opt_num(row, col_pg + 6)
         pmin_pu = _opt_num(row, col_pg + 7)
-        qmax = qmax_pu * base_mva if (qmax_pu is not None and qmin_pu is not None and qmax_pu > qmin_pu) else 99999.0
-        qmin = qmin_pu * base_mva if (qmax_pu is not None and qmin_pu is not None and qmax_pu > qmin_pu) else -99999.0
-        pmax = pmax_pu * base_mva if (pmax_pu is not None and pmin_pu is not None and pmax_pu > pmin_pu) else 99999.0
-        pmin = pmin_pu * base_mva if (pmax_pu is not None and pmin_pu is not None and pmax_pu > pmin_pu) else -99999.0
+        qmax = qmax_pu * base_mva if (qmax_pu is not None and qmin_pu is not None and qmax_pu >= qmin_pu) else 99999.0
+        qmin = qmin_pu * base_mva if (qmax_pu is not None and qmin_pu is not None and qmax_pu >= qmin_pu) else -99999.0
+        pmax = pmax_pu * base_mva if (pmax_pu is not None and pmin_pu is not None and pmax_pu >= pmin_pu) else 99999.0
+        pmin = pmin_pu * base_mva if (pmax_pu is not None and pmin_pu is not None and pmax_pu >= pmin_pu) else -99999.0
+        if is_slack and pmax == pmin:
+            pmax, pmin = 99999.0, -99999.0
         if pg_mw > pmax:
             pmax = max(pmax, abs(pg_mw) * 1.5 + 100.0)
         if pg_mw < pmin:
@@ -397,7 +406,7 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
     xml = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<iidm:network xmlns:iidm="{XIIDM_NS}" xmlns:slt="{SLT_NS}" '
-        f'id="{escape(net_id)}" caseDate="2026-01-01T00:00:00.000Z" '
+        f'id="{_attr(net_id)}" caseDate="2026-01-01T00:00:00.000Z" '
         'forecastDistance="0" sourceFormat="PSASP-LF" '
         'minimumValidationLevel="STEADY_STATE_HYPOTHESIS">',
     ]
@@ -406,14 +415,14 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
         sid = f"S{s_root}"
         sub_ids.append(sid)
         top_bus = max(sorted(bus_list), key=lambda bid: (float(nodes[bid][1]), -bid))
-        sname = escape(str(nodes[top_bus][0]).strip() or sid)
+        sname = _attr(str(nodes[top_bus][0]).strip() or sid)
         xml.append(f'    <iidm:substation id="{sid}" name="{sname}">')
         for b in sorted(bus_list):
             vlid = f"VL{b}"
             vl_ids.append(vlid)
             nom_v = float(nodes[b][1])
             lo_v, hi_v = _voltage_band(nom_v, v35, v20)
-            bname = escape(str(nodes[b][0]).strip() or f"Bus{b}")
+            bname = _attr(str(nodes[b][0]).strip() or f"Bus{b}")
             xml.append(
                 f'        <iidm:voltageLevel id="{vlid}" name="{bname}" nominalV="{_fmt(nom_v)}" '
                 f'lowVoltageLimit="{_fmt(lo_v)}" highVoltageLimit="{_fmt(hi_v)}" '
@@ -737,7 +746,7 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
     xml = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<iidm:network xmlns:iidm="{XIIDM_NS}" xmlns:slt="{SLT_NS}" '
-        f'id="{escape(net_id)}" caseDate="2026-01-01T00:00:00.000Z" '
+        f'id="{_attr(net_id)}" caseDate="2026-01-01T00:00:00.000Z" '
         'forecastDistance="0" sourceFormat="PSASP-GRID-MODEL" '
         'minimumValidationLevel="STEADY_STATE_HYPOTHESIS">',
     ]
@@ -746,7 +755,7 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
         sid = sub_alloc.get(str(s_root), prefix="S_")
         sub_ids.append(sid)
         top_bid = max(blist, key=lambda bid: float(buses[bid]["kv"]))
-        sname = escape(str(buses[top_bid]["name"]))
+        sname = _attr(str(buses[top_bid]["name"]))
         xml.append(f'    <iidm:substation id="{sid}" name="{sname}">')
         for bid in blist:
             xid = bus_xid[bid]
@@ -754,7 +763,7 @@ def from_grid_model(model_path: Path, dest: Path, options: dict | None = None) -
             vl_ids.append(vlid)
             nom_v = float(buses[bid]["kv"])
             lo_v, hi_v = _voltage_band(nom_v, v35, v20)
-            bname = escape(str(buses[bid]["name"]))
+            bname = _attr(str(buses[bid]["name"]))
             xml.append(
                 f'        <iidm:voltageLevel id="{vlid}" name="{bname}" nominalV="{_fmt(nom_v)}" '
                 f'lowVoltageLimit="{_fmt(lo_v)}" highVoltageLimit="{_fmt(hi_v)}" '

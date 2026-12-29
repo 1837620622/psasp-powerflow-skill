@@ -107,9 +107,11 @@ def run(model, options=None):
         p = ctx.prot[pid]
         if p.get("line") and ("recloser" in p["types"] or opt.get("reclose_all")) and recloser.double_fed(ctx, p):
             required.update(q["id"] for q in ctx.prot.values()
-                            if q.get("line") == p["line"] and q["at"] == p["far"])
+                            if q.get("line") == p["line"] and q["at"] == p["far"] and ctx.protection_modes(q))
     for pid in _order(ctx, required):
         p = ctx.prot[pid]
+        if not ctx.protection_modes(p):
+            continue
         entry = dict(id=pid, name=p["name"], line=p.get("line"), at=p.get("at"), transformer_id=p.get("transformer"),
                      bus=p.get("bus"), ct=(p.get("ct") or {}).get("text"))
         types = p["types"]
@@ -127,6 +129,10 @@ def run(model, options=None):
         if p.get("bus") and "bus_differential" in types:
             entry["bus_differential"] = advanced.bus_differential(ctx, p)
         results[pid] = entry
+    for pid, entry in results.items():
+        p = ctx.prot[pid]
+        if p.get("transformer") and "transformer" in entry:
+            transformer.attach_neutral_zero_sequence(ctx, p, entry, results)
     for pid in chosen:
         p = ctx.prot[pid]
         if "zero_sequence" in results[pid]:

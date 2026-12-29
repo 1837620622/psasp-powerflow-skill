@@ -218,7 +218,10 @@ def verify(folder):
 
 
 def cell(value):
-    if isinstance(value, str) and value.lstrip().startswith(("=", "@", "+", "-", "\t")):
+    if isinstance(value, str) and (
+        value.startswith(("\t", "\r", "\n"))
+        or value.lstrip().startswith(("=", "@", "+", "-", "|"))
+    ):
         return "'" + value
     return value
 
@@ -236,7 +239,8 @@ def table(path, rows):
 def text_file(path):
     from .textcodec import decode
     path = Path(path)
-    check(path.is_file() and not path.is_symlink() and path.stat().st_size < 64_000_000,
+    info = _physical(path)
+    check(info is not None and stat.S_ISREG(info.st_mode) and info.st_size < 64_000_000,
           "拒绝链接、特殊文件或过大文件")
     try:
         return decode(path.read_bytes())[0]

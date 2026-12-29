@@ -19,7 +19,10 @@ POSITIONS = (0.1, 10, 90, 99.9)
 
 def _remote(ctx, entry):
     p = ctx.prot[entry["id"]]
-    block = entry["distance"]
+    block = entry.get("distance")
+    if (not block or block.get("skipped") or not block.get("stages")
+            or block["stages"][0].get("skipped") or "zset_ohm" not in block["stages"][0]):
+        return
     phi = block["line_angle_deg"]
     limit = block["stages"][0]["zset_ohm"]
     k0 = cmath.rect(block["k0"]["mag"], math.radians(block["k0"]["deg"]))

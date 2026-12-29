@@ -45,32 +45,38 @@ def phases(i0, i1, i2):
     return (i0 + i1 + i2, i0 + A * A * i1 + A * i2, i0 + A * i1 + A * A * i2)
 
 
+def _safe_div(num, denom, label):
+    check(abs(denom) > EPS, f"{label}阻抗近似为零，无法求取短路电流")
+    return num / denom
+
+
 def _par(a, b):
     if a is None:
         return b
     if b is None:
         return a
+    check(abs(a + b) > EPS, "并联序阻抗发生串联谐振或近似为零")
     return a * b / (a + b)
 
 
 def sequence_currents(ftype, z1, z2, z0, zf, v):
     """Return (I1, I2, I0) at the fault point, phase a (or b-c for 2ph) as reference."""
     if ftype == "3ph":
-        return v / (z1 + zf), 0j, 0j
+        return _safe_div(v, z1 + zf, "三相短路"), 0j, 0j
     if ftype == "2ph":
-        i1 = v / (z1 + z2 + zf)
+        i1 = _safe_div(v, z1 + z2 + zf, "两相短路")
         return i1, -i1, 0j
     if ftype == "1ph":
         if z0 is None:
             return 0j, 0j, 0j
-        i = v / (z1 + z2 + z0 + 3 * zf)
+        i = _safe_div(v, z1 + z2 + z0 + 3 * zf, "单相接地")
         return i, i, i
     z0f = None if z0 is None else z0 + 3 * zf
-    i1 = v / (z1 + _par(z2, z0f))
+    i1 = _safe_div(v, z1 + _par(z2, z0f), "两相接地")
     if z0f is None:
         return i1, -i1, 0j
-    i2 = -i1 * z0f / (z2 + z0f)
-    i0 = -i1 * z2 / (z2 + z0f)
+    i2 = _safe_div(-i1 * z0f, z2 + z0f, "两相接地负序")
+    i0 = _safe_div(-i1 * z2, z2 + z0f, "两相接地零序")
     return i1, i2, i0
 
 
@@ -133,7 +139,9 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
         coupled = net.zero_current(br["id"], lambda name: vseq(name)[0]) if br["kind"] == "line" else None
         if coupled is not None:
             return coupled
-        return (vi[0] - vj[0]) / br["z0"] if br.get("z0") is not None else 0j
+        if br.get("z0") is None:
+            return 0j
+        return _safe_div(vi[0] - vj[0], br["z0"], f"支路 {br['id']} 零序")
 
     branches = []
     complex_i = {}
@@ -144,8 +152,8 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
         vi, vj = vseq(br["i"]), vseq(br["j"])
         # Series currents in the i-side frame: undo the j-side rotation across a transformer.
         q = rot(br["i"]) / rot(br["j"])
-        c1 = (vi[1] - vj[1] * q) / br["z1"]
-        c2 = (vi[2] - vj[2] / q) / br["z2"]
+        c1 = _safe_div(vi[1] - vj[1] * q, br["z1"], f"支路 {br['id']} 正序")
+        c2 = _safe_div(vi[2] - vj[2] / q, br["z2"], f"支路 {br['id']} 负序")
         c0 = zero(br, vi, vj)
         base_i = i_base_ka(net.buses[br["i"]]["kv"], net.base)
         extra = {}
@@ -157,10 +165,10 @@ def solve(net, bus, ftype, *, zf_ohm=0.0, prefault_v=1.0, observe=None, keep_com
             j0, j1, j2 = c0, c1 / q, c2 * q
             if br.get("z0_shunt") is not None:
                 if br["zero_path"] == "hv-shunt":
-                    c0 = vi[0] / br["z0_shunt"]
+                    c0 = _safe_div(vi[0], br["z0_shunt"], f"变压器 {br['id']} 高压侧零序支路")
                     extra.update(neutral_3i0_ka=3 * abs(c0) * base_i, neutral_side=br["i"])
                 else:
-                    j0 = -vj[0] / br["z0_shunt"]
+                    j0 = _safe_div(-vj[0], br["z0_shunt"], f"变压器 {br['id']} 低压侧零序支路")
                     extra.update(neutral_3i0_ka=3 * abs(j0) * base_j, neutral_side=br["j"])
             ja, jb, jc = phases(j0, j1, j2)
             extra.update(j_i0_ka=abs(j0) * base_j, j_i1_ka=abs(j1) * base_j, j_i2_ka=abs(j2) * base_j,

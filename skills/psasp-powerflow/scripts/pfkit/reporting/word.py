@@ -1,12 +1,23 @@
 """Academic .docx writer with GB/T 7713 five-point three-line tables, captions, headers/footers and real PNG embedding."""
 from __future__ import annotations
 
+import re
 import struct
 import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 from ..common import check
+
+_XML_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _xml_text(value) -> str:
+    return escape(_XML_ILLEGAL.sub("", str(value)))
+
+
+def _xml_attr(value) -> str:
+    return escape(_XML_ILLEGAL.sub("", str(value)), {'"': "&quot;", "'": "&apos;"})
 
 _FIXED = (2026, 1, 1, 0, 0, 0)
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
@@ -83,7 +94,7 @@ def _header_xml(text: str) -> str:
         '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="666666"/></w:pBdr>'
         '</w:pPr>'
         f'<w:r><w:rPr>{_fonts("宋体", 18)}<w:color w:val="444444"/></w:rPr>'
-        f'<w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p></w:hdr>'
+        f'<w:t xml:space="preserve">{_xml_text(text)}</w:t></w:r></w:p></w:hdr>'
     )
 
 
@@ -176,7 +187,7 @@ class Document:
             if k:
                 runs.append("<w:r><w:br/></w:r>")
             runs.append("<w:r>" + ("<w:rPr><w:b/></w:rPr>" if bold else "") +
-                        f'<w:t xml:space="preserve">{escape(line)}</w:t></w:r>')
+                        f'<w:t xml:space="preserve">{_xml_text(line)}</w:t></w:r>')
         self.body.append(f"<w:p>{ppr}{''.join(runs)}</w:p>")
 
     def heading(self, text, level=1):
@@ -197,11 +208,12 @@ class Document:
         align: list[str] | None = None,
     ):
         """Render a publication-grade GB/T 7713 five-point three-line academic table."""
+        check(bool(header), "表格表头不能为空")
         if caption:
             self._table_no += 1
             self.body.append(
                 '<w:p><w:pPr><w:pStyle w:val="Caption"/><w:keepNext/></w:pPr>'
-                f'<w:r><w:t xml:space="preserve">表 {self._table_no}  {escape(str(caption))}</w:t></w:r></w:p>'
+                f'<w:r><w:t xml:space="preserve">表 {self._table_no}  {_xml_text(caption)}</w:t></w:r></w:p>'
             )
 
         pcts = _column_pcts(header, rows, col_widths)
@@ -225,7 +237,7 @@ class Document:
             for k, seg in enumerate(str(raw_text).split("\n")):
                 if k:
                     parts.append("<w:r><w:br/></w:r>")
-                parts.append(f'<w:r><w:rPr>{rpr_xml}</w:rPr><w:t xml:space="preserve">{escape(seg)}</w:t></w:r>')
+                parts.append(f'<w:r><w:rPr>{rpr_xml}</w:rPr><w:t xml:space="preserve">{_xml_text(seg)}</w:t></w:r>')
             return "".join(parts)
 
         def cell(text, col_idx: int, *, bold=False, header_rule=False, keep_next=False):
@@ -304,7 +316,7 @@ class Document:
             '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
             '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
             '<pic:pic><pic:nvPicPr>'
-            f'<pic:cNvPr id="{cnvpr_id}" name="{escape(path.name)}"/>'
+            f'<pic:cNvPr id="{cnvpr_id}" name="{_xml_attr(path.name)}"/>'
             '<pic:cNvPicPr/></pic:nvPicPr>'
             '<pic:blipFill>'
             f'<a:blip r:embed="{rid}"/>'

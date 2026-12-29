@@ -455,12 +455,20 @@ def normalize(raw: dict) -> dict:
         check(smin <= smax, f"{w} 最小短路容量不能大于最大短路容量")
         if s.get("x0_x1") is None and s.get("x0_max_pu") is None:
             model["assumptions"].append(f"{w} 无零序等值，按 X0/X1=1.0 估算")
+        rx = _f(s, "r_x", 0.0, where=w)
+        check(rx >= 0, f"{w} 参数 r_x 不能为负")
+        x0_max = _f(s, "x0_max_pu", required=False, positive=True, where=w)
+        x0_min = _f(s, "x0_min_pu", required=False, positive=True, where=w)
+        if x0_max is not None and x0_min is None and smin > 0:
+            x0_min = x0_max * (smax / smin)
+        elif x0_min is not None and x0_max is None and smax > 0:
+            x0_max = x0_min * (smin / smax)
         model["sources"].append(dict(
             id=sid, name=str(s.get("name") or sid), bus=bus(s, "bus", w), sk_max_mva=smax, sk_min_mva=smin,
             x0_x1=_f(s, "x0_x1", 1.0, positive=True, where=w),
-            x0_max_pu=_f(s, "x0_max_pu", required=False, positive=True, where=w),
-            x0_min_pu=_f(s, "x0_min_pu", required=False, positive=True, where=w),
-            r_x=_f(s, "r_x", 0.0, where=w), grounded=_flag(s.get("grounded")),
+            x0_max_pu=x0_max,
+            x0_min_pu=x0_min,
+            r_x=rx, grounded=_flag(s.get("grounded")),
             in_service=_flag(s.get("in_service"))))
 
     for n, g in enumerate(raw.get("generators") or [], 1):

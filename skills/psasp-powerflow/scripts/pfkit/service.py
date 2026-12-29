@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import VERSION, audit, binding, bridges, grid, native, operations, protocol, route
-from .common import check, digest, fingerprint, inside, load, new_run, save, seal, table, unique, verify, workspace_root
+from .common import check, digest, fingerprint, inside, load, new_run, number, save, seal, table, unique, verify, workspace_root
 from .probe import probe
 
 WRITES = {"native", "batch", "invoke", "bridge", "act", "fieldtest", "scnative"}
@@ -515,7 +515,7 @@ class Service:
         if filename is not None:
             options = load(self.resolve(filename))
         elif inline is not None:
-            options = json.loads(inline, object_pairs_hook=unique)
+            options = json.loads(inline, object_pairs_hook=unique, parse_constant=number)
         else:
             return {}
         check(isinstance(options, dict), "options 必须为 JSON 对象")

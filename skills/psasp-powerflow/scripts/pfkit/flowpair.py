@@ -47,7 +47,7 @@ def inspect_pair(base, maximum, minimum):
         networks.append((case["base_mva"], nodes, branches))
         cases.append(dict(drawing=label, name=case["case_name"], case_no=case["case_no"],
                           input_hash=raw["input_hash"], base_mva=case["base_mva"],
-                          load_raw=sum(loads), last_iteration=raw["trace"][-1],
+                          load_raw=sum(loads), last_iteration=raw["trace"][-1] if raw["trace"] else None,
                           result_hashes={k: v["sha256"] for k, v in files.items() if k in native.RESULTS}))
     a, b = cases
     check(networks[0] == networks[1], "两套作业基准、母线或支路不同，请分别核实")

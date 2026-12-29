@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from ..common import Problem
 from ..verification.sensitivity import judge
 from .context import NoAvailableFault
 
@@ -55,12 +56,18 @@ def pilot_differential(ctx, p):
     ik, w = ctx.extreme(lambda r: r["fault_ka"], [ctx.along(p, 0.5), ctx.along(p, 1.0)], ["2ph", "1ph"],
                         mode_kind="min", elements=[p["line"]], label=f"{p['id']} 区内最小故障电流")
     ikr, _ = ctx.extreme(lambda r: r["fault_ka"], [ctx.along(p, 0.5)], ["1ph"], mode_kind="min",
-                         elements=[p["line"]], label=f"{p['id']} 区内经 100Ω 过渡电阻接地")
+                         elements=[p["line"]], label=f"{p['id']} 区内中点金属性单相接地")
     modes = ctx.modes_with([p["line"]])
-    ikr_hr = min(ctx.fault(m, ctx.along(p, 0.5), "1ph", zf=100.0)["fault_ka"] for m in modes) if modes else None
-    checks = [judge("灵敏系数", ik / iop, k.required("ksen_pilot"), basis="区内最小金属性故障")]
-    if ikr_hr:
-        checks.append(judge("高阻接地灵敏系数", ikr_hr / iop, 1.0, basis="线路中点经 100 Ω 接地"))
+    hr_vals = []
+    for m in modes:
+        try:
+            hr_vals.append(ctx.fault(m, ctx.along(p, 0.5), "1ph", zf=100.0)["fault_ka"])
+        except Problem:
+            continue
+    ikr_hr = min(hr_vals) if hr_vals else None
+    checks = [judge("灵敏系数", ik / iop if iop > 0 else 0.0, k.required("ksen_pilot"), basis="区内最小金属性故障")]
+    if ikr_hr is not None:
+        checks.append(judge("高阻接地灵敏系数", ikr_hr / iop if iop > 0 else 0.0, 1.0, basis="线路中点经 100 Ω 接地"))
     stage = dict(stage="纵联差动", key="PILOT", iset_ka=iop, iset_a=iop * 1000, t_s=0.0, ic_a=ic * 1000,
                  formula="Iop = max(Krel × Ic, 0.2 × IL)", where=w, basis="躲线路电容电流和正常不平衡电流",
                  values=dict(Ic_a=ic * 1000, IL_max_a=rated * 1000, Ik_min_ka=ik, Ik_1ph_min_ka=ikr), checks=checks)
@@ -103,8 +110,17 @@ def adaptive(ctx, p):
     from .overcurrent import scan_reach
     rows = []
     for mode in ctx.modes_with([p["line"]]):
-        r = ctx.fault(mode, ctx.along(p, 1.0), "3ph")
+        try:
+            r = ctx.fault(mode, ctx.along(p, 1.0), "3ph")
+        except Problem:
+            rows.append(dict(mode=mode, iset_ka=0.0, iset_a=0.0, range_min=0.0,
+                             skipped=True, reason="该方式下末端短路电流微弱或停运"))
+            continue
         iset = ctx.k["krel_i1"] * ctx.through(p, r)
+        if iset <= 1e-6:
+            rows.append(dict(mode=mode, iset_ka=0.0, iset_a=0.0, range_min=0.0,
+                             skipped=True, reason="该方式下末端短路电流微弱或停运"))
+            continue
         saved = ctx.mode_names
         ctx.mode_names = [mode]
         try:

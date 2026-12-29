@@ -462,7 +462,7 @@ def workbook(folder, result):
         if not isinstance(data[0], dict):
             data = [{"event": str(x)} for x in data]
         keys = list(dict.fromkeys(k for row in data for k in row))
-        ws.append(keys)
+        ws.append([cell(k) for k in keys])
         for row in data:
             ws.append([cell(str(v) if isinstance(v, (list, dict)) else v)
                        for v in (row.get(k) for k in keys)])

@@ -1,5 +1,15 @@
 # 版本记录
 
+## 2.8.3
+
+### 计算、保护整定、仿真与安全边界收尾修复
+
+- **潮流、短路与模型边界修复（`flowpair.py`、`short_circuit/fault.py`、`short_circuit/parser.py`、`modeling/equipment.py`）**：修复 `inspect_pair()` 在空迭代明细 `trace == []` 时的 `IndexError`；短路求解除零与串联谐振（`3ph`/`2ph`/`1ph`/`2phg`/`_par` 及支路阻抗分母）统一经 `_safe_div` 抛出清晰 `Problem`；`parser.read()` 改用 `_physical()` 拒绝链接与特殊文件；`equipment.source()` 修正显式 `x0 == 0.0` 被 `if x0` 误判覆盖的问题。
+- **保护整定、动作仿真与复核防崩溃（`coordination.py`、`overcurrent.py`、`distance.py`、`zero_sequence.py`、`transformer.py`、`advanced.py`、`simulation.py`、`verification/operating.py`）**：`coordination` 过滤在所选方式下停运的对侧重合闸保护；`overcurrent`/`distance`/`zero_sequence`/`transformer` 避免下级保护全部段跳过或零序少于 2 段时触发 `ValueError`/`IndexError`/`KeyError` 并补齐灵敏度正分母守卫；`advanced.pilot_differential()` 修正标签文案并在单一方式中点不带电时安全降级，`adaptive()` 在弱馈或停运方式下跳过计算避免误报 100% 保护范围；`simulation.py` 与 `operating.py` 对跳过的 `TBAK`、`recloser`、距离Ⅰ段及 `r is None` 补齐守卫。
+- **严格校验、清理与 COM 资源释放（`mcp_once.py`、`service.py`、`common.py`、`dynamics.py`、`scratch.py`、`organize_scripts.py`、`desktop.py`）**：`mcp_once.py` 与 `Service.cli_options()` 传 `parse_constant=number` 拒绝 `NaN`/`Infinity`；`common.cell()` 修复前导 `\t`/`\r`/`\n` 与 `|` 注入绕过，`text_file()` 增加 `_physical()` 实体文件校验，`dynamics.py` 表头经 `cell()` 转义；`scratch.py` 兼容 Python 3.11/3.12+ 清理只读临时文件；`organize_scripts.py` 允许 1–48 位含数字用途名、限定 `timeout` 在 1–3600 秒并限制 stdin 8 MB 上限；`desktop.py` 将 MSAA `VariantClear` 移至外层 `finally` 避免深度剪枝泄漏 COM 引用。
+- **物理精度与高危漏洞加审修复（`native_sc.py`、`dynamics.py`、`equipment.py`、`network.py`、`xiidm.py`、`context.py`、`transformer.py`、`powsybl.py`、`audit.py`、`reporting/`）**：`native_sc.py` 先剔除豁免词再检失败，杜绝同行致命错误漏报；`dynamics.py` 功角极值与 180° 失步改按绝对值判定，避免负向减速失步漏判；`equipment.source()` 按 `math.hypot(1.0, r_x)` 归一化阻抗模值，`network.py` 拒负 `r_x` 并按容量比补齐单边 `x0_max_pu`/`x0_min_pu`；`xiidm.py` 全面转义 XML 属性双引号、规范 `_xml_id` 首字符并保留调相机 `Pmax==Pmin==0` 限值；`transformer.py` 提取 `attach_neutral_zero_sequence()` 于主循环后补齐 `T0` 段，彻底消除保护 ID 字典序依赖；`context.end_min()` 正确跳过无零序通路的接地故障方式；`powsybl.py` 改用正则拦截小写 `nan` SVG 坐标并用 `number()` 校验固定坐标；`excel.py` 拦截 `NaN`/`Inf` 并提供 `safe_sheet_name()` 与 `quotePrefix=True` 防公式注入（同步用于 `setting_sheet.py` 及 `number()` 校验 CT 变比），`audit.py` 转义工作簿表头；`word.py`/`latex.py` 清洗 XML 控制字符/转义引号、处理非有限浮点与 `-0.0` 并禁止空表头生成损坏文档。
+- **回归测试**：新增 `tests/test_v283_vulnerability_fixes.py` 共 20 项独立单元测试覆盖上述全部修复点。
+
 ## 2.8.2
 
 ### 物理建模精度与无头出图全链路修复

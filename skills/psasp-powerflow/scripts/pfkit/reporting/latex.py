@@ -4,6 +4,7 @@ Pure text formatting from verified numerical results; zero plotting or external 
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import re
 
@@ -47,6 +48,13 @@ def escape_tex(value) -> str:
     """Escape LaTeX special characters and common scientific Unicode glyphs cleanly."""
     if value is None:
         return "---"
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "---"
+        if math.isinf(value):
+            return r"$\infty$" if value > 0 else r"$-\infty$"
+        if value == 0.0:
+            return "0.0"
     text = " ".join(part.strip() for part in str(value).splitlines() if part.strip())
     return "".join(_TEX_MAP.get(ch, ch) for ch in text)
 
@@ -61,6 +69,8 @@ def booktabs_table(
     note: str | None = None,
 ) -> str:
     """Format a single LaTeX table using booktabs (\\toprule / \\midrule / \\bottomrule)."""
+    if not headers:
+        raise ValueError("表格表头不能为空")
     ncols = len(headers)
     if colspec is None:
         colspec = "l" + "r" * max(0, ncols - 1) if ncols > 1 else "c"

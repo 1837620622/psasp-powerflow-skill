@@ -171,7 +171,7 @@ def run(folder, dest, options, timeout=180, *, approval):
         text = "\n".join(text_parts)
         failures = sorted({
             line.strip() for line in text.splitlines()
-            if _FAILURE.search(line) and not _FAILURE_EXEMPT.search(line)
+            if _FAILURE.search(_FAILURE_EXEMPT.sub("", line))
         })[:20]
         success = bool(_SUCCESS.search(text))
         log.update(outputs=changed, binary_outputs=binary_outputs, success_text=success,

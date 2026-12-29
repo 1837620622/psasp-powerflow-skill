@@ -9,7 +9,7 @@ import sys
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-from pfkit.common import check, unique
+from pfkit.common import check, number, unique
 
 
 def main():
@@ -20,7 +20,7 @@ def main():
     args = parser.parse_args()
     try:
         check(Path(args.root).is_absolute(), "请提供绝对工作区路径")
-        values = json.loads(args.json, object_pairs_hook=unique)
+        values = json.loads(args.json, object_pairs_hook=unique, parse_constant=number)
         check(isinstance(values, dict), "参数必须是 JSON 对象")
         from mcp_server import server
         app = server(args.root, only=args.tool)

@@ -1,8 +1,9 @@
 """Setting calculation workbook with live formulas, and the protection setting sheet."""
 from __future__ import annotations
 
+from ..common import Problem, check, number
 from ..modeling.network import _ratio
-from .excel import finish, new_book, sheet
+from .excel import finish, new_book, safe_sheet_name, sheet
 
 COEF = "整定系数"
 
@@ -23,9 +24,11 @@ def _ct_ratio(entry):
     if ct is None or (isinstance(ct, str) and not ct.strip()):
         return None
     try:
-        return float(ct)
-    except ValueError:
+        ratio = number(ct)
+    except Problem:
         return _ratio(ct, entry["id"])["ratio"]
+    check(ratio > 0, f"{entry['id']} CT 变比必须为正数")
+    return ratio
 
 
 def _partner_stage(stage, first, second):
@@ -334,7 +337,7 @@ def setting_rows(setting):
 
 def setting_sheet(setting, path, title="保护定值单"):
     book = new_book()
-    ws = book.create_sheet(title)
+    ws = book.create_sheet(safe_sheet_name(book, title))
     ws.append(["保护", "被保护元件", "安装位置", "保护类型", "段别", "一次定值", "单位", "二次定值", "单位",
                "动作时间 s", "CT 变比", "备注", "第二时限 s", "PT 变比", "后加速时间 s", "本段未通过项（另见配合校验）"])
     for r in setting_rows(setting):

@@ -11,7 +11,7 @@ Windows · Linux　/　CLI · MCP · Python API
 [![MCP](https://img.shields.io/badge/MCP-on%20demand-34495E)](skills/psasp-powerflow/references/api.md)
 [![License](https://img.shields.io/badge/License-Proprietary%20Commercial-8C2D19)](LICENSE)
 
-[**v2.8.2 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.2/psasp-powerflow-skill-v2.8.2.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[商业授权说明](docs/commercial-license.md)　·　[更新记录](CHANGELOG.md)
+[**v2.8.3 发行包**](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.3/psasp-powerflow-skill-v2.8.3.zip)　·　[自动安装与自检（推荐）](docs/install.md)　·　[客户端](docs/clients.md)　·　[实机验收](docs/verification.md)　·　[代码接口](skills/psasp-powerflow/references/api.md)　·　[商业授权说明](docs/commercial-license.md)　·　[更新记录](CHANGELOG.md)
 
 </div>
 
@@ -98,7 +98,7 @@ Windows · Linux　/　CLI · MCP · Python API
 </tr>
 </table>
 
-## 核心能力（v2.8.2）
+## 核心能力（v2.8.3）
 
 <table>
 <thead>
@@ -139,7 +139,7 @@ flowchart TB
 ## 把这段发给电脑上的 Codex 或 Claude Code
 
 ```text
-按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.2/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
+按 https://github.com/1837620622/psasp-powerflow-skill/blob/v2.8.3/docs/install.md 为当前用户安装或更新 PSASP Powerflow。先识别是否由 CC Switch 管理，校验发行包，装完检查实际安装位置的 CLI 和单次 MCP。告诉我版本、安装路径和自检结果，不启动 PSASP。
 ```
 
 | 使用方式 | 安装 | 以后怎么更新 |
@@ -183,7 +183,7 @@ flowchart TB
 
 ## 安装与第一次实机测试
 
-[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.2/psasp-powerflow-skill-v2.8.2.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.2/SHA256SUMS.txt) · [版本说明](docs/release.md)
+[已获授权用户下载 ZIP](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.3/psasp-powerflow-skill-v2.8.3.zip) · [SHA-256](https://github.com/1837620622/psasp-powerflow-skill/releases/download/v2.8.3/SHA256SUMS.txt) · [版本说明](docs/release.md)
 
 请先核对[商业授权与法律条款](#商业授权与法律条款)。Windows 请完整解压后运行。需要 Python 3.11 至 3.13，建议 3.12。首次安装需要联网获取依赖。
 

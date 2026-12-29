@@ -4,10 +4,22 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import sys
 import tempfile
 import warnings
 
 from .common import _physical, check, workspace_root
+
+
+def _remove_readonly_in(folder):
+    """生成仅作用于 folder 内实体文件的只读解锁回调。"""
+    def _unlock(func, path, _exc):
+        target = Path(path)
+        info = _physical(target)
+        check(info is not None and target.resolve().is_relative_to(folder.resolve()), "拒绝清理越界或链接路径")
+        os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+        func(path)
+    return _unlock
 
 
 def _measure(folder, identity):
@@ -46,7 +58,11 @@ def child_environment(parent, *, env=None, report=None):
             size = _measure(folder, identity)
             current = _physical(folder)
             check(current and os.path.samestat(identity, current), "临时目录身份变化")
-            shutil.rmtree(folder)
+            handler = _remove_readonly_in(folder)
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(folder, onexc=handler)
+            else:
+                shutil.rmtree(folder, onerror=handler)
         except (OSError, ValueError, RuntimeError) as exc:
             if report is not None:
                 report.update(status="retained", directory=folder.name, reason=type(exc).__name__)

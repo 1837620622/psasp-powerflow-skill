@@ -158,8 +158,8 @@ def _transient_metrics(records: list[dict], width: int, low_v_threshold: float, 
     dts = [times[i] - times[i - 1] for i in range(1, len(times)) if times[i] > times[i - 1]]
     step_est = round(sorted(dts)[len(dts) // 2], 6) if dts else None
 
-    peak_angle = max(records, key=lambda r: float(r["angle_raw"]))
-    first_180 = next((r for r in records if float(r["angle_raw"]) > 180.0), None)
+    peak_angle = max(records, key=lambda r: abs(float(r["angle_raw"])))
+    first_180 = next((r for r in records if abs(float(r["angle_raw"])) > 180.0), None)
     low_v = min(records, key=lambda r: float(r["vmin_raw"]))
     low_w = min(records, key=lambda r: float(r["wmin_raw"]))
 
@@ -411,7 +411,7 @@ def inspect(folder: Path, dest: Path, options: dict) -> dict:
     filename = "dynamics.csv"
     with (dest / filename).open("x", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
-        writer.writerow(records[0])
+        writer.writerow([cell(k) for k in records[0]])
         writer.writerows([cell(x) for x in row.values()] for row in records)
     tex_name = None
     if tex_blocks:

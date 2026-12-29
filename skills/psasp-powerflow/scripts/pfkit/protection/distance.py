@@ -78,8 +78,10 @@ def _zone_two(ctx, p, down, zl):
     def pick(changed):
         candidates = list(fixed)
         for q, stages in lines:
-            revised = changed and len(stages) > 1 and not stages[1].get("skipped")
+            revised = changed and len(stages) > 1 and not stages[1].get("skipped") and "zset_ohm" in stages[1]
             n = 2 if revised else 1
+            if len(stages) < n or stages[n - 1].get("skipped") or "zset_ohm" not in stages[n - 1]:
+                continue
             ref = stages[n - 1]
             zq = ref["zset_ohm"]
             frac = 0.99 if revised else min(zq / abs(ctx.line_ohm(q["line"])[0]), 0.99)
@@ -147,14 +149,18 @@ def setting(ctx, p, down):
             for key in ("distance", "overcurrent", "transformer"):
                 res = down.get(q["id"], {}).get(key)
                 if res:
-                    t_down.append(max(s.get("t2_s", s.get("t_s", 0)) for s in res["stages"] if not s.get("skipped")))
+                    active_t = [s.get("t2_s", s.get("t_s", 0.0)) for s in res["stages"] if not s.get("skipped")]
+                    if active_t:
+                        t_down.append(max(active_t))
         t3 = max([t2] + t_down) + k["dt"]
-        checks = [judge("近后备灵敏系数", z3 / zl, k.required("ksen_z3_near"), basis="Zset3 / ZL")]
+        checks = [judge("近后备灵敏系数", z3 / zl if zl > 0 else 0.0, k.required("ksen_z3_near"), basis="Zset3 / ZL")]
         for q in ctx.downstream(p):
             if q.get("line"):
                 kb, _ = _kb(ctx, p, q, 0.99, "max")
                 zq = abs(ctx.line_ohm(q["line"])[0])
-                checks.append(judge(f"远后备灵敏系数（{q['id']}）", z3 / (zl + kb * zq), k.required("ksen_z3_remote"),
+                denom = zl + kb * zq
+                checks.append(judge(f"远后备灵敏系数（{q['id']}）", z3 / denom if denom > 0 else 0.0,
+                                    k.required("ksen_z3_remote"),
                                     basis=f"Zset3 / (ZL + Kb.max × Z下级)，Kb.max={kb:.3f}"))
         stages.append(dict(stage="距离Ⅲ段", key="Z3", zset_ohm=z3, t_s=t3,
                            formula="Zset3 = Zload.min / (Krel3 × Kss / Kre × cos(φsen − φL))",

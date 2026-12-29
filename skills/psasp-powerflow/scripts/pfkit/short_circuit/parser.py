@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import math
+import stat
 from pathlib import Path
 
 from ..audit import _blank, _formula, _recorded, sheet_rows
-from ..common import check, digest, number
+from ..common import _physical, check, digest, number
 from . import fault as F
 
 FIELDS = ("mode", "location", "type", "fault_ka", "ia_ka", "ib_ka", "ic_ka", "i1_ka", "i2_ka", "i0_ka",
@@ -107,7 +108,9 @@ def read(path, mapping):
     loc_map = {str(k).strip(): str(v).strip() if v is not None else ""
                for k, v in mapping.get("location_map", {}).items()}
     path = Path(path)
-    check(path.stat().st_size < 32_000_000, "导入文件过大")
+    info = _physical(path)
+    check(info is not None and stat.S_ISREG(info.st_mode), "短路结果文件必须是本地普通实体文件，拒绝链接")
+    check(info.st_size < 32_000_000, "导入文件过大")
     before = digest(path)
     rows = sheet_rows(path, mapping.get("sheet"), encoding=mapping.get("encoding"), allow_xlsm=True)
     check(before == digest(path), "短路表在读取过程中发生变化")
