@@ -190,9 +190,10 @@ class TestV286DeepHardening(unittest.TestCase):
 
     def test_08_route_capture_export_uses_physical_and_detects_parent_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "line.png"
+            root = Path(tmp).resolve()
+            target = root / "line.png"
             target.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + b"\x00" * 10 + b"IEND\x00\x00\x00\x00")
-            dest = Path(tmp) / "dest"
+            dest = root / "dest"
             dest.mkdir()
             calls = []
             real_phys = route._physical
