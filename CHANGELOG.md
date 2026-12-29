@@ -1,8 +1,18 @@
 # 版本记录
 
+## 2.8.5
+
+### 纵深安全加固、契约一致性与建模边界修复
+
+- **修正 `v2.8.4` 遗留瑕疵（`short_circuit/batch.py`、`CHANGELOG.md`）**：`parse_location()` 对字典形式 `position > 1` 直接报错，彻底与 0～1 分数契约对齐；`Study.fault()` 与 `run()` 位置百分比升级为 `:.12g` 消除撞名；去除 `2.8.4` 小标题日期。
+- **文件名逃逸、无头 SVG 隔离与 Junction 防护（`workspace_mgr.py`、`service.py`、`deliver.py`、`audit.py`）**：`package_delivery()` 与 `service._slg()` 经 `_segment()` 与 `inside()` 封堵盘符/冒号/保留名并在复验失败后自动清理残包；`deliver.py` 扩展禁标签清单、禁止 `<![CDATA[`、对解码后文本/尾部/属性复检外部引用、在 HTML 外壳注入 CSP 并为 Chromium 追加禁网与禁用扩展参数；`audit.inventory()` 与 `workspace_mgr._dir_size()` 改用基于 `lstat()` 的显式栈跳过链接/重解析点，`cleanup_workspace()` 删除前核验子树无跨挂载点。
+- **数值校验、授权防篡改与 DoS 防护（`reporting/powerflow_report.py`、`powsybl.py`、`service.py`、`slg.py`、`mcp_server.py`、`common.py`）**：`powerflow_report.py` 严校 `v_limits` 拒绝 `±Infinity`/`NaN`/倒置范围并修正反推 `base_kv` 浮点尾差；`powsybl.py` 在授权前预读 `slg_positions` 字节并二次核验 `slg_positions_sha256`、校验坐标界限并对临时目录开启 `ignore_cleanup_errors=True`；`service._report()` 禁止 `n1_results` 无 `run` 注入伪造结果；`slg.py` 接入 `_physical()` 有界读与布尔校验；`mcp_server.py` 放行 `arguments=None` 并递归拒非有限浮点；`common.number()` 限制 128 字符长度防超长数字 DoS，`new_run()` 补齐创建后物理校验。
+- **安装启动器与建模补盲（`tools/bootstrap.ps1`、`01-install.sh`、`02-test.cmd`、`03-collect.cmd`、`install.py`、`modeling/network.py`、`modeling/project.py`）**：`bootstrap.ps1` 与 `01-install.sh` 排除 CWD/源码/工作区与重解析点防二进制植入；`02-test.cmd`/`03-collect.cmd` 补齐 `-E -s -B` 隔离；`install.py` 拒绝 UNC 工作区；`network.py` 拒负 `x0m_ohm`、校验钟点数 `0..12` 与中/低压三角形绕组接地；`project.py` 在 `ST.L2`/`ST.L3` 正确写出停运标志 `0`。
+- **回归测试**：新增 `tests/test_v285_security_and_audit_fixes.py` 共 14 项独立单元测试。
+
 ## 2.8.4
 
-### 2026-12-30 审计最小修复
+### 审计最小修复
 
 - **短路批量位置百分比（`short_circuit/batch.py`）**：`positions` 与 `lines` 的列表值统一按 0～100 百分数解析，修复 `0 < p <= 1` 的取值（如 `positions: [1]`、`[0.5]`、`lines: {"L1": [1, 0.5]}`）被误作标幺分数导致 1% 位置被静默吞掉的问题；`parse_location` 字典形式 `position` 的 0～1 分数语义保持不变。
 - **发电机接地与零序电抗配对（`modeling/network.py`、`modeling/equipment.py`）**：建模时校验 `grounded` 与 `x0` 须同时给出或同时省略，不再静默忽略（接地缺 `x0` 会按无零序通路计算）；`equipment.generator()` 改用显式 `is not None` 判断 `x0`。

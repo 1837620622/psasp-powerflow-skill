@@ -35,10 +35,30 @@ function Invoke-InstallStep([string]$Title, [string]$Program, [string[]]$Argumen
     if ($null -eq $code -or $code -ne 0) { throw "$Title 失败，退出码 $code" }
 }
 
+function Test-TrustedExecutable([string]$Program) {
+    if (-not $Program -or $Program -notmatch '^[A-Za-z]:\\' -or $Program -match '(?i)[\\/]WindowsApps[\\/]') {
+        return $false
+    }
+    try {
+        $item = Get-Item -LiteralPath $Program -Force -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            return $false
+        }
+        $full = [IO.Path]::GetFullPath($item.FullName)
+        foreach ($blocked in @((Get-Location).Path, $source, $work)) {
+            if (-not $blocked) { continue }
+            $prefix = [IO.Path]::GetFullPath($blocked).TrimEnd('\') + '\'
+            if ($full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                return $false
+            }
+        }
+        return $true
+    } catch { return $false }
+}
+
 function Get-PythonMinor([string]$Program, [switch]$Virtual) {
-    # Ignore Store aliases before probing. Never ask a launcher to install a runtime.
-    if (-not $Program -or $Program -match '(?i)[\\/]WindowsApps[\\/]' -or
-        -not (Test-Path -LiteralPath $Program -PathType Leaf)) { return }
+    # Ignore Store aliases, links and untrusted working/source directories before probing.
+    if (-not (Test-TrustedExecutable $Program)) { return }
     $probe = 'import sys,venv,ensurepip; print(sys.version_info.minor if sys.version_info.major == 3 else 0)'
     if ($Virtual) {
         $probe = 'import os,sys; assert sys.prefix != sys.base_prefix and os.path.samefile(sys.prefix,sys.argv[1]); ' + $probe
@@ -73,7 +93,7 @@ function Get-PythonCandidates {
     }
     # List registered interpreter paths only. Do not invoke py with a version selector.
     foreach ($cmd in (Get-Command py.exe -CommandType Application -All -ErrorAction SilentlyContinue)) {
-        if ($cmd.Source -match '(?i)[\\/]WindowsApps[\\/]') { continue }
+        if (-not (Test-TrustedExecutable $cmd.Source)) { continue }
         $ErrorActionPreference = 'Continue'
         $lines = & $cmd.Source '-0p' 2>$null
         foreach ($line in $lines) {

@@ -17,7 +17,7 @@ if not exist "%PSASP_COLLECT%" (
   set "STATUS=3"
   goto finish
 )
-"%PSASP_PY%" -B -u -X utf8 "%PSASP_COLLECT%" %*
+"%PSASP_PY%" -E -s -B -u -X utf8 "%PSASP_COLLECT%" %*
 set "STATUS=%ERRORLEVEL%"
 :finish
 if "%~1"=="" if not "%PSASP_NONINTERACTIVE%"=="1" pause

@@ -82,10 +82,10 @@ def write_cards(model, folder: Path, *, mode=None, pv_code=-1):
     cards["LF.L6"] = "".join(_line([1 if ld in on["loads"] else 0, no[ld["bus"]], n, 0, ld["p_mw"] / base,
                                     ld["q_mvar"] / base, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, _q(ld["name"])])
                              for n, ld in enumerate(model["loads"], 1))
-    cards["ST.L2"] = "".join(_line([1, no[x["from"]], no[x["to"]], circuit[x["id"]],
+    cards["ST.L2"] = "".join(_line([1 if x in on["lines"] else 0, no[x["from"]], no[x["to"]], circuit[x["id"]],
                                     *_ri(equipment.line(x, buses, base)["z0"]), 0,
                                     _q(x["name"])]) for x in model["lines"])
-    cards["ST.L3"] = "".join(_line([1, no[t["hv"]], no[t["lv"]], circuit[t["id"]],
+    cards["ST.L3"] = "".join(_line([1 if t in on["transformers"] else 0, no[t["hv"]], no[t["lv"]], circuit[t["id"]],
                                     *_ri(equipment.transformer(t, base)["z0"]), 1.0, 0, 0,
                                     _q(t["name"])]) for t in model["transformers"])
     rows = []

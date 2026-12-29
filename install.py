@@ -372,6 +372,8 @@ def _managed_warning(target):
 def install(args):
     home = Path.home().resolve()
     workspace = args.workspace.expanduser()
+    if str(workspace).startswith(("\\\\", "//")):
+        raise ValueError("Refusing UNC workspace path.")
     if _link(workspace):
         raise ValueError("Choose a workspace directory, not a link.")
     work = workspace.resolve()

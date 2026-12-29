@@ -30,10 +30,18 @@ fi
 if [ ! -e "$venv" ]; then
     selected=''
     for cmd in python3.12 python3.13 python3.11 python3; do
-        if command -v "$cmd" >/dev/null && valid_python "$cmd" 2>/dev/null; then
-            selected=$cmd
-            break
-        fi
+        resolved=$(command -v "$cmd" 2>/dev/null || true)
+        case "$resolved" in
+            /*)
+                case "$resolved" in
+                    "$PWD"/*|"$src"/*|"$work"/*) continue ;;
+                esac
+                if valid_python "$resolved" 2>/dev/null; then
+                    selected=$resolved
+                    break
+                fi
+                ;;
+        esac
     done
     test -n "$selected" || { echo "Install Python 3.11–3.13 with venv and ensurepip." >&2; exit 2; }
     "$selected" -I -X utf8 -m venv "$venv"

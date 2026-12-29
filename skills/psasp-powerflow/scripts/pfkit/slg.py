@@ -5,10 +5,18 @@ record counts and wire connectivity set {(elem_id, term, bus_id)} before returni
 """
 from __future__ import annotations
 
+import stat
 import struct
 from pathlib import Path
 
-from .common import check
+from .common import _physical, check
+
+
+def _read_slg_bytes(path: Path) -> bytes:
+    info = _physical(path)
+    check(info is not None and stat.S_ISREG(info.st_mode) and info.st_size <= 64_000_000,
+          "SLG 文件不存在、为链接或超过 64 MB")
+    return path.read_bytes()
 
 HEADER_SIZE = 3747
 TAIL_SIZE = 36
@@ -354,8 +362,7 @@ def _check_lf_consistency(doc: dict, lf_folder: Path) -> dict:
 def inspect_slg(slg_path: str | Path, *, lf_folder: str | Path | None = None) -> dict:
     """Inspect a PSASP 7.x .slg file and return topology + aesthetic audit."""
     path = Path(slg_path)
-    check(path.is_file(), "SLG 文件不存在")
-    raw = path.read_bytes()
+    raw = _read_slg_bytes(path)
     doc = parse_slg(raw)
     roundtrip_ok = serialize_slg(doc) == raw
     audit = _score(doc)
@@ -450,12 +457,12 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
     opts = dict(options or {})
     allowed = {"orthogonalize", "reposition_labels", "font_size", "snap_tolerance"}
     check(set(opts) <= allowed, f"beautify_slg 只接受 {sorted(allowed)}")
+    for bkey in ("orthogonalize", "reposition_labels"):
+        check(type(opts.get(bkey, True)) is bool, f"{bkey} 须为布尔值")
     src, dst = Path(src_slg), Path(dst_slg)
-    check(src.is_file(), "源 SLG 文件不存在")
+    raw = _read_slg_bytes(src)
     check(src.resolve() != dst.resolve(), "禁止覆盖源 SLG 文件，请指定新的输出路径")
     check(not dst.exists(), "目标 SLG 文件已存在，拒绝覆盖")
-
-    raw = src.read_bytes()
     doc = parse_slg(raw)
     before_conn = _connectivity(doc)
     before_audit = _score(doc)
@@ -610,8 +617,8 @@ def extract_bus_positions(source: Path | bytes, *, target_spacing: float = 520.0
     """Read-only extraction of PSASP .slg bus geometry mapped to PowSyBl NAD fixed_positions."""
     check(type(target_spacing) in (int, float) and 60.0 <= float(target_spacing) <= 2000.0,
           "target_spacing 须在 60 至 2000 之间")
-    raw = source if isinstance(source, (bytes, bytearray)) else Path(source).read_bytes()
-    doc = parse_slg(bytes(raw))
+    raw = bytes(source) if isinstance(source, (bytes, bytearray)) else _read_slg_bytes(Path(source))
+    doc = parse_slg(raw)
     buses = [el for el in doc["elements"] if el["kind"] == "bus"]
     check(buses, "SLG 文件不包含任何母线坐标")
     cx = sum(float(b["x"]) for b in buses) / len(buses)

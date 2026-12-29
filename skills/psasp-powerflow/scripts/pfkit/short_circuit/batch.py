@@ -19,7 +19,7 @@ def parse_location(model, value):
         lid = str(value.get("line", ""))
         check(lid in lines, f"未知线路 {lid}")
         frac = number(value.get("position", 0.5))
-        frac = frac / 100 if frac > 1 else frac
+        check(0 <= frac <= 1, "字典形式 position 须为 0 至 1 的分数")
         return _endpoint(lines[lid], lid, frac)
     text = str(value).strip()
     if text in buses:
@@ -83,7 +83,7 @@ class Study:
         result = F.solve(net, bus, ftype, zf_ohm=zf_ohm, prefault_v=self.prefault_v, observe=observe,
                          keep_complex=keep_complex)
         result.update(mode=mode_name, location=str(location) if not isinstance(location, dict)
-                      else f"{line}@{frac * 100:g}%", line=line, position=frac)
+                      else f"{line}@{frac * 100:.12g}%", line=line, position=frac)
         return result
 
     def energized(self, mode_name, bus):
@@ -129,7 +129,7 @@ def run(model, options):
             frac = p / 100.0
             endpoint, _, frac = _endpoint(x, x["id"], frac)
             if endpoint is None or endpoint not in locations:
-                locations.append(f"{x['id']}@{frac * 100:g}%")
+                locations.append(f"{x['id']}@{frac * 100:.12g}%")
     zfs = opt.get("zf_ohm", 0.0)
     zfs = [F.fault_resistance(z) for z in (zfs if isinstance(zfs, list) else [zfs])]
     check(zfs and len(set(zfs)) == len(zfs), "过渡电阻列表为空或重复")

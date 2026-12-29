@@ -405,7 +405,7 @@ def normalize(raw: dict) -> dict:
               f"{w} 两线长度相差超过 10%，暂只支持全线平行的互感，部分平行请拆分线路")
         length = min(la, lb)
         if mu.get("x0m_ohm") is not None:
-            xm, rm = _f(mu, "x0m_ohm", where=w), _f(mu, "r0m_ohm", 0.0, where=w)
+            xm, rm = _f(mu, "x0m_ohm", positive=True, where=w), _f(mu, "r0m_ohm", 0.0, where=w)
         else:
             xm = _f(mu, "x0m_ohm_km", positive=True, where=w) * length
             rm = _f(mu, "r0m_ohm_km", 0.0, where=w) * length
@@ -432,10 +432,13 @@ def normalize(raw: dict) -> dict:
         m = re.fullmatch(r"(YN|Y|D|Z|ZN)\s*(yn|y|d|z|zn)\s*(\d{1,2})", group, re.I)
         check(m is not None, f"{w} 接线组别无法识别 {group}")
         hv_w, lv_w = m.group(1).upper(), m.group(2).lower()
+        clock = int(m.group(3))
+        check(0 <= clock <= 12, f"{w} 接线组别钟点数须在 0 至 12 之间：{group}")
+        clock = 0 if clock == 12 else clock
         tr = dict(id=tid, name=str(t.get("name") or tid), hv=hv, lv=lv,
                   sn_mva=_f(t, "sn_mva", positive=True, where=w),
                   uk_pct=_f(t, "uk_pct", positive=True, where=w), pk_kw=_f(t, "pk_kw", 0.0, where=w),
-                  vector_group=group, hv_winding=hv_w, lv_winding=lv_w, clock=int(m.group(3)),
+                  vector_group=group, hv_winding=hv_w, lv_winding=lv_w, clock=clock,
                   hv_neutral=_neutral(t.get("hv_neutral"), "solid" if hv_w.endswith("N") else "open", f"{w} hv_neutral"),
                   lv_neutral=_neutral(t.get("lv_neutral"), "solid" if lv_w.endswith("n") else "open", f"{w} lv_neutral"),
                   x0_x1=_f(t, "x0_x1", 1.0, positive=True, where=w),
@@ -445,6 +448,7 @@ def normalize(raw: dict) -> dict:
         check(tr["uk_pct"] < 50, f"{w} 短路电压百分数应小于 50")
         if hv_w in ("D", "Y", "Z"):
             check(tr["hv_neutral"] == "open" or hv_w != "D", f"{w} 三角形绕组没有中性点")
+        check(lv_w != "d" or tr["lv_neutral"] == "open", f"{w} 低压三角形绕组没有中性点")
         model["transformers"].append(tr)
 
     for n, s in enumerate(raw.get("sources") or [], 1):
@@ -572,7 +576,11 @@ def normalize(raw: dict) -> dict:
 def _winding(value, where):
     m = re.fullmatch(r"(YN|Y|D|Z|ZN)\s*(yn|y|d|z|zn)\s*(\d{1,2})\s*(yn|y|d|z|zn)\s*(\d{1,2})", value, re.I)
     check(m is not None, f"{where} 三绕组接线组别应形如 YNyn0d11，实际 {value}")
-    return m.group(1).upper(), m.group(2).lower(), int(m.group(3)), m.group(4).lower(), int(m.group(5))
+    mc, lc = int(m.group(3)), int(m.group(5))
+    check(0 <= mc <= 12 and 0 <= lc <= 12, f"{where} 三绕组接线组别钟点数须在 0 至 12 之间：{value}")
+    mc = 0 if mc == 12 else mc
+    lc = 0 if lc == 12 else lc
+    return m.group(1).upper(), m.group(2).lower(), mc, m.group(4).lower(), lc
 
 
 def _three_winding(model, t, tid, w, bus, buses):
@@ -606,6 +614,8 @@ def _three_winding(model, t, tid, w, bus, buses):
     mv_n = _neutral(t.get("mv_neutral"), "solid" if mw.endswith("n") else "open", f"{w} mv_neutral")
     lv_n = _neutral(t.get("lv_neutral"), "solid" if lw.endswith("n") else "open", f"{w} lv_neutral")
     check(hw != "D" or hv_n == "open", f"{w} 三角形绕组没有中性点")
+    check(mw != "d" or mv_n == "open", f"{w} 中压三角形绕组没有中性点")
+    check(lw != "d" or lv_n == "open", f"{w} 低压三角形绕组没有中性点")
     x0 = _f(t, "x0_x1", 1.0, positive=True, where=w)
     on = _flag(t.get("in_service"))
     common = dict(sn_mva=sn, pk_kw=0.0, x0_x1=x0, in_service=on, parent=tid, ct_hv=None, ct_lv=None)

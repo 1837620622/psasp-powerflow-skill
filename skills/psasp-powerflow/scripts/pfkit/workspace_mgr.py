@@ -20,7 +20,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
-from .common import _physical, check, digest, inside, workspace_root
+from .common import _physical, _segment, check, digest, inside, workspace_root
 from .scratch import child_environment
 
 TMP_ROOT_NAME = "_psasp_tmp"
@@ -322,27 +322,31 @@ def package_delivery(root: str | Path, dest: Path, options: dict) -> dict:
     check(isinstance(drawings, list) and all(isinstance(x, str) for x in drawings), "drawings 须为相对路径列表")
     check(isinstance(reports, list) and all(isinstance(x, str) for x in reports), "reports 须为相对路径列表")
     archive_name = str(options.get("archive_name") or "交付成果包.zip")
-    check(archive_name.endswith(".zip") and "/" not in archive_name and "\\" not in archive_name
-          and ".." not in archive_name, "archive_name 须为单个 .zip 文件名")
+    check(archive_name.lower().endswith(".zip"), "archive_name 须为单个 .zip 文件名")
+    _segment(archive_name)
 
     entries = _collect_source_entries(base, project_dir, drawings, reports)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    zip_path = dest / archive_name
-    check(not zip_path.exists(), f"目标交付包已存在：{archive_name}")
+    zip_path = inside(dest, archive_name, existing=False)
+    check(zip_path.parent == dest.resolve() and not zip_path.exists(), f"目标交付包无效或已存在：{archive_name}")
 
     expected_hashes: dict[str, str] = {}
-    with zipfile.ZipFile(zip_path, "x", compression=zipfile.ZIP_DEFLATED) as zf:
-        for src, arc_name in entries:
-            expected_hashes[arc_name] = digest(src)
-            zf.write(src, arc_name)
+    try:
+        with zipfile.ZipFile(zip_path, "x", compression=zipfile.ZIP_DEFLATED) as zf:
+            for src, arc_name in entries:
+                expected_hashes[arc_name] = digest(src)
+                zf.write(src, arc_name)
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        check(zf.testzip() is None, "交付 ZIP CRC 校验失败")
-        check(len(zf.namelist()) == len(expected_hashes), "交付 ZIP 条目数量异常")
-        with tempfile.TemporaryDirectory(prefix="verify-delivery-") as tmp:
-            zf.extractall(tmp)
-            checks = _verify_extracted(Path(tmp), expected_hashes)
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            check(zf.testzip() is None, "交付 ZIP CRC 校验失败")
+            check(len(zf.namelist()) == len(expected_hashes), "交付 ZIP 条目数量异常")
+            with tempfile.TemporaryDirectory(prefix="verify-delivery-") as tmp:
+                zf.extractall(tmp)
+                checks = _verify_extracted(Path(tmp), expected_hashes)
+    except Exception:
+        zip_path.unlink(missing_ok=True)
+        raise
 
     return dict(
         ok=True,
@@ -365,14 +369,38 @@ def _remove_readonly(func, path, _exc):
 
 def _dir_size(path: Path) -> int:
     total = 0
-    for item in path.rglob("*"):
+    pending = [path]
+    visited = 0
+    while pending and visited < 50_000:
+        cur = pending.pop()
+        visited += 1
         try:
-            st = _physical(item)
-            if st and stat.S_ISREG(st.st_mode):
-                total += st.st_size
+            st = cur.lstat()
         except OSError:
             continue
+        if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            if os.path.ismount(cur) and cur != path:
+                continue
+            try:
+                pending.extend(cur.iterdir())
+            except OSError:
+                continue
+        elif stat.S_ISREG(st.st_mode):
+            total += st.st_size
     return total
+
+
+def _verify_clean_subtree(path: Path, root_dev: int) -> None:
+    pending = [path]
+    while pending:
+        cur = pending.pop()
+        st = _physical(cur)
+        check(st is not None, f"子树包含链接或不可达路径：{cur.name}")
+        if stat.S_ISDIR(st.st_mode):
+            check(st.st_dev == root_dev and not os.path.ismount(cur), f"拒绝跨挂载点清理：{cur.name}")
+            pending.extend(cur.iterdir())
 
 
 def cleanup_workspace(root: str | Path, *, dry_run: bool = True, include_legacy_tmp: bool = False) -> dict:
@@ -465,6 +493,7 @@ def cleanup_workspace(root: str | Path, *, dry_run: bool = True, include_legacy_
             st = _physical(path)
             check(st is not None and not os.path.ismount(path), "拒绝跨挂载点清理")
             if stat.S_ISDIR(st.st_mode):
+                _verify_clean_subtree(path, st.st_dev)
                 if sys.version_info >= (3, 12):
                     shutil.rmtree(path, onexc=_remove_readonly)
                 else:

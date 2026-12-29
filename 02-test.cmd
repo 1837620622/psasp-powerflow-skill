@@ -16,7 +16,7 @@ if not exist "%~dp0skills\psasp-powerflow\scripts\windows_test.py" (
   set "STATUS=3"
   goto finish
 )
-"%PSASP_PY%" -X utf8 "%~dp0skills\psasp-powerflow\scripts\windows_test.py" %*
+"%PSASP_PY%" -E -s -B -X utf8 "%~dp0skills\psasp-powerflow\scripts\windows_test.py" %*
 set "STATUS=%ERRORLEVEL%"
 :finish
 if not "%PSASP_NONINTERACTIVE%"=="1" pause

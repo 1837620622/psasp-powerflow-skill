@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import VERSION, audit, binding, bridges, grid, native, operations, protocol, route
-from .common import check, digest, fingerprint, inside, load, new_run, number, save, seal, table, unique, verify, workspace_root
+from .common import _segment, check, digest, fingerprint, inside, load, new_run, number, save, seal, table, unique, verify, workspace_root
 from .probe import probe
 
 WRITES = {"native", "batch", "invoke", "bridge", "act", "fieldtest", "scnative"}
@@ -363,9 +363,11 @@ def _slg(req):
         save(out_path, pos)
         return dict(pos, positions_file=out_path.name)
     out_name = req.opt.get("output") or (req.src.stem + "_beautified.slg")
-    check("/" not in out_name and "\\" not in out_name and ".." not in out_name and out_name.lower().endswith(".slg"),
-          "output 须为单个 .slg 文件名")
-    return slg.beautify_slg(req.src, req.dest / out_name, options=req.opt.get("beautify_options"))
+    check(isinstance(out_name, str) and out_name.lower().endswith(".slg"), "output 须为单个 .slg 文件名")
+    _segment(out_name)
+    out_path = inside(req.dest, out_name, existing=False)
+    check(out_path.parent == req.dest.resolve(), "output 须位于本次运行目录下")
+    return slg.beautify_slg(req.src, out_path, options=req.opt.get("beautify_options"))
 
 
 def _balance(req):
@@ -408,7 +410,13 @@ def _report(req):
                     result=checked_result(req.service.resolve(entry["run"])),
                 ))
             else:
-                n1_items.append(entry)
+                check(entry.get("converged") is False and "result" not in entry,
+                      "n1_results 收敛项必须引用已封存运行目录 run，禁止注入未核验结果")
+                n1_items.append(dict(
+                    outage=str(entry.get("outage") or entry.get("label") or "未命名开断"),
+                    converged=False,
+                    note=str(entry.get("note") or ""),
+                ))
     return build_powerflow_report(
         cases, req.dest,
         title=req.opt.get("title") or "电力系统潮流计算分析报告",

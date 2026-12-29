@@ -536,16 +536,18 @@ def _build_psasp_sld_options(pp, network, frames: dict):
     return sld_params, sld_profile
 
 
-def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str], frames: dict | None = None):
+def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str], frames: dict | None = None, *, raw_bytes: bytes | None = None):
     """Load PSASP .slg or nad_positions.json coordinates into a PowSyBl fixed_positions DataFrame."""
     import pandas as pd
 
-    check(pos_path.is_file() and not pos_path.is_symlink(), "指定的坐标文件不存在")
+    if raw_bytes is None:
+        check(pos_path.is_file() and not pos_path.is_symlink(), "指定的坐标文件不存在")
+        raw_bytes = pos_path.read_bytes()
     if pos_path.suffix.lower() == ".slg":
         from . import slg as slg_mod
-        raw_items = slg_mod.extract_bus_positions(pos_path)["positions"]
+        raw_items = slg_mod.extract_bus_positions(raw_bytes)["positions"]
     else:
-        payload = load(pos_path)
+        payload = json.loads(raw_bytes.decode("utf-8-sig"), parse_constant=number)
         raw_items = payload.get("positions", payload) if isinstance(payload, dict) else payload
         check(isinstance(raw_items, list), "坐标 JSON 须包含 positions 数组")
     t3_ids = {str(r["id"]) for r in (frames or {}).get("transformers3", [])}
@@ -562,6 +564,7 @@ def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str], frames: dict |
         seen.add(vid)
         check(isinstance(item, dict) and "x" in item and "y" in item, "slg_positions 坐标项缺少 x 或 y")
         x, y = number(item["x"]), number(item["y"])
+        check(abs(x) <= 1e6 and abs(y) <= 1e6, "slg_positions 坐标超出合理范围")
         coords[vid] = (x, y)
         lsx = number(item.get("legend_shift_x", 95.0))
         lsy = number(item.get("legend_shift_y", -40.0))
@@ -889,7 +892,7 @@ def _launch(req):
     folder, key = consent._store(req.service), _worker_key(approved, dest)
     consent._publish(folder, key)
     try:
-        with tempfile.TemporaryDirectory(prefix="powsybl-") as temp:
+        with tempfile.TemporaryDirectory(prefix="powsybl-", ignore_cleanup_errors=True) as temp:
             bridges._launch(args, Path(temp), dest, approved["options"]["timeout"], None,
                             data=json.dumps(message, allow_nan=False).encode())
     finally:
@@ -923,6 +926,13 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
               "不允许引用外部 XML")
     check(dest.parent.name == "runs" and dest.is_dir(), "需使用授权的运行目录")
     service = Service(dest.parent.parent)
+    pos_file: Path | None = None
+    pos_raw: bytes | None = None
+    if options.get("nad") and options.get("slg_positions"):
+        pos_file = inside(service.root, options["slg_positions"])
+        pos_info = _physical(pos_file)
+        check(pos_info is not None and pos_info.st_size < 32_000_000, "坐标文件不存在、为链接或超过 32 MB")
+        pos_raw = pos_file.read_bytes()
     path = src.relative_to(service.root).as_posix() if src else None
     approved = consent._request(service, "bridge", path, engine="powsybl", options=options)
     consent._consume_key(service, _worker_key(approved, dest))
@@ -934,6 +944,10 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
           and set(dest.iterdir()) == {scratch, dest / "engine.log"}, "启动期间运行目录发生变化")
     if src is not None:
         check(hashlib.sha256(raw).hexdigest() == approved["input_hash"], "输入在核对期间发生变化")
+    if pos_raw is not None:
+        expected_pos = approved.get("slg_positions_sha256")
+        check(expected_pos and hashlib.sha256(pos_raw).hexdigest() == expected_pos,
+              "slg_positions 坐标文件在授权与执行期间发生变化")
     try:
         import pypowsybl as pp
     except ImportError as exc:
@@ -990,9 +1004,10 @@ def run(src: Path | None, dest: Path, options: dict) -> dict:
     fixed_positions = None
     slg_applied = None
     legend_optimized = False
-    if options.get("nad") and options.get("slg_positions"):
-        pos_file = inside(service.root, options["slg_positions"])
-        fixed_positions = _load_fixed_positions(pos_file, set(frames["voltage-levels_map"]), frames)
+    if pos_file is not None and pos_raw is not None:
+        fixed_positions = _load_fixed_positions(
+            pos_file, set(frames["voltage-levels_map"]), frames, raw_bytes=pos_raw,
+        )
         if fixed_positions is not None:
             vl_set = set(frames["voltage-levels_map"])
             slg_applied = int(sum(1 for i in fixed_positions.index if str(i) in vl_set))

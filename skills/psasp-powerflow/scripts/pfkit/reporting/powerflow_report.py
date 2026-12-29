@@ -6,7 +6,7 @@ import math
 import re
 from pathlib import Path
 
-from ..common import check
+from ..common import check, number
 from . import excel, latex
 from .word import Document
 
@@ -41,6 +41,20 @@ def _case_ref(label: str) -> str:
     return txt if txt.endswith("工况") else f"{txt}工况"
 
 
+def _validate_v_limits(overrides: dict | None) -> dict[str, tuple[float, float]] | None:
+    if overrides is None:
+        return None
+    check(isinstance(overrides, dict), "v_limits 须为字典，例如 {'110': [0.95, 1.05]}")
+    cleaned: dict[str, tuple[float, float]] = {}
+    for k, val in overrides.items():
+        check(isinstance(k, str) and k.strip(), "v_limits 键须为非空字符串")
+        check(isinstance(val, (list, tuple)) and len(val) == 2, f"v_limits[{k!r}] 须为 [下限, 上限] 二元列表")
+        lo, hi = number(val[0]), number(val[1])
+        check(0.5 <= lo < hi <= 2.0, f"v_limits[{k!r}] 须满足 0.5 <= 下限 < 上限 <= 2.0")
+        cleaned[k] = (lo, hi)
+    return cleaned
+
+
 def _default_voltage_band(kv_base: float, overrides: dict | None = None) -> tuple[float, float]:
     """GB/T 12325-2008 steady-state voltage deviation reference bands (p.u.).
 
@@ -50,14 +64,14 @@ def _default_voltage_band(kv_base: float, overrides: dict | None = None) -> tupl
     Callers may override any voltage level (e.g. {"110": [0.93, 1.07]}) or {"default": [...]}.
     """
     if overrides:
-        keys = [str(kv_base)]
+        keys = [str(kv_base), f"{kv_base:g}"]
         if kv_base.is_integer():
             keys.append(str(int(kv_base)))
         keys.append("default")
         for key in keys:
             if key in overrides:
                 lo, hi = overrides[key]
-                return float(lo), float(hi)
+                return number(lo), number(hi)
     if kv_base >= 35.0:
         return 0.95, 1.05
     if 0.0 < kv_base <= 0.3:
@@ -96,7 +110,9 @@ def _signed(val, digits: int = 3) -> str:
 def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct: float = 80.0) -> dict:
     """Compute power balance closure, GB/T 12325 voltage compliance and branch loading stats."""
     check(isinstance(result, dict), "潮流结果须为字典对象")
-    check(type(load_limit_pct) in (int, float) and 0 < load_limit_pct <= 200, "load_limit_pct 须在 (0, 200] 内")
+    v_limits = _validate_v_limits(v_limits)
+    check(type(load_limit_pct) in (int, float) and not isinstance(load_limit_pct, bool)
+          and math.isfinite(load_limit_pct) and 0 < load_limit_pct <= 200, "load_limit_pct 须在 (0, 200] 内")
     buses = result.get("buses") or []
     branches = result.get("branches") or []
     shunts = result.get("shunts") or []
@@ -172,7 +188,7 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
         vm_f = float(vm)
         kv_base = float(b.get("base_kv") or 0.0)
         if kv_base <= 0.0 and isinstance(b.get("kv"), (int, float)) and abs(vm_f) > 1e-9:
-            kv_base = float(b["kv"]) / vm_f
+            kv_base = round(float(b["kv"]) / vm_f, 3)
         lo, hi = _default_voltage_band(kv_base, v_limits)
         dev_pct = (vm_f - 1.0) * 100.0
         ok = lo <= vm_f <= hi

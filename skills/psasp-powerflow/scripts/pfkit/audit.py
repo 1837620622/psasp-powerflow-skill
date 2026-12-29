@@ -20,19 +20,41 @@ SCHEMA = Path(__file__).resolve().parents[2] / "assets" / "psasp-741-schema.json
 
 def inventory(folder):
     """List case artefacts by directory; never silently select the newest job."""
+    folder = Path(folder)
+    root_resolved = folder.resolve()
     paths, findings = [], []
-    for p in folder.rglob("*"):
-        if len(p.relative_to(folder).parts) > 8 or not p.is_file() or p.is_symlink():
+    pending: list[tuple[Path, int]] = [(folder, 0)]
+    visited = 0
+    while pending:
+        cur, depth = pending.pop()
+        try:
+            entries = list(cur.iterdir())
+        except OSError:
             continue
-        if not p.resolve().is_relative_to(folder.resolve()):
-            continue
-        if p.name.lower() in ("lf.l0", "lf.cal", "lfcal.lis", "lf.lp1", "cdb_bus.myd") or (
-            p.suffix.lower() in (".psasp", ".slg") or re.fullmatch(
-                r"(?:ls|lf)_\w+_\d+\.myd", p.name.lower())
-        ):
-            paths.append(dict(path=p.relative_to(folder).as_posix(),
-                              bytes=p.stat().st_size, modified_ns=p.stat().st_mtime_ns))
-            check(len(paths) < 15000, "工程范围过大，请选择单个工程目录")
+        for p in entries:
+            visited += 1
+            check(visited <= 50_000, "工程目录文件过多，请选择单个工程目录")
+            try:
+                st = p.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                if depth + 1 < 8:
+                    pending.append((p, depth + 1))
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            if not p.resolve().is_relative_to(root_resolved):
+                continue
+            low = p.name.lower()
+            if low in ("lf.l0", "lf.cal", "lfcal.lis", "lf.lp1", "cdb_bus.myd") or (
+                p.suffix.lower() in (".psasp", ".slg") or re.fullmatch(r"(?:ls|lf)_\w+_\d+\.myd", low)
+            ):
+                paths.append(dict(path=p.relative_to(folder).as_posix(),
+                                  bytes=st.st_size, modified_ns=st.st_mtime_ns))
+                check(len(paths) < 15000, "工程范围过大，请选择单个工程目录")
     if len([p for p in paths if p["path"].lower().endswith("lf.cal")]) > 1:
         findings.append("存在多份潮流结果，请按方案、作业和计算时间定位，不混拼不同目录")
     return {"artifacts": sorted(paths, key=lambda p: p["path"]), "findings": findings}

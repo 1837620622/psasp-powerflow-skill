@@ -395,7 +395,14 @@ def _svg_canvas_size(svg_bytes: bytes) -> tuple[int, int]:
 _STATIC_FOREIGN_TAGS = frozenset({
     "div", "span", "p", "br", "table", "thead", "tbody", "tr", "td", "th", "ul", "ol", "li", "b", "i", "small", "strong",
 })
-_FORBIDDEN_SVG_TAGS = frozenset({"script", "iframe", "object", "embed", "animate", "animatetransform", "set"})
+_FORBIDDEN_SVG_TAGS = frozenset({
+    "script", "iframe", "object", "embed", "animate", "animatetransform", "set",
+    "meta", "link", "base", "form", "input", "textarea", "button",
+    "audio", "video", "source", "track", "frame", "frameset", "applet", "math", "portal",
+})
+_DANGEROUS_SVG_TEXT = re.compile(
+    r"@import|url\(\s*['\"]?[^#\s'\"]|javascript:|file://|https?://|data:", re.I,
+)
 
 
 def _check_svg_for_raster(svg_bytes: bytes) -> None:
@@ -403,11 +410,20 @@ def _check_svg_for_raster(svg_bytes: bytes) -> None:
     _signature(".svg", svg_bytes)
     check(not re.search(br"<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|@import|url\(\s*['\"]?[^#\s'\"]|javascript:", svg_bytes, re.I),
           "不接受外部样式、实体或活动脚本引用")
+    for cdata in re.finditer(br"<!\[CDATA\[(.*?)\]\]>", svg_bytes, re.S):
+        check(not re.search(rb"</(?:style|title|textarea|xmp|iframe|noembed|noframes|noscript|svg)\b|<script\b|<meta\b",
+                            cdata.group(1), re.I),
+              "SVG CDATA 包含不允许的闭合或活动标签")
     root = ET.fromstring(svg_bytes.decode("utf-8-sig"))
     check(root.tag.split("}")[-1].lower() == "svg", "不是合法的 SVG 根节点")
     for element in root.iter():
         tag = element.tag.split("}")[-1].lower()
         check(tag not in _FORBIDDEN_SVG_TAGS, "不接受活动 SVG 内容")
+        if element.text:
+            body_text = re.sub(r"/\*.*?\*/", "", element.text, flags=re.S) if tag == "style" else element.text
+            check(not _DANGEROUS_SVG_TEXT.search(body_text), "SVG 文本包含不允许的外部或活动引用")
+        if element.tail and _DANGEROUS_SVG_TEXT.search(element.tail):
+            raise Problem("SVG 节点尾部包含不允许的外部或活动引用")
         if tag == "foreignobject":
             for child in element.iter():
                 if child is element:
@@ -417,8 +433,8 @@ def _check_svg_for_raster(svg_bytes: bytes) -> None:
         for k, v in element.attrib.items():
             key = k.split("}")[-1].lower()
             check(not key.startswith("on")
-                  and (key not in ("href", "src") or v.startswith("#"))
-                  and "javascript:" not in v.lower(),
+                  and (key not in ("href", "src", "action", "formaction") or v.startswith("#"))
+                  and not _DANGEROUS_SVG_TEXT.search(v),
                   "不接受活动 SVG 属性或外部引用")
 
 
@@ -480,7 +496,10 @@ def render_svg_to_png(
 
     svg_markup = re.sub(r"^\s*<\?xml[^>]*\?>\s*", "", svg_bytes.decode("utf-8-sig"), count=1)
     html_text = (
-        '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+        '<!DOCTYPE html><html><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy" '
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none';\">"
+        '<style>'
         'html,body{margin:0;padding:0;background:#ffffff;overflow:visible;}'
         f'body{{padding:{pad_y}px {pad_x}px;display:inline-block;}}'
         f'svg{{display:block;width:{win_w}px;height:{win_h}px;overflow:visible !important;}}'
@@ -500,6 +519,9 @@ def render_svg_to_png(
             str(browser),
             "--headless=new",
             "--disable-gpu",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--host-resolver-rules=MAP * ~NOTFOUND",
             "--hide-scrollbars",
             "--no-first-run",
             "--no-default-browser-check",

@@ -5,6 +5,7 @@ import argparse
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial, wraps
+import math
 import os
 import sys
 from pathlib import Path
@@ -45,6 +46,17 @@ _GROUPS["all"] = set().union(*_GROUPS.values())
 _UI = {"psasp_operate", "psasp_invoke", "psasp_act"}
 
 
+def _reject_nonfinite(value, path=""):
+    if isinstance(value, float):
+        check(math.isfinite(value), f"参数 {path or 'root'} 必须是有限数值")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _reject_nonfinite(v, f"{path}.{k}" if path else str(k))
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            _reject_nonfinite(v, f"{path}[{i}]")
+
+
 class RequestServer(FastMCP):
     """Validate the original JSON before FastMCP coerces strings and drops unknown keys."""
 
@@ -60,6 +72,8 @@ class RequestServer(FastMCP):
                                      for t in await self.list_tools()}
         validator = self._request_schemas.get(name)
         check(validator is not None, "工具未启用或名称无效")
+        arguments = {} if arguments is None else arguments
+        _reject_nonfinite(arguments, name)
         error = next(validator.iter_errors(arguments), None)
         if error is not None:
             field = ".".join(map(str, error.path)) or name

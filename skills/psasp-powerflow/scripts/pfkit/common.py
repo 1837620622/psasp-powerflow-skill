@@ -27,8 +27,10 @@ def check(ok, message):
 
 def number(x):
     check(not isinstance(x, bool), "数字字段不能是布尔值")
+    raw = str(x).strip()
+    check(len(raw) <= 128, "数值字符串过长")
     try:
-        v = float(str(x).strip().replace("D", "E").replace("d", "e"))
+        v = float(raw.replace("D", "E").replace("d", "e"))
     except (ValueError, OverflowError) as exc:
         raise Problem("无法识别数值，请检查日期、占位符、分隔符或单元格错误") from exc
     check(math.isfinite(v), "数值不是有限数")
@@ -175,8 +177,11 @@ def new_run(root, label):
     root = workspace_root(root)
     parent = inside(root, "runs", existing=False)
     parent.mkdir(exist_ok=True)
+    check(_physical(parent) is not None, "运行根目录异常")
     dest = parent / name
     dest.mkdir()
+    check(_physical(dest) is not None and dest.resolve().parent == (root / "runs").resolve(),
+          "运行目录异常")
     return dest
 
 
