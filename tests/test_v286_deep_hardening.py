@@ -172,6 +172,7 @@ class TestV286DeepHardening(unittest.TestCase):
                  patch.object(windows_test.binding, "activate"), \
                  patch.object(windows_test, "_authorization", return_value=lambda *_: None) as mock_auth, \
                  patch.object(windows_test.field, "execute"), \
+                 patch.object(windows_test.os, "startfile", create=True), \
                  patch.object(windows_test.sys, "platform", "win32"), \
                  patch.object(windows_test.sys, "argv", ["windows_test.py", "job", "--root", str(work), "--confirm", "--no-capture"]):
                 windows_test.main()
@@ -294,6 +295,8 @@ class TestV286DeepHardening(unittest.TestCase):
                 theoretical.hand_calc(model, model["modes"][0]["name"], "B1")
 
     def test_13_transformer_3w_skips_deenergized_winding(self):
+        recorded_elements = []
+
         class FakeCtx:
             def __init__(self):
                 self.k = {
@@ -307,6 +310,7 @@ class TestV286DeepHardening(unittest.TestCase):
                     "T1": {
                         "id": "T1", "hv": "H", "mv": "M", "lv": "L",
                         "hv_winding": "D", "hv_neutral": "open", "sn_mva": 120.0,
+                        "windings": {"H": "T1-H", "M": "T1-M", "L": "T1-L"},
                     }
                 }
                 self.model = {"protections": []}
@@ -323,7 +327,8 @@ class TestV286DeepHardening(unittest.TestCase):
             def downstream(self, _p):
                 return []
 
-            def extreme(self, _measure, locs, types, mode_kind="max", **_kw):
+            def extreme(self, _measure, locs, types, mode_kind="max", elements=(), **_kw):
+                recorded_elements.append((list(locs), list(elements)))
                 if locs == ["L"]:
                     raise context.NoAvailableFault("低压侧停运")
                 val = 1.8 if mode_kind == "min" else 4.5
@@ -332,6 +337,8 @@ class TestV286DeepHardening(unittest.TestCase):
         res = transformer.setting(FakeCtx(), {"id": "PT1", "transformer": "T1"}, {})
         self.assertEqual(res["stages"][0]["where"]["location"], "M")
         self.assertEqual(res["stages"][0]["where_3ph"]["location"], "M")
+        self.assertIn((["M"], ["T1-H", "T1-M"]), recorded_elements)
+        self.assertIn((["L"], ["T1-H", "T1-L"]), recorded_elements)
 
     def test_14_slg_liang_barsky_and_vertical_bus_bounds(self):
         # Diagonal segment passing strictly outside the rect corner despite bbox overlap

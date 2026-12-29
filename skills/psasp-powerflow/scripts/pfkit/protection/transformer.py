@@ -48,22 +48,29 @@ def setting(ctx, p, down):
     far = ctx.far_buses(tr)
     sides = "中、低压侧" if tr.get("mv") else "低压侧"
     if tr.get("mv"):
+        windings = tr.get("windings") or {}
         min_candidates = []
         max_candidates = []
         for s_key, s_label in (("mv", "中压侧"), ("lv", "低压侧")):
             s_bus = tr.get(s_key)
             if not s_bus:
                 continue
+            w_side = s_key[0].upper()
+            side_elems = (
+                [windings["H"], windings[w_side]]
+                if windings.get("H") and windings.get(w_side)
+                else [tr["id"]]
+            )
             try:
                 min_candidates.append(ctx.extreme(
                     lambda r: ctx.tr_side(tr, r, "hv"), [s_bus], ["2ph"], mode_kind="min",
-                    elements=[tr["id"]], label=f"{p['id']} {s_label}两相短路最小电流（高压侧）"))
+                    elements=side_elems, label=f"{p['id']} {s_label}两相短路最小电流（高压侧）"))
             except NoAvailableFault:
                 pass
             try:
                 max_candidates.append(ctx.extreme(
                     lambda r: ctx.tr_side(tr, r, "hv"), [s_bus], ["3ph"], mode_kind="max",
-                    elements=[tr["id"]], label=f"{p['id']} {s_label}三相短路最大电流（高压侧）"))
+                    elements=side_elems, label=f"{p['id']} {s_label}三相短路最大电流（高压侧）"))
             except NoAvailableFault:
                 pass
         if not min_candidates:

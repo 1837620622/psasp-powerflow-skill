@@ -190,10 +190,12 @@ def _privacy_check(path: Path) -> None:
                           f"交付文档 {path.name} 内嵌禁用文件 {info.filename}，已拦截")
                     if not (name_low.endswith(".xml") or name_low.endswith(".rels")):
                         continue
-                    scanned += info.file_size
-                    check(info.file_size <= _PRIVACY_MAX_BYTES and scanned <= _PRIVACY_MAX_BYTES,
+                    remain = _PRIVACY_MAX_BYTES - scanned
+                    with zf.open(info, "r") as member:
+                        data = member.read(remain + 1)
+                    check(len(data) <= remain,
                           f"交付文档 {path.name} 解压体积超过 64 MB 审查上限，已拦截")
-                    data = zf.read(info)
+                    scanned += len(data)
                     _check_privacy_bytes(data, f"{path.name}（{info.filename}）")
         except zipfile.BadZipFile:
             check(False, f"交付文档 ZIP 结构损坏：{path.name}")
