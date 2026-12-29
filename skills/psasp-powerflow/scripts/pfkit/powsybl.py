@@ -538,8 +538,6 @@ def _build_psasp_sld_options(pp, network, frames: dict):
 
 def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str], frames: dict | None = None, *, raw_bytes: bytes | None = None):
     """Load PSASP .slg or nad_positions.json coordinates into a PowSyBl fixed_positions DataFrame."""
-    import pandas as pd
-
     if raw_bytes is None:
         check(pos_path.is_file() and not pos_path.is_symlink(), "指定的坐标文件不存在")
         raw_bytes = pos_path.read_bytes()
@@ -601,6 +599,7 @@ def _load_fixed_positions(pos_path: Path, valid_vl_ids: set[str], frames: dict |
             })
     if not rows:
         return None
+    import pandas as pd
     return pd.DataFrame(rows).set_index("id")
 
 
