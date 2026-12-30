@@ -106,7 +106,7 @@ def run_staged_script(root: str | Path, label: str, name: str, args=(), *, timeo
     with child_environment(folder, report=cleanup) as env:
         env.update(PSASP_HELPER_WORKSPACE=str(base), PYTHONUTF8="1")
         try:
-            proc = subprocess.run([sys.executable, "-E", "-s", "-B", str(path), *arg_list],
+            proc = subprocess.run([sys.executable, "-E", "-s", "-B", "-X", "utf8", str(path), *arg_list],
                                   cwd=env["TEMP"], env=env, timeout=timeout,
                                   stdin=subprocess.DEVNULL, capture_output=True, check=False)
             ok = proc.returncode == 0
@@ -141,32 +141,55 @@ def _is_blocked_rel(rel_parts: tuple[str, ...], is_dir: bool) -> str | None:
 
 
 _PRIVACY_MAX_BYTES = 64 * 1024 * 1024
+# Container/executable magic: their bytes are binary payloads, not wide-character text.
+_PRIVACY_BINARY_MAGIC = (
+    b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c",
+    b"Rar!", b"\x7fELF", b"\xd0\xcf\x11\xe0", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff",
+    b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"SQLite format 3\x00",
+)
+
+
+def _privacy_views(data: bytes):
+    """依次产出原始字节与 UTF-16 归一化视图，确保隐私正则不漏检宽字符编码。
+
+    无 BOM 的 UTF-16 文本可能以不含 NUL 的中文字符开头，仅在头部采样会漏掉
+    位于 4 KB 之后的 ASCII 本机路径，因此只要出现 NUL 就按两种字节序全文解码。
+    """
+    yield data
+    if data.startswith(_PRIVACY_BINARY_MAGIC):
+        return
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            yield data.decode("utf-16").encode("utf-8", errors="ignore")
+        except UnicodeDecodeError:
+            pass
+        return
+    if b"\x00" not in data or len(data) < 4:
+        return
+    sample = data[:min(len(data), 4096)]
+    odd_nul = sample[1::2].count(0)
+    even_nul = sample[0::2].count(0)
+    half = max(1, len(sample) // 2)
+    order = ("utf-16-le", "utf-16-be")
+    if len(data) % 2 == 0 and (odd_nul > half * 0.4 or even_nul > half * 0.4):
+        order = ("utf-16-le", "utf-16-be") if odd_nul >= even_nul else ("utf-16-be", "utf-16-le")
+    previous = None
+    for enc in order:
+        try:
+            view = data.decode(enc, errors="ignore").encode("utf-8", errors="ignore")
+        except UnicodeError:
+            continue
+        if view != previous:
+            yield view
+        previous = view
 
 
 def _decode_for_privacy(data: bytes) -> list[bytes]:
-    """将 UTF-16 BOM 或特征空字节文本归一为 UTF-8，确保隐私正则不漏检宽字符编码。"""
-    candidates = [data]
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        try:
-            candidates.append(data.decode("utf-16").encode("utf-8", errors="ignore"))
-        except UnicodeDecodeError:
-            pass
-    elif b"\x00" in data and len(data) >= 4 and len(data) % 2 == 0:
-        sample = data[:min(len(data), 4096)]
-        odd_nul = sample[1::2].count(0)
-        even_nul = sample[0::2].count(0)
-        half = max(1, len(sample) // 2)
-        if odd_nul > half * 0.4 or even_nul > half * 0.4:
-            enc = "utf-16-le" if odd_nul >= even_nul else "utf-16-be"
-            try:
-                candidates.append(data.decode(enc, errors="ignore").encode("utf-8", errors="ignore"))
-            except UnicodeError:
-                pass
-    return candidates
+    return list(_privacy_views(data))
 
 
 def _check_privacy_bytes(data: bytes, label: str) -> None:
-    for blob in _decode_for_privacy(data):
+    for blob in _privacy_views(data):
         check(not _PRIVACY_RE.search(blob),
               f"文件 {label} 包含本机隐私路径或凭据痕迹，已拦截")
 

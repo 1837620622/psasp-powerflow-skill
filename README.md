@@ -15,25 +15,25 @@ Windows · Linux　/　CLI · MCP · Python API
 
 </div>
 
-面向科研论文、学位课题与电力工程分析，在 PSASP 中检查潮流收敛、批量运行工况、核对导出表并留存原生图纸。**严禁使用任何 AI 或 Python 自绘电网图与示意图**，所有正式图与预览图均由真实电力仿真软件原生导出。日常优先用 CLI，44 条 CLI 命令按次执行；显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，支持 6.x、7.x 工程线索识别，已在 Windows 实机完成两套作业求解、工程复开、软件直接导图及高清 PNG 转存核验。详见[查看版本与软件范围](docs/compatibility.md)与[实机核对记录](docs/compatibility.md#已完成的实机核对)。
+面向科研论文、学位课题与电力工程分析，在 PSASP 中检查潮流收敛、批量运行工况、核对导出表并保存原生图纸。**不使用 AI 或 Python 自绘的电网图与示意图**，所有正式图与预览图都由真实电力仿真软件原生导出。日常用 CLI，44 条 CLI 命令按次执行；显式启用 MCP 时，默认只加载 11 个诊断与取证工具。优先适配 **PSASP 7.4.1**，可识别 6.x、7.x 工程线索，已在 Windows 实机完成两套作业求解、工程复开、软件直接导图及高清 PNG 转存核验。详见[查看版本与软件范围](docs/compatibility.md)与[实机核对记录](docs/compatibility.md#已完成的实机核对)。
 
-## 实测效果画廊（100% 真实软件原生导出，零 AI 重绘）
+## 出图示例（软件原生导出）
 
-> 以下全部电网图与报告页面均由本机真实仿真引擎（**PSASP 7.4.1 `WMLFRTMsg.exe -nw`**、**OpenLoadFlow + PowSyBl**）与本技能原生生成并经逐读数、逐箭头自动核验，未做任何人工或 AI 重绘。页内预览统一采用无损白底 300 DPI 光栅图以确保深色/浅色主题均高对比度清晰呈现，点击单线图可直接查看原始矢量 SVG 与校验摘要。
+> 以下电网图与报告页面均由本机仿真引擎（**PSASP 7.4.1 `WMLFRTMsg.exe -nw`**、**OpenLoadFlow + PowSyBl**）配合本技能生成，并经逐读数、逐箭头自动核验，未做人工或 AI 重绘。页内预览统一使用白底 300 DPI 无损 PNG，在深色和浅色主题下都清晰；点击单线图可查看原始矢量 SVG 与校验摘要。
 
 <p align="center">
-  <a href="docs/media/grid5-psasp-matrix.svg"><img width="920" src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/grid5-psasp-matrix.png" alt="五级电压中文环网（500/220/110/35/10.5 kV）原生多站单线图，采用 PSASP 7.4.1 原厂五档电压配色"></a>
+  <a href="docs/media/grid5-psasp-matrix.svg"><img width="920" src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/grid5-psasp-matrix.png" alt="五级电压中文环网（500/220/110/35/10.5 kV）原生多站单线图，采用 PSASP 7.4.1 默认五档电压配色"></a>
   <br>
-  <strong>五级电压中文环网全景原生单线图　·　500 / 220 / 110 / 35 / 10.5 kV</strong><br>
-  <sub>PSASP LF 卡 → <code>xiidm</code> → PowSyBl（<code>style="psasp"</code>）原生直出　/　三绕组变三色绕组、双回联络线、无功电容与有功/无功双色箭头</sub><br>
-  <sub><a href="docs/media/grid5-psasp-matrix.svg">查看 4K 无损原始 SVG</a>　·　<a href="docs/media/grid5-psasp-matrix.json">校验摘要与 SHA-256</a></sub>
+  <strong>五级电压中文环网单线图　·　500 / 220 / 110 / 35 / 10.5 kV</strong><br>
+  <sub>PSASP LF 卡 → <code>xiidm</code> → PowSyBl（<code>style="psasp"</code>）原生导出　/　三绕组变三色绕组、双回联络线、无功电容与有功/无功双色箭头</sub><br>
+  <sub><a href="docs/media/grid5-psasp-matrix.svg">查看原始 SVG</a>　·　<a href="docs/media/grid5-psasp-matrix.json">校验摘要与 SHA-256</a></sub>
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee30-psasp-nad.png"><img width="920" src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee30-psasp-nad.png" alt="IEEE 30 节点复杂环网全网潮流分布图（PSASP 配色，300 DPI 无头直出）"></a>
+  <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee30-psasp-nad.png"><img width="920" src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/ieee30-psasp-nad.png" alt="IEEE 30 节点环网全网潮流分布图（PSASP 配色，300 DPI）"></a>
   <br>
-  <strong>IEEE 30 节点复杂环网全网潮流分布图（PSASP 配色，300 DPI 全宽直出）</strong><br>
-  <sub>OpenLoadFlow 交流潮流 + 多象限防碰撞白底图例卡片　/　30 节点零遮挡、零压线、零 <code>NaN</code></sub>
+  <strong>IEEE 30 节点环网全网潮流分布图（PSASP 配色，300 DPI）</strong><br>
+  <sub>OpenLoadFlow 交流潮流 + 自动避让的白底图例卡片　/　30 节点无重叠、无压线、无 <code>NaN</code></sub>
 </p>
 
 <table>
@@ -60,11 +60,11 @@ Windows · Linux　/　CLI · MCP · Python API
 </td>
 <td width="56%" valign="middle">
 
-**五级电压中文环网全网潮流图（PSASP 7.4.1 原厂配色）**
+**五级电压中文环网全网潮流图（PSASP 7.4.1 配色）**
 
-左侧由真实五级电压中文算例经 `xiidm` 转 IEC 1.17 后由 OpenLoadFlow 无头求解并自动避碰直出，配色严格对齐 PSASP 7.4.1 `system_slg.xml`：
+左图由五级电压中文算例经 `xiidm` 转为 IEC 1.17，再由 OpenLoadFlow 无头求解并自动避让导出，配色取自 PSASP 7.4.1 `system_slg.xml`：
 
-| 电压等级 | PSASP 原厂配色 | 算例节点示例 |
+| 电压等级 | PSASP 配色 | 算例节点示例 |
 | --- | --- | --- |
 | 500 kV 及以上 | 暗红 `#AA0000` | `华北枢纽变_500` |
 | 220 kV | 紫红 `#AA007F` | `东郊主变_220`、`南城枢纽变_220` |
@@ -72,8 +72,8 @@ Windows · Linux　/　CLI · MCP · Python API
 | 35 kV | 青蓝 `#00557F` | `工业园变_35` |
 | 10.5 kV 及以下 | 深绿 `#005500` | `滨海电厂_10.5` |
 
-- **物理精度核对**：三绕组变阻抗统一折算至星点额定基准，兼容 `i < 0`/`j < 0` 双方向与非 1.0 分接头，OpenLoadFlow 对账误差 `≤ 1e-6`；双绕组变经本机官方 `TESTPRO` 真机复核误差 `≤ 1e-7`。
-- **零遮挡排版**：内置 Liang-Barsky 线段碰撞检测、8 方位×4 圈距图例择优与三绕组变净距保护，支持直接注入原生 `.slg` 母线几何坐标。
+- **精度核对**：三绕组变阻抗统一折算至星点额定基准，兼容 `i < 0`/`j < 0` 双方向与非 1.0 分接头，OpenLoadFlow 对账误差 `≤ 1e-6`；双绕组变经本机官方 `TESTPRO` 实机复核误差 `≤ 1e-7`。
+- **文字避让**：内置 Liang-Barsky 线段碰撞检测、8 方位×4 圈距图例择优与三绕组变净距保护，支持直接注入原生 `.slg` 母线几何坐标。
 
 [点击查看 300 DPI 原图](https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/cn-5v-ring-nad.png)
 
@@ -81,48 +81,48 @@ Windows · Linux　/　CLI · MCP · Python API
 </tr>
 </table>
 
-<p align="center"><strong>PSASP 7.4.1 官方 <code>TESTPRO</code> 交直流混联电网实机求解 → GB/T 7713 五号三线表 Word 报告原页实拍</strong></p>
+<p align="center"><strong>PSASP 7.4.1 官方 <code>TESTPRO</code> 交直流混联电网实机求解 → GB/T 7713 五号三线表 Word 报告页面截图</strong></p>
 
 <table>
 <tr>
 <td width="50%" align="center" valign="top">
   <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/psasp741-testpro-report-p1.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/psasp741-testpro-report-p1.png" alt="PSASP 7.4.1 官方 TESTPRO 实机交直流潮流学术 Word 报告第 1 页"></a>
   <br>
-  <sub><strong>报告第 1 页原貌</strong>：<code>WMLFRTMsg.exe -nw</code> 实机求解　/　有功闭合残差 <code>0.0000 MW</code>（含直流损耗 57.254 MW）</sub>
+  <sub><strong>报告第 1 页</strong>：<code>WMLFRTMsg.exe -nw</code> 实机求解　/　有功闭合残差 <code>0.0000 MW</code>（含直流损耗 57.254 MW）</sub>
 </td>
 <td width="50%" align="center" valign="top">
   <a href="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/psasp741-testpro-report-p2.png"><img src="https://raw.githubusercontent.com/1837620622/psasp-powerflow-skill/showcase-media/psasp741-testpro-report-p2.png" alt="PSASP 7.4.1 官方 TESTPRO 实机交直流潮流学术 Word 报告第 2 页"></a>
   <br>
-  <sub><strong>报告第 2 页原貌</strong>：两行物理量表头　/　母线电压、交流支路与独立直流线路表（<code>DC222</code> 双极 1.2000 kA）</sub>
+  <sub><strong>报告第 2 页</strong>：两行物理量表头　/　母线电压、交流支路与独立直流线路表（<code>DC222</code> 双极 1.2000 kA）</sub>
 </td>
 </tr>
 </table>
 
-## 核心能力（v2.8.6）
+## 主要功能（v2.8.6）
 
 <table>
 <thead>
 <tr>
 <th width="19%">能力模块</th>
-<th width="81%">核心实现与验收标准</th>
+<th width="81%">实现与验收标准</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>零 AI 原生出图</strong></td>
-<td>彻底移除 <code>diagrams.py</code> 及全部自绘 SVG 逻辑并设静态防回退测试。支持两条真实软件出图路线：① <strong>PowSyBl 无头出图</strong>：<code>style="psasp"</code> 对齐 PSASP 7.4.1 五档电压配色（500/220/110/35/10 kV），采用宋体 + Times New Roman 字体栈、白底圆角图例卡片、多象限防碰撞排布与三绕组变净距保护，经本机无头 Edge/Chrome 导出 300/600 DPI 白底 PNG 并逐读数、逐箭头自动核验；② <strong>PSASP 界面导图</strong>：原生导出 <code>EMF</code>/<code>BMP</code>/<code>PNG</code>/<code>DXF</code>，其中 <code>EMF</code> 经 Windows GDI+ 无损输出 150/300/600 DPI 白底 PNG。</td>
+<td><strong>图形输出</strong></td>
+<td>已移除 <code>diagrams.py</code> 及全部自绘 SVG 逻辑，并加了防回退测试。仅保留两条来自真实软件的出图路线：① <strong>PowSyBl 无头出图</strong>：<code>style="psasp"</code> 使用 PSASP 7.4.1 五档电压配色（500/220/110/35/10 kV），宋体 + Times New Roman 字体栈、白底圆角图例卡片、多方位自动避让排布与三绕组变净距保护，经本机无头 Edge/Chrome 导出 300/600 DPI 白底 PNG 并逐读数、逐箭头自动核验；② <strong>PSASP 界面导图</strong>：原生导出 <code>EMF</code>/<code>BMP</code>/<code>PNG</code>/<code>DXF</code>，其中 <code>EMF</code> 经 Windows GDI+ 转为 150/300/600 DPI 白底 PNG。</td>
 </tr>
 <tr>
 <td><strong>PSASP 7.4.1 适配</strong></td>
-<td><code>desktop.py</code> 新增只读 Qt 4.5 风险检测，默认跳过跨进程 MSAA 枚举（避免 <code>qtaccessiblewidgets4.dll</code> 触发 <code>0xc0000005</code>）；<code>WMLFRTMsg.exe</code> 默认附加 <code>-nw</code> 无弹窗参数；全链路支持交直流潮流（<code>allow_dc=true</code> 解析 <code>LF.L4</code>/<code>LF.NL4</code>/<code>LF.NP4</code>）；修正短路核心为 <code>mscnew.exe</code>（移出马达启动 <code>wmms.exe</code>）并依官方 <code>AppInOutFile.xml</code> 补全 <code>ST.SCC</code>/<code>ST.S14</code>/<code>ST.S11</code> 等输入卡；支持 13 列 <code>STANA.DAT</code> + <code>STCRIT.RES</code> 暂稳曲线指标与 <code>SST.EG1</code> 小干扰阻尼分析；支持原生 <code>.slg</code> 全字节无损往返、元件避让、多段折线共享拐点拉直与 Qt4 字号升级，拓扑连接 100% 守恒。</td>
+<td><code>desktop.py</code> 新增只读 Qt 4.5 风险检测，默认跳过跨进程 MSAA 枚举（避免 <code>qtaccessiblewidgets4.dll</code> 触发 <code>0xc0000005</code>）；<code>WMLFRTMsg.exe</code> 默认附加 <code>-nw</code> 无弹窗参数；支持交直流潮流（<code>allow_dc=true</code> 解析 <code>LF.L4</code>/<code>LF.NL4</code>/<code>LF.NP4</code>）；修正短路核心为 <code>mscnew.exe</code>（移出马达启动 <code>wmms.exe</code>）并依官方 <code>AppInOutFile.xml</code> 补全 <code>ST.SCC</code>/<code>ST.S14</code>/<code>ST.S11</code> 等输入卡；支持 13 列 <code>STANA.DAT</code> + <code>STCRIT.RES</code> 暂稳曲线指标与 <code>SST.EG1</code> 小干扰阻尼分析；支持原生 <code>.slg</code> 全字节无损往返、元件避让、多段折线共享拐点拉直与 Qt4 字号升级，拓扑连接保持一致。</td>
 </tr>
 <tr>
-<td><strong>全栈学术报告</strong></td>
-<td>输出国标 GB/T 7713 五号/小五号三线表 Word（消除 <code>-0.0000</code> 负零、两行“物理量/单位”表头、动态表号、宽表列宽归一化与表头/表注防拆页）、规范数字格式公式 Excel、以及 IEEE/SCI 可直接引用的 LaTeX <code>booktabs</code> 三线表（<code>.tex</code>）；内置双工况对比、调压/无功补偿前后对比、交直流独立表与 N-1 静态安全越限矩阵。</td>
+<td><strong>学术报告输出</strong></td>
+<td>输出国标 GB/T 7713 五号/小五号三线表 Word（消除 <code>-0.0000</code> 负零、两行“物理量/单位”表头、动态表号、宽表列宽归一化与表头/表注防拆页）、带公式的 Excel、以及 IEEE/SCI 可引用的 LaTeX <code>booktabs</code> 三线表（<code>.tex</code>）；内置双工况对比、调压/无功补偿前后对比、交直流独立表与 N-1 静态安全越限矩阵。</td>
 </tr>
 <tr>
-<td><strong>零源码洁净交付</strong></td>
-<td>过程脚本统一收口至 <code>_psasp_tmp/&lt;用途&gt;/</code>；交付前经 <code>packagedelivery</code> 强拦截 <code>.py</code>/缓存/日志/本机隐私路径（含 <code>.docx</code>/<code>.xlsx</code>/<code>.svg</code> 内嵌扫描）并独立解压复验（放行 <code>.tex</code>、官方 <code>SC.TMP</code> 与安全纯文本原生 <code>.svg</code>）；授权链路绑定 <code>slg_positions_sha256</code> 防止授权后篡改坐标文件；收尾由 <code>cleanup</code> 递归清空临时残余。</td>
+<td><strong>交付打包</strong></td>
+<td>过程脚本统一放在 <code>_psasp_tmp/&lt;用途&gt;/</code>；交付前由 <code>packagedelivery</code> 打包并检查 <code>.py</code>/缓存/日志/本机隐私路径（包括 <code>.docx</code>/<code>.xlsx</code>/<code>.svg</code> 的内嵌扫描），再独立解压复验（放行 <code>.tex</code>、官方 <code>SC.TMP</code> 与安全纯文本原生 <code>.svg</code>）；授权链路绑定 <code>slg_positions_sha256</code>，防止授权后修改坐标文件；最后由 <code>cleanup</code> 递归清空临时残余。</td>
 </tr>
 </tbody>
 </table>
@@ -130,10 +130,10 @@ Windows · Linux　/　CLI · MCP · Python API
 ```mermaid
 flowchart TB
     A["1. 自然语言任务入口<br/>route / psasp_route"] --> B["2A. PSASP 7.4.1 原生路线<br/>WMLFRTMsg -nw 求解 · slg 美化 · 原生 EMF"]
-    A --> C["2B. 无头出图与跨引擎路线<br/>xiidm 转换 IEC 1.17 · PowSyBl 零遮挡出图"]
-    B --> D["3. 全栈学术报告与核验<br/>GB/T 7713 Word · 公式 Excel · LaTeX 三线表"]
+    A --> C["2B. 无头出图与跨引擎路线<br/>xiidm 转换 IEC 1.17 · PowSyBl 自动避让出图"]
+    B --> D["3. 学术报告与核验<br/>GB/T 7713 Word · 公式 Excel · LaTeX 三线表"]
     C --> D
-    D --> E["4. 洁净交付与自动收尾<br/>packagedelivery 零源码复验 · cleanup 清空残余"]
+    D --> E["4. 交付打包与清理<br/>packagedelivery 打包复验 · cleanup 清空残余"]
 ```
 
 ## 把这段发给电脑上的 Codex 或 Claude Code
@@ -160,8 +160,8 @@ flowchart TB
 | 这台电脑上的 PSASP 是什么版本 | 检查本机程序和版本线索，冲突时列出候选路径 |
 | 按参数表做 110kV 线路保护整定，出定值单和计算书 | 检查模型，算各运行方式短路电流，整定电流、零序、距离、变压器保护和重合闸，校验灵敏度与配合，生成学术三线表计算书、定值单与带公式 Excel；图形与曲线一律由真实软件原生导出 |
 | 算短路电流并和 PSASP 原生结果对比 | 独立计算四种故障，原生结果按映射导入后逐项对比，两侧分开保存 |
-| 用纯交流工程做无头 PSASP 配色 300 DPI 潮流图，输出三线表 Word、Excel 与 LaTeX，最后洁净打包并清理 | 经 `xiidm` 导出后由 PowSyBl `style="psasp"` 无头求解与自动避碰出图，生成无负零学术报告与 `.tex`，经 `packagedelivery` 拦截源码并独立复验后 `cleanup` 清空临时残余 |
-| 美化原生 `.slg` 单线图消除文字遮挡与斜线，并核对连接不变 | 体检打分、避让元件本体、导线母线端拉直并升级 Qt4 字号，输出新 `.slg` 副本并校验拓扑连接 100% 守恒 |
+| 用纯交流工程做无头 PSASP 配色 300 DPI 潮流图，输出三线表 Word、Excel 与 LaTeX，最后打包并清理 | 经 `xiidm` 导出后由 PowSyBl `style="psasp"` 无头求解与自动避让出图，生成无负零学术报告与 `.tex`，经 `packagedelivery` 拦截源码并独立复验后由 `cleanup` 清空临时残余 |
+| 美化原生 `.slg` 单线图消除文字遮挡与斜线，并核对连接不变 | 检查评分、避让元件本体、导线母线端拉直并升级 Qt4 字号，输出新 `.slg` 副本并校验拓扑连接不变 |
 
 助手先用 CLI 的 `route --request -` 从标准输入读取任务原话，路径单独传入，不把原话拼进命令。已有 MCP 会话也可用 `psasp_route`。识别任务时不执行求解，缺少软件或作业信息时只补齐所需信息。原工程只读，真实计算需要在本机确认当次输入。详见[命令与接口](skills/psasp-powerflow/references/api.md)。
 
@@ -201,7 +201,7 @@ flowchart TB
 
 ## 工作目录和自动清理
 
-临时检查优先通过标准输入执行。新建过程辅助脚本统一收口至工作区的 `_psasp_tmp/<用途>/`（旧版“临时文件”目录亦兼容安全清理）。客户交付前使用 `packagedelivery` 执行白名单打包与零 Python/缓存/日志/隐私强拦截，并自动解压复验工程、DB、SLG、潮流卡片与原生真图；收尾运行 `cleanup` 一键清空临时残余。详见[托管临时目录与清理规则](skills/psasp-powerflow/references/cleanup.md)。
+临时检查优先通过标准输入执行。新建过程辅助脚本统一放在工作区的 `_psasp_tmp/<用途>/`（旧版“临时文件”目录也可安全清理）。客户交付前使用 `packagedelivery` 做白名单打包，拦截 `.py`、缓存、日志和本机隐私路径，并自动解压复验工程、DB、SLG、潮流卡片与原生图；最后运行 `cleanup` 清空临时残余。详见[托管临时目录与清理规则](skills/psasp-powerflow/references/cleanup.md)。
 
 工作目录以用途开头，不加日期，也不用数字给目录排序。每次运行生成独立短标识，按返回的 `run` 找结果，按 `manifest.json` 里的 `utc` 查时间。旧目录可以按原路径核验，无需重命名。
 
@@ -257,9 +257,9 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 | 短路计算与原生对比 | `shortcircuit`、`scnative`、`scimport`、`sccompare` | 短路电流计算表、原生导图清单、原生原始文件、导入结果、误差对比 |
 | 继电保护整定与校验 | `setting` | 整定计算表（含公式）、定值单、校验表、学术三线表整定计算书、定值编制说明、复核报告 |
 | 保护动作仿真 | `simulate` | 动作时序、切除时间、选择性判断 |
-| 单线图解析与美化排版 | `slg` | 拓扑校验、0–100 美观体检评分、元件级字号同步放大、正交拉直与全槽位无冲突标注原生 `.slg` 副本 |
+| 单线图解析与美化排版 | `slg` | 拓扑校验、0–100 美观评分、元件级字号放大、正交拉直与无冲突标注的原生 `.slg` 副本 |
 | 功率平衡与学术报告 | `balance`、`report` | 全网功率平衡误差（含并联支路与直流损耗）、GB/T 12325-2008 电压合格率、GB/T 7713 五号三线表 Word、带公式 Excel、LaTeX booktabs（.tex）、双工况/调压补偿对比与 N-1 越限矩阵 |
-| 洁净交付打包与清理 | `packagedelivery`、`cleanup` | 拦截 Python/缓存/日志/隐私路径的交付 ZIP（含工程/SLG/潮流卡片/真图解压复验）与临时目录清理 |
+| 交付打包与清理 | `packagedelivery`、`cleanup` | 拦截 Python/缓存/日志/隐私路径的交付 ZIP（含工程/SLG/潮流卡片/原生图解压复验）与临时目录清理 |
 | 无头出图转换 | `xiidm` | 纯交流 `LF.L*` / `grid.json` → 标准 IEC `XIIDM 1.17` 与跨引擎映射（供 PowSyBl 无头求解与原生 SVG 出图校验） |
 
 参数表格式、整定系数、校验规则、交付文件和原生短路对比流程见[建模、短路与整定](skills/psasp-powerflow/references/protection.md)。独立计算与 PSASP 原生结果分开保存，原生短路程序的接口仍需 7.4.1 现场验收。
@@ -285,7 +285,7 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 
 [四套参数与逐项对照](docs/paired-studies.md) · [逐项查看故障点、计算式和未核实条件](docs/relay-audit.md) · [核对运行目录与实机结果](docs/verification.md)
 
-打开灵敏度及配合校验.xlsx 的异常定位页，按原记录序号追溯。方向复核页中的候选值不替换定值。严禁程序自绘示意图；接线图、潮流/短路分布图及保护曲线一律由 PSASP / `curve.exe` / 显式选用的 PowSyBl 等真实软件原生导出，预览效果与原软件画面完全一致。
+打开灵敏度及配合校验.xlsx 的异常定位页，按原记录序号追溯。方向复核页中的候选值不替换定值。程序不自绘示意图；接线图、潮流/短路分布图及保护曲线一律由 PSASP / `curve.exe` / 显式选用的 PowSyBl 等真实软件原生导出。
 
 ### 短路结果怎样算核对通过
 
@@ -323,8 +323,8 @@ $env:PSASP_UI_EXE = 'D:\Apps\PSASP7\PSASP.exe'
 
 | 路线 | 是否启动桌面软件 | 出图来源与正确性保证 | 适用场景 |
 | --- | --- | --- | --- |
-| **PowSyBl 原生无头出图（`xiidm` → `bridge`）** | **否（全无头）** | 由工业级 **OpenLoadFlow + PowSyBl Diagram** 直接导出 `single-line.svg` / `multi-station.svg` / `network-area.svg`；支持 `style="psasp"` 五档电压配色、自动零遮挡排布与 300/600 DPI 白底 PNG；开启 `checks=true` 自动逐图元核验有功/无功读数、测量类型与箭头方向（含 `-0`），写入 `diagram-verification.json` | 不想启动桌面软件、CI/服务器批量出图、期刊论文插图与跨引擎潮流对账（需另装可选 `pypowsybl==1.16.1`，不冒充 PSASP 界面图） |
-| **PSASP 原生导图 + 无头高清预览** | 仅导图环节需在 PSASP 窗口点选（求解与 `.slg` 美化均无头） | PE 实证 PSASP 7.4.1 的 `PSASP.exe` / `SLGUiLib.dll` / `curve.exe` 为 32 位 Qt4 GUI 且无无头导图命令行；`WMLFRTMsg.exe -nw` 默认无弹窗求解，`desktop.py` 默认跳过 Qt 4.5 跨进程 MSAA 防崩溃。采用“无头 `WMLFRTMsg.exe -nw` 求解 → 无头 `slg` 美化（12 pt 元件级字号）→ PSASP 原生导出 `EMF` → 无头 GDI+ 300/600 DPI 转 PNG 预览” | 课程设计、科研论文与客户正式要求 PSASP 原生主接线图风格交付 |
+| **PowSyBl 原生无头出图（`xiidm` → `bridge`）** | **否（全无头）** | 由 **OpenLoadFlow + PowSyBl Diagram** 直接导出 `single-line.svg` / `multi-station.svg` / `network-area.svg`；支持 `style="psasp"` 五档电压配色、自动避让排布与 300/600 DPI 白底 PNG；开启 `checks=true` 自动逐图元核验有功/无功读数、测量类型与箭头方向（含 `-0`），写入 `diagram-verification.json` | 不想启动桌面软件、CI/服务器批量出图、期刊论文插图与跨引擎潮流对账（需另装可选 `pypowsybl==1.16.1`，不等同于 PSASP 界面导图） |
+| **PSASP 原生导图 + 无头高清预览** | 仅导图环节需在 PSASP 窗口点选（求解与 `.slg` 美化均无头） | 经 PE 检查，PSASP 7.4.1 的 `PSASP.exe` / `SLGUiLib.dll` / `curve.exe` 是 32 位 Qt4 GUI 程序，没有无头导图命令行；`WMLFRTMsg.exe -nw` 默认无弹窗求解，`desktop.py` 默认跳过 Qt 4.5 跨进程 MSAA 防崩溃。流程：“无头 `WMLFRTMsg.exe -nw` 求解 → 无头 `slg` 美化（12 pt 元件级字号）→ PSASP 原生导出 `EMF` → 无头 GDI+ 300/600 DPI 转 PNG 预览” | 需要 PSASP 原生主接线图风格的课程设计、科研论文与正式交付 |
 
 ## PowSyBl 原生潮流和出图
 
@@ -353,7 +353,7 @@ if ($LASTEXITCODE -ne 0) { throw '未获得本次计算许可' }
 & $py $pf bridge --engine powsybl --root $work --options ieee14.json --confirm
 ```
 
-查看本轮目录中的 `validation.json` 和 `diagrams.csv`。如需 PSASP 7.4.1 五档电压配色、宋体 + Times New Roman 字体栈、多象限零遮挡图例卡片并同步无头导出 300/600 DPI 白底 PNG，可在配置 JSON 中加入 `"style": "psasp"`、`"export_png": true`、`"png_dpi": 300`（可选传入 `"slg_positions": "pos.json"` 对齐 `.slg` 母线几何坐标，且受 `slg_positions_sha256` 授权防篡改保护）。未给限值时记录缺项。全网区域图是电网拓扑，不能用作地理位置图。已有两份对应的真实算例时，可按[Python 和 MCP 对照接口](skills/psasp-powerflow/references/api.md)显式映射母线和支路，比较电压、相对相角、两端有功和无功。
+查看本轮目录中的 `validation.json` 和 `diagrams.csv`。如需 PSASP 7.4.1 五档电压配色、宋体 + Times New Roman 字体栈、多方位自动避让的图例卡片，并同时无头导出 300/600 DPI 白底 PNG，可在配置 JSON 中加入 `"style": "psasp"`、`"export_png": true`、`"png_dpi": 300`（可选传入 `"slg_positions": "pos.json"` 对齐 `.slg` 母线几何坐标，且受 `slg_positions_sha256` 授权防篡改保护）。未给限值时记录缺项。全网区域图是电网拓扑，不能用作地理位置图。已有两份对应的真实算例时，可按[Python 和 MCP 对照接口](skills/psasp-powerflow/references/api.md)显式映射母线和支路，比较电压、相对相角、两端有功和无功。
 
 
 ### 图上显示为零，怎样核对原值
@@ -387,12 +387,12 @@ if ($LASTEXITCODE -ne 0) { throw '未获得本次计算许可' }
 | 授权等级 | 适用对象 | 允许用途与交付要求 |
 | --- | --- | --- |
 | **个人非商业 / 学术研究授权** | 高校师生、独立研究人员 | 仅限本人非营利课程学习、学术研究、硕博论文与期刊实验核验；**严禁付费代做或共享** |
-| **商业单席位 / 团队内部授权** | 企业工程师、设计院、咨询团队 | 按书面合同约定席位与期限开展内部计算与项目分析；对客户仅交付模型、原生真图与报告，**严禁交付源码或脚本** |
+| **商业单席位 / 团队内部授权** | 企业工程师、设计院、咨询团队 | 按书面合同约定席位与期限开展内部计算与项目分析；对客户仅交付模型、原生图与报告，**严禁交付源码或脚本** |
 | **商业集成 / OEM / 机构培训授权** | 软件平台、培训机构、多部门企业 | 平台接口集成、产品内嵌、教学课程与定制开发，须单独签署专项商业合同 |
 
 - **书面分级授权**：以上三级均须事先取得作者签发的书面授权函（含主体、等级、席位、期限、版本与授权编号）。平台内 Fork、Star 或查看代码本身不构成运行、修改、二次分发或商业使用许可。
 - **严禁行为**：未经书面授权，严禁付费代做、有偿咨询、商业培训、转售分许可、去除署名、换名二发/上架第三方市场、爬虫批量抓取及用于语料库或 AI 大模型训练/微调/蒸馏，亦禁止绕过本软件安全门禁或第三方软件许可限制。
-- **商业交付隔离**：经授权对外交付时，仅交付独立电网模型、真实软件原生真图与计算分析报告，严禁向终端客户交付本软件 Python 源码、内部脚本、缓存日志或授权凭证。
+- **商业交付隔离**：经授权对外交付时，仅交付独立电网模型、真实软件原生图与计算分析报告，严禁向终端客户交付本软件 Python 源码、内部脚本、缓存日志或授权凭证。
 - **第三方自备与安全红线**：本软件不含 PSASP 等任何厂商软件、加密狗或商业数据，与各厂商无官方隶属关系；按“现状（AS IS）”提供，输出严禁未经注册电气工程师或具备资质人员独立复核直接用于实际电网调度、继电保护实装整定或其他安全关键决策。
 - **法律适用与追责**：适用中华人民共和国法律，争议由作者所在地有管辖权的人民法院管辖；侵权或超范围使用将自动终止授权并保留公证取证、平台投诉下架及诉讼追偿权利。
 

@@ -180,7 +180,7 @@ class TestV286DeepHardening(unittest.TestCase):
 
     def test_07_desktop_consume_token_prevents_replay(self):
         desktop._CONSUMED_TOKENS.clear()
-        state = {"token": "abc123"}
+        state = {"token": f"abc123-{time.time_ns()}"}
         tok = desktop._token(state, int(time.time()))
         desktop._verify_token(state, tok)
         desktop._consume_token(tok)

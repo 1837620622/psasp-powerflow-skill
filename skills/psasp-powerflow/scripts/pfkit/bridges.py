@@ -64,6 +64,24 @@ def _dss_available():
         raise Problem("当前 Python 环境无法读取 OpenDSSEngine.DSS 注册信息") from exc
 
 
+def _dss_installation():
+    """读取当前 OpenDSS COM 注册信息：CLSID 与进程内 DLL 路径/摘要。"""
+    import winreg
+    try:
+        clsid = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, r"OpenDSSEngine.DSS\CLSID")
+        dll = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, rf"CLSID\{clsid}\InprocServer32")
+    except OSError as exc:
+        raise Problem("当前 Python 环境无法读取 OpenDSSEngine.DSS 注册信息") from exc
+    path = Path(os.path.expandvars(dll.strip('"')))
+    check(path.is_absolute() and not str(path).startswith("\\"), "需要本机 OpenDSS COM DLL")
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise Problem("OpenDSS COM DLL 不可用") from exc
+    check(resolved.is_file(), "OpenDSS COM DLL 不可用")
+    return dict(clsid=clsid, runtime=dict(path=str(resolved), sha256=digest(resolved)))
+
+
 def catalog() -> dict:
     """Only inspect local prerequisites. Never launch software or check out a licence."""
     result = {}
@@ -263,12 +281,24 @@ def _matpower(case, folder, dest, timeout, *, expected_install=None):
     return info
 
 
-def _opendss(model, folder, dest, timeout):
+def _opendss(model, folder, dest, timeout, *, expected_install=None):
     try:
         commands, nodes = _dss_worker.prepare(model)
     except ValueError as exc:
         raise Problem(str(exc)) from exc
     _dss_available()
+    if isinstance(expected_install, dict):
+        current = _dss_installation()
+        if expected_install.get("clsid"):
+            check(current["clsid"] == expected_install["clsid"],
+                  "OpenDSS COM CLSID 与授权时不一致")
+        expected_rt = expected_install.get("runtime") or {}
+        if expected_rt.get("path"):
+            check(current["runtime"]["path"] == expected_rt["path"],
+                  "OpenDSS COM DLL 路径与授权时不一致")
+        if expected_rt.get("sha256"):
+            check(current["runtime"]["sha256"] == expected_rt["sha256"],
+                  "OpenDSS COM DLL 摘要与授权时不一致")
     worker = Path(__file__).with_name("_dss_worker.py").resolve(strict=True)
     save(dest / "submitted.json", dict(commands=commands))
     _launch([sys.executable, "-I", "-B", str(worker)], folder, dest, timeout,
@@ -329,6 +359,6 @@ def run(engine, src: Path, dest: Path, options: dict, *, approval: dict | None =
                                expected_install=expected_install)
         else:
             model = json.loads(text, object_pairs_hook=unique, parse_constant=number)
-            result = _opendss(model, Path(temp), dest, timeout)
+            result = _opendss(model, Path(temp), dest, timeout, expected_install=expected_install)
     return dict(result, engine=engine, input_hash=input_hash,
                 input_format=info)

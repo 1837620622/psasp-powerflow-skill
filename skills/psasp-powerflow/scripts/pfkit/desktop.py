@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import ctypes as c
+import hashlib
 import json
 import os
 import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zlib
+from contextlib import contextmanager
 from ctypes import wintypes as w
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,6 +39,9 @@ EDIT = {"invoke", "click", "click_at", "menu", "select", "set_text"}
 ACTIONS = READ | EDIT | {"launch", "macro"}
 _LOCK = threading.Lock()
 _CONSUMED_TOKENS: dict[str, int] = {}
+_TOKEN_STATE_DIR = ".psasp-powerflow-state"
+_TOKEN_STATE_FILE = "consumed-tokens.json"
+_TOKEN_STATE_LOCK = "consumed-tokens.lock"
 WM_GETTEXT, WM_SETTEXT, WM_COMMAND = 0x0D, 0x0C, 0x111
 BM_CLICK, CB_FINDSTRINGEXACT, CB_SETCURSEL = 0xF5, 0x158, 0x14E
 WM_LBUTTONDOWN, WM_LBUTTONUP = 0x201, 0x202
@@ -150,12 +156,122 @@ def _verify_token(state, value):
 
 
 def _consume_token(value):
+    """单次写动作令牌防重放：内存集合快速拦截，SHA-256 摘要落盘阻止跨进程重放。"""
     now = int(time.time())
     expired = [tok for tok, ts in _CONSUMED_TOKENS.items() if now - ts > TOKEN_TTL]
     for tok in expired:
         del _CONSUMED_TOKENS[tok]
     check(value not in _CONSUMED_TOKENS, "控件快照令牌已被写动作消费，请重新获取 controls")
+    key = hashlib.sha256(str(value).encode("utf-8", "surrogatepass")).hexdigest()
+    folder = _token_state_dir()
+    path = folder / _TOKEN_STATE_FILE
+    with _token_state_lock(folder):
+        entries = _load_consumed(path, now)
+        check(key not in entries, "控件快照令牌已被写动作消费，请重新获取 controls")
+        entries[key] = now + TOKEN_TTL
+        try:
+            _save_consumed(path, entries)
+        except OSError as exc:
+            raise Problem("无法保存令牌消费状态，已拒绝写动作，请检查本机状态目录权限") from exc
     _CONSUMED_TOKENS[value] = now
+
+
+def _token_state_dir() -> Path:
+    """本机私有状态目录；不可写时退回用户临时目录，均限制为仅当前账户可访问。"""
+    uid = os.getuid() if hasattr(os, "getuid") else "user"
+    candidates: list[Path] = []
+    try:
+        candidates.append(Path.home() / _TOKEN_STATE_DIR)
+    except RuntimeError:
+        pass
+    candidates.append(Path(tempfile.gettempdir()) / f"{_TOKEN_STATE_DIR}-{uid}")
+    for folder in candidates:
+        try:
+            folder.mkdir(mode=0o700, exist_ok=True)
+            info = _physical(folder)
+            if info is None or not stat.S_ISDIR(info.st_mode):
+                continue
+            if os.name != "nt":
+                os.chmod(folder, 0o700)
+            return folder
+        except OSError:
+            continue
+    raise Problem("无法访问本机令牌状态目录，已拒绝写动作")
+
+
+def _load_consumed(path: Path, now: int) -> dict[str, int]:
+    """读取未过期的已消费令牌摘要；文件缺失、损坏或类型异常时按空集合处理。"""
+    try:
+        info = path.lstat()
+    except OSError:
+        return {}
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 1_000_000:
+        return {}
+    try:
+        record = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return {}
+    if not isinstance(record, dict):
+        return {}
+    return {key: expiry for key, expiry in record.items()
+            if isinstance(key, str) and len(key) == 64 and type(expiry) is int and expiry > now}
+
+
+def _save_consumed(path: Path, entries: dict[str, int]) -> None:
+    payload = json.dumps(entries, separators=(",", ":"), sort_keys=True).encode("ascii")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    flags = os.O_CREAT | os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(tmp, flags, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@contextmanager
+def _token_state_lock(folder: Path):
+    """跨进程互斥锁，避免并发写动作同时通过重放检查。"""
+    path = folder / _TOKEN_STATE_LOCK
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise Problem("无法打开本机令牌状态锁，已拒绝写动作") from exc
+    try:
+        if os.name == "nt":
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            import msvcrt
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if time.monotonic() >= deadline:
+                        raise Problem("本机令牌状态文件被占用，请稍后重试") from exc
+                    time.sleep(0.05)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                os.lseek(fd, 0, os.SEEK_SET)
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
 def _role(cls, style):
