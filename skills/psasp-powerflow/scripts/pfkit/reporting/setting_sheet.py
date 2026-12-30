@@ -3,9 +3,14 @@ from __future__ import annotations
 
 from ..common import Problem, check, number
 from ..modeling.network import _ratio
-from .excel import finish, new_book, safe_sheet_name, sheet
+from .excel import clean_text, finish, new_book, safe_sheet_name, sheet
 
 COEF = "整定系数"
+
+
+def _append(ws, row):
+    """Append a row after stripping XML-illegal control characters (this sheet bypasses _value)."""
+    ws.append([clean_text(cell) if isinstance(cell, str) else cell for cell in row])
 
 
 def _ref(rows, key):
@@ -121,8 +126,8 @@ def calculation_book(setting, path):
     ws.append(["代号", "名称", "取值", "常用范围", "来源", "依据"])
     crow = {}
     for n, c in enumerate(setting["coefficients"], 2):
-        ws.append([c["key"], c["name"], c["value"], f"{c['low']:g}～{c['high']:g}",
-                   "用户指定" if c["origin"] == "user" else "默认", c["basis"]])
+        _append(ws, [c["key"], c["name"], c["value"], f"{c['low']:g}～{c['high']:g}",
+                     "用户指定" if c["origin"] == "user" else "默认", c["basis"]])
         crow[c["key"]] = n
     finish(ws)
     entries = setting["settings"]
@@ -145,9 +150,9 @@ def calculation_book(setting, path):
                 basis = s.get("basis") or s.get("formula", "")
                 d, ein, note, primary = _current_row(e["id"], s, keys, rowmap, crow)
                 error = f"=ABS(G{r}-H{r})/MAX(ABS(H{r}),1E-9)" if d is not None else None
-                ws.append([e["id"], e.get("line"), s["stage"], d, ein, note, primary, s["iset_ka"],
-                           error, ratio, f"=G{r}*1000/J{r}" if ratio else None,
-                           s["t_s"], basis])
+                _append(ws, [e["id"], e.get("line"), s["stage"], d, ein, note, primary, s["iset_ka"],
+                             error, ratio, f"=G{r}*1000/J{r}" if ratio else None,
+                             s["t_s"], basis])
         finish(ws, {13: 46}, formula_columns=("D", "E", "G", "I", "K"))
 
     ws = book.create_sheet("距离保护")
@@ -189,9 +194,9 @@ def calculation_book(setting, path):
             else:
                 sec = s.get("zset_sec_ohm")
                 conversion = "缺少变比，二次值未复算" if sec is not None else "缺少变比，未折算"
-            ws.append([e["id"], e.get("line"), s["stage"], *row, s["zset_ohm"],
-                       f"=ABS(H{r}-I{r})/MAX(ABS(I{r}),1E-9)" if row[0] is not None else None,
-                       sec, s["t_s"], basis, ct, pt, conversion, v.get("Un_kv"), v.get("IL_max_a"), v.get("phi_line")])
+            _append(ws, [e["id"], e.get("line"), s["stage"], *row, s["zset_ohm"],
+                         f"=ABS(H{r}-I{r})/MAX(ABS(I{r}),1E-9)" if row[0] is not None else None,
+                         sec, s["t_s"], basis, ct, pt, conversion, v.get("Un_kv"), v.get("IL_max_a"), v.get("phi_line")])
     finish(ws, {13: 46}, formula_columns=("D", "E", "F", "G", "H", "J", "K"))
 
     ws = book.create_sheet("变压器保护")
@@ -219,9 +224,9 @@ def calculation_book(setting, path):
                 basis += "（缺少输入，未复算）"
             primary = f"=D{r}*E{r}" if d is not None else s["iset_ka"]
             error = f"=ABS(F{r}-G{r})/MAX(ABS(G{r}),1E-9)" if d is not None else None
-            ws.append([e["id"], e.get("transformer_id"), s["stage"], d, ie, primary, s["iset_ka"],
-                       error, s.get("t_s"), basis, ratio, f"=F{r}*1000/K{r}" if ratio else s.get("iset_sec_a"),
-                       s.get("t2_s"), s.get("u_low_kv"), s.get("u2_kv"), s.get("u0_v")])
+            _append(ws, [e["id"], e.get("transformer_id"), s["stage"], d, ie, primary, s["iset_ka"],
+                         error, s.get("t_s"), basis, ratio, f"=F{r}*1000/K{r}" if ratio else s.get("iset_sec_a"),
+                         s.get("t2_s"), s.get("u_low_kv"), s.get("u2_kv"), s.get("u0_v")])
             r += 1
     finish(ws, {10: 46}, formula_columns=("D", "F", "H", "L"))
     _differential(book, entries, crow)
@@ -255,8 +260,8 @@ def _differential(book, entries, crow):
             basis = "输入不足或采用暂定值，未复算"
         ratio = _ct_ratio(e)
         sec = f"=G{r}*1000/J{r}" if ratio and primary else s.get("iset_sec_a")
-        ws.append([e["id"], e.get("bus") or e.get("line"), s["stage"], f"={_ref(crow, coef)}", amps,
-                   load, primary, s["iset_ka"], error, ratio, sec, s.get("t_s"), basis])
+        _append(ws, [e["id"], e.get("bus") or e.get("line"), s["stage"], f"={_ref(crow, coef)}", amps,
+                     load, primary, s["iset_ka"], error, ratio, sec, s.get("t_s"), basis])
     finish(ws, {13: 46}, formula_columns=("D", "G", "I", "K"))
 
 
@@ -279,8 +284,8 @@ def _recloser(book, entries, crow):
         if double and far is None:
             delay = None
             basis += "（缺少对侧时限，未复算）"
-        ws.append([e["id"], e.get("line"), "双侧" if double else "单侧", far,
-                   delay, s["t_s"], s.get("t_accel_s"), basis])
+        _append(ws, [e["id"], e.get("line"), "双侧" if double else "单侧", far,
+                     delay, s["t_s"], s.get("t_accel_s"), basis])
     finish(ws, {5: 24, 8: 46}, formula_columns=("E",))
 
 
@@ -341,9 +346,9 @@ def setting_sheet(setting, path, title="保护定值单"):
     ws.append(["保护", "被保护元件", "安装位置", "保护类型", "段别", "一次定值", "单位", "二次定值", "单位",
                "动作时间 s", "CT 变比", "备注", "第二时限 s", "PT 变比", "后加速时间 s", "本段未通过项（另见配合校验）"])
     for r in setting_rows(setting):
-        ws.append([r["protection"], r["location"], r["at"], r["kind"], r["stage"], r["primary"], r["unit"],
-                   r["secondary"], r["sec_unit"], r["t_s"], r["ct"], r["note"], r["t2_s"], r["pt_ratio"],
-                   r["t_accel_s"], r["failed_checks"]])
+        _append(ws, [r["protection"], r["location"], r["at"], r["kind"], r["stage"], r["primary"], r["unit"],
+                     r["secondary"], r["sec_unit"], r["t_s"], r["ct"], r["note"], r["t2_s"], r["pt_ratio"],
+                     r["t_accel_s"], r["failed_checks"]])
     finish(ws, {12: 46, 16: 32})
     ws.auto_filter.ref = ws.dimensions
     _skipped(book, setting)

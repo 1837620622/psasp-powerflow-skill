@@ -75,6 +75,8 @@ def _sanitize_env(source=None) -> dict[str, str]:
         if not isinstance(key, str) or not isinstance(val, str):
             continue
         up = key.upper()
+        if any(part in up for part in _SENSITIVE_ENV_PARTS):
+            continue
         if up.startswith("PSASP_"):
             clean[key] = val
             continue
@@ -82,8 +84,6 @@ def _sanitize_env(source=None) -> dict[str, str]:
             continue
         if up in _SAFE_ENV_KEYS:
             clean[key] = val
-            continue
-        if any(part in up for part in _SENSITIVE_ENV_PARTS):
             continue
         if up.startswith("PYTHON"):
             continue

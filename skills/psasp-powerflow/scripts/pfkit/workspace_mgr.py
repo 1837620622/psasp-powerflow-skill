@@ -159,10 +159,8 @@ def _privacy_views(data: bytes):
     if data.startswith(_PRIVACY_BINARY_MAGIC):
         return
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        try:
-            yield data.decode("utf-16").encode("utf-8", errors="ignore")
-        except UnicodeDecodeError:
-            pass
+        # A trailing lone surrogate or odd byte must not skip privacy scanning.
+        yield data.decode("utf-16", errors="ignore").encode("utf-8", errors="ignore")
         return
     if b"\x00" not in data or len(data) < 4:
         return
@@ -179,9 +177,12 @@ def _privacy_views(data: bytes):
             view = data.decode(enc, errors="ignore").encode("utf-8", errors="ignore")
         except UnicodeError:
             continue
-        if view != previous:
+        # Compare digests so the previous full decoded view is released before the next one is built.
+        mark = hashlib.sha256(view).digest()
+        if mark != previous:
             yield view
-        previous = view
+        previous = mark
+        del view
 
 
 def _decode_for_privacy(data: bytes) -> list[bytes]:
@@ -192,6 +193,7 @@ def _check_privacy_bytes(data: bytes, label: str) -> None:
     for blob in _privacy_views(data):
         check(not _PRIVACY_RE.search(blob),
               f"文件 {label} 包含本机隐私路径或凭据痕迹，已拦截")
+        del blob
 
 
 def _privacy_check(path: Path) -> None:

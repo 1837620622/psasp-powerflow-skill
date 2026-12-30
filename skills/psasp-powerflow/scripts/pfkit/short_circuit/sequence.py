@@ -195,6 +195,9 @@ class Network:
             self.injectors.append(dict(id=x["id"], kind="generator", bus=x["bus"], **z))
         self.y = y
         self.shift = self._shifts(on)
+        check(not self.shift_conflicts,
+              f"变压器接线组别钟点数在环路中不一致（母线 {sorted(set(self.shift_conflicts))}），"
+              "请核对 vector_group 或开环运行")
         self.z = {1: invert(y[1]), 2: invert(y[2])}
         self.z[0] = self._zero_inverse(y[0])
 

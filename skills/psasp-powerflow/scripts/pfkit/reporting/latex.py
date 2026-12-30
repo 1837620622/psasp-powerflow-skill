@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 _LABEL_BAD_RE = re.compile(r"[^A-Za-z0-9:_-]+")
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 _TEX_MAP = {
     "\\": r"\textbackslash{}",
@@ -55,7 +56,7 @@ def escape_tex(value) -> str:
             return r"$\infty$" if value > 0 else r"$-\infty$"
         if value == 0.0:
             return "0.0"
-    text = " ".join(part.strip() for part in str(value).splitlines() if part.strip())
+    text = " ".join(part.strip() for part in _XML_ILLEGAL_RE.sub("", str(value)).splitlines() if part.strip())
     return "".join(_TEX_MAP.get(ch, ch) for ch in text)
 
 

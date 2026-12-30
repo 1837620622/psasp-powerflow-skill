@@ -16,15 +16,21 @@ HEAD_FILL = PatternFill("solid", fgColor="1B365D")
 ZEBRA_FILL = PatternFill("solid", fgColor="F5F8FB")
 HEAD = Font(name="黑体", bold=True, color="FFFFFF", size=11)
 BODY = Font(name="宋体", color="111827", size=10.5)
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def clean_text(text) -> str:
+    """Remove characters XML 1.0 and openpyxl reject (control chars other than tab/LF/CR)."""
+    return _XML_ILLEGAL_RE.sub("", str(text))
 
 
 def _value(v):
     if isinstance(v, bool):
         return "是" if v else "否"
     if isinstance(v, (list, tuple)):
-        return "、".join(map(str, v))
+        return clean_text("、".join(map(str, v)))
     if isinstance(v, dict):
-        return v.get("text") or ", ".join(f"{k}={x}" for k, x in v.items())
+        return clean_text(v.get("text") or ", ".join(f"{k}={x}" for k, x in v.items()))
     if isinstance(v, float):
         if math.isnan(v):
             return "—"
@@ -32,12 +38,12 @@ def _value(v):
             return "∞" if v > 0 else "-∞"
         r = round(v, 6)
         return 0.0 if r == 0.0 else r
-    return v
+    return clean_text(v) if isinstance(v, str) else v
 
 
 def safe_sheet_name(book, title: str) -> str:
     """清洗工作表名非法字符、截断至 31 字符并避免重名。"""
-    cleaned = re.sub(r"[:\\/?*\[\]]", "_", str(title or "Sheet")).strip().strip("'") or "Sheet"
+    cleaned = re.sub(r"[:\\/?*\[\]]", "_", clean_text(title or "Sheet")).strip().strip("'") or "Sheet"
     base = cleaned[:31].strip("'") or "Sheet"
     existing = {ws.title.casefold() for ws in book.worksheets}
     if base.casefold() not in existing:
@@ -53,7 +59,7 @@ def safe_sheet_name(book, title: str) -> str:
 
 def sheet(book, title, header, rows, *, widths=None):
     ws = book.create_sheet(safe_sheet_name(book, title))
-    ws.append([h for h, _ in header])
+    ws.append([clean_text(h) for h, _ in header])
     for row in rows:
         ws.append([
             _value(row.get(k)) if isinstance(row, dict) else _value(row[i] if i < len(row) else None)

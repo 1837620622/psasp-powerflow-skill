@@ -447,8 +447,11 @@ def normalize(raw: dict) -> dict:
                   in_service=_flag(t.get("in_service")))
         check(tr["uk_pct"] < 50, f"{w} 短路电压百分数应小于 50")
         if hv_w in ("D", "Y", "Z"):
-            check(tr["hv_neutral"] == "open" or hv_w != "D", f"{w} 三角形绕组没有中性点")
-        check(lv_w != "d" or tr["lv_neutral"] == "open", f"{w} 低压三角形绕组没有中性点")
+            check(tr["hv_neutral"] == "open",
+                  f"{w} {hv_w} 绕组没有可接地中性点，请改用 YN/ZN 或去掉 hv_neutral")
+        if lv_w in ("d", "y", "z"):
+            check(tr["lv_neutral"] == "open",
+                  f"{w} {lv_w} 绕组没有可接地中性点，请改用 yn/zn 或去掉 lv_neutral")
         model["transformers"].append(tr)
 
     for n, s in enumerate(raw.get("sources") or [], 1):
@@ -565,7 +568,8 @@ def normalize(raw: dict) -> dict:
             item.update(transformer=tid, downstream=_list(p.get("downstream")) or None,
                         t_downstream=delay)
         elif p.get("bus") is not None:
-            item.update(bus=bus(p, "bus", w), ct=_ratio(p.get("ct"), w))
+            item.update(bus=bus(p, "bus", w), ct=_ratio(p.get("ct"), w),
+                        max_load_a=_f(p, "max_load_a", required=False, positive=True, where=w))
         else:
             check(False, f"{w} 需要指定 line、transformer 或 bus")
         model["protections"].append(item)
@@ -613,9 +617,12 @@ def _three_winding(model, t, tid, w, bus, buses):
     hv_n = _neutral(t.get("hv_neutral"), "solid" if hw.endswith("N") else "open", f"{w} hv_neutral")
     mv_n = _neutral(t.get("mv_neutral"), "solid" if mw.endswith("n") else "open", f"{w} mv_neutral")
     lv_n = _neutral(t.get("lv_neutral"), "solid" if lw.endswith("n") else "open", f"{w} lv_neutral")
-    check(hw != "D" or hv_n == "open", f"{w} 三角形绕组没有中性点")
-    check(mw != "d" or mv_n == "open", f"{w} 中压三角形绕组没有中性点")
-    check(lw != "d" or lv_n == "open", f"{w} 低压三角形绕组没有中性点")
+    check(hw not in ("D", "Y", "Z") or hv_n == "open",
+          f"{w} {hw} 绕组没有可接地中性点，请改用 YN/ZN 或去掉 hv_neutral")
+    check(mw not in ("d", "y", "z") or mv_n == "open",
+          f"{w} 中压 {mw} 绕组没有可接地中性点，请改用 yn/zn 或去掉 mv_neutral")
+    check(lw not in ("d", "y", "z") or lv_n == "open",
+          f"{w} 低压 {lw} 绕组没有可接地中性点，请改用 yn/zn 或去掉 lv_neutral")
     x0 = _f(t, "x0_x1", 1.0, positive=True, where=w)
     on = _flag(t.get("in_service"))
     common = dict(sn_mva=sn, pk_kw=0.0, x0_x1=x0, in_service=on, parent=tid, ct_hv=None, ct_lv=None)

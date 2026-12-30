@@ -24,9 +24,28 @@ def bus_differential(ctx, p):
             continue
         ext = max(ext, v)
     loads = [x.get("max_load_a") or x.get("rated_a") or 0.0 for x in feeders]
+    # Transformers on the bus also bound the zone: a far-side fault drives through-fault
+    # current into the bus, and their rated current is load current at the bus CT.
+    for tr in ctx.transformers.values():
+        side = next((s for s in ("hv", "mv", "lv") if tr.get(s) == bus), None)
+        if side is None or not ctx.modes_with([tr["id"]]):
+            continue
+        loads.append(ctx.i_rated(tr, side) * 1000.0)
+        for other in (s for s in ("hv", "mv", "lv") if tr.get(s) and s != side):
+            try:
+                v, _ = ctx.extreme(lambda r, tr=tr, side=side: ctx.tr_side(tr, r, side), [tr[other]],
+                                   ["3ph"], mode_kind="max", elements=[tr["id"]],
+                                   label=f"{p['id']} 区外故障穿越电流 {tr['id']}")
+            except NoAvailableFault:
+                continue
+            ext = max(ext, v)
+    if p.get("max_load_a"):
+        loads.append(p["max_load_a"])
     iunb = 0.1 * ext
     max_load = max(loads, default=0.0)
     iop = max(k["krel_bus"] * iunb, k["krel_bus"] * max_load / 1000.0)
+    if iop < 1e-9:
+        iop = 0.0  # Numerical noise on a zero through-fault current is not a setting.
     ik2, w = ctx.extreme(lambda r: r["fault_ka"], [bus], ["2ph"], mode_kind="min", label=f"{p['id']} 母线最小两相短路")
     stage = dict(stage="母线差动", key="BUSDIFF", iset_ka=iop, iset_a=iop * 1000, slope=k["kbus_slope"], t_s=0.0,
                  formula="Iop.min = Krel × max(0.1 × Ik.ext.max, IL.max)", where=w,
@@ -35,10 +54,15 @@ def bus_differential(ctx, p):
                  checks=[judge("灵敏系数", ik2 / iop if iop else 0.0, k.required("ksen_bus"),
                                basis="母线最小两相短路")])
     n = ctx.ct(p)
-    stage["iset_sec_a"] = round(iop * 1000 / n, 3) if n else None
+    stage["iset_sec_a"] = round(iop * 1000 / n, 3) if n and iop else None
     ok = all(c["ok"] for c in stage["checks"])
+    if iop == 0:
+        suggestions = [f"母线 {bus} 差动最小动作电流为零（无负荷电流且区外无穿越电流），无法整定，"
+                       f"请检查所接线路 max_load_a 或变压器参数，保留不通过结论"]
+    else:
+        suggestions = [] if ok else ["母差灵敏度不足，复核 CT 误差取值或启用复式比率差动"]
     return dict(type="bus_differential", name="母线差动保护", stages=[stage], revisions=[], ok=ok,
-                suggestions=[] if ok else ["母差灵敏度不足，复核 CT 误差取值或启用复式比率差动"])
+                suggestions=suggestions)
 
 
 def pilot_differential(ctx, p):
@@ -55,8 +79,12 @@ def pilot_differential(ctx, p):
         notes.append("缺少负荷电流，启动值暂取 0.2 倍 CT 一次额定电流" if primary else "缺少负荷电流和 CT，启动值暂取 200 A")
     ik, w = ctx.extreme(lambda r: r["fault_ka"], [ctx.along(p, 0.5), ctx.along(p, 1.0)], ["2ph", "1ph"],
                         mode_kind="min", elements=[p["line"]], label=f"{p['id']} 区内最小故障电流")
-    ikr, _ = ctx.extreme(lambda r: r["fault_ka"], [ctx.along(p, 0.5)], ["1ph"], mode_kind="min",
-                         elements=[p["line"]], label=f"{p['id']} 区内中点金属性单相接地")
+    try:
+        ikr, _ = ctx.extreme(lambda r: r["fault_ka"], [ctx.along(p, 0.5)], ["1ph"], mode_kind="min",
+                             elements=[p["line"]], label=f"{p['id']} 区内中点金属性单相接地")
+    except NoAvailableFault:
+        ikr = None
+        notes.append("区内中点无可用单相接地电流（可能无零序通路），Ik_1ph_min_ka 未计算")
     modes = ctx.modes_with([p["line"]])
     hr_vals = []
     for m in modes:
