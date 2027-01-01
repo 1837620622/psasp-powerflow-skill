@@ -1,5 +1,16 @@
 # 版本记录
 
+## 2.8.8
+
+### Word 报告列宽、基准容量文案与 PNG 上限说明修复
+
+- **Word 报告表头最小列宽（`reporting/word.py`）**：`_column_pcts()` 按每列表头文字长度、字号（6 列及以下 10.5 pt，7 列及以上 9 pt）和单元格边距（160 / 110 twips）计算最小列宽，首列另按最长工况名留宽（上限 30% 版心），列宽合计超过版心时按比例压缩下限；新增 `_single_line_pct()`。表 1 的「母线数」「支路数」和首列工况名不再折行，列宽仍合计 8730 twips。
+- **基准容量文案（`reporting/powerflow_report.py`）**：`base_mva` 缺失时输出「基准容量为按原工程设定。」，不再多一个空格；有基准容量时仍为「基准容量为 100 MVA。」。
+- **PNG 转存上限写进文档（`README.md`、`SKILL.md`、`references/api.md`、`deliver.py` 文档字符串）**：SVG 无头光栅化与 GDI+ EMF 转存的单张上限为 3200 万像素（`max_pixels = 32_000_000`），超限按比例缩小画布并降低有效 DPI，返回值 `dpi`、`width`、`height` 和 PNG `pHYs` 是实际生效值；代码与默认行为未改。
+- **安装文档编码（`docs/install.md`）**：去掉 UTF-8 BOM；`tools/bootstrap.ps1` 的 BOM 保留（Windows PowerShell 5.1 读取中文所需）。
+- **回归测试（`tests/test_v288_fixes.py`）**：5 项，覆盖基准容量两种文案、表 1 列宽与表头/首列单行所需宽度的读回校验（装有 python-docx 时同时用它读回列宽，CI 未安装则仅用 XML）、宽表列宽合计 5000、3200 万像素说明与常量、`docs/install.md` 无 BOM 而 `bootstrap.ps1` 保留 BOM。
+- **版本与安装器**：`pfkit.VERSION`、`tools/auto_install.py`、`SKILL.md`、`README.md`、`docs/install.md`、`docs/release.md` 同步到 2.8.8，安装器 SHA-256 一并更新。
+
 ## 2.8.7
 
 ### 母线差动、接线组别与导出清洗修复，桌面令牌防重放与隐私扫描加固
