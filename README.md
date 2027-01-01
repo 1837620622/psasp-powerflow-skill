@@ -237,7 +237,7 @@ $py = Join-Path $env:LOCALAPPDATA 'PSASP-Powerflow\venv\Scripts\python.exe'
 <tbody>
 <tr>
 <td><strong>图形输出</strong></td>
-<td>已移除 <code>diagrams.py</code> 及全部自绘 SVG 逻辑，并加了防回退测试。仅保留两条来自真实软件的出图路线：① <strong>PowSyBl 无头出图</strong>：<code>style="psasp"</code> 使用 PSASP 7.4.1 五档电压配色（500/220/110/35/10 kV），宋体 + Times New Roman 字体栈、白底圆角图例卡片、多方位自动避让排布与三绕组变净距保护，经本机无头 Edge/Chrome 导出 300/600 DPI 白底 PNG（单张上限 3200 万像素，超限按比例降低有效 DPI）并逐读数、逐箭头自动核验；② <strong>PSASP 界面导图</strong>：原生导出 <code>EMF</code>/<code>BMP</code>/<code>PNG</code>/<code>DXF</code>，其中 <code>EMF</code> 经 Windows GDI+ 转为 150/300/600 DPI 白底 PNG。</td>
+<td>已移除 <code>diagrams.py</code> 及全部自绘 SVG 逻辑，并加了防回退测试。仅保留两条来自真实软件的出图路线：① <strong>PowSyBl 无头出图</strong>：<code>style="psasp"</code> 使用 PSASP 7.4.1 五档电压配色（500/220/110/35/10 kV），宋体 + Times New Roman 字体栈（末尾回退 Noto Serif CJK SC/TC、Noto Sans CJK SC/KR、WenQuanYi Zen Hei）、白底圆角图例卡片、多方位自动避让排布与三绕组变净距保护，经本机无头 Edge/Chrome 导出 300/600 DPI 白底 PNG（单张上限 3200 万像素，超限按比例降低有效 DPI）并逐读数、逐箭头自动核验；② <strong>PSASP 界面导图</strong>：原生导出 <code>EMF</code>/<code>BMP</code>/<code>PNG</code>/<code>DXF</code>，其中 <code>EMF</code> 经 Windows GDI+ 转为 150/300/600 DPI 白底 PNG。</td>
 </tr>
 <tr>
 <td><strong>PSASP 7.4.1 适配</strong></td>
@@ -346,7 +346,7 @@ if ($LASTEXITCODE -ne 0) { throw '未获得本次计算许可' }
 & $py $pf bridge --engine powsybl --root $work --options ieee14.json --confirm
 ```
 
-查看本轮目录中的 `validation.json` 和 `diagrams.csv`。如需 PSASP 7.4.1 五档电压配色、宋体 + Times New Roman 字体栈、多方位自动避让的图例卡片，并同时无头导出 300/600 DPI 白底 PNG，可在配置 JSON 中加入 `"style": "psasp"`、`"export_png": true`、`"png_dpi": 300`（可选传入 `"slg_positions": "pos.json"` 对齐 `.slg` 母线几何坐标，且受 `slg_positions_sha256` 授权防篡改保护）。未给限值时记录缺项。PNG 转存（SVG 无头光栅化与 GDI+ EMF 转存相同）单张上限为 3200 万像素（`deliver.py` 的 `max_pixels = 32_000_000`）：按目标 DPI 估算的像素超过上限时，按比例缩小画布并同步降低有效 DPI，返回值里的 `dpi`、`width`、`height` 和 PNG 的 `pHYs` 都是实际生效值，例如大幅面图请求 600 DPI 时可能只有约 150 DPI 或更低。要在 PNG 里保留 600 DPI 的原生像素，需缩小图纸物理幅面或拆成多张导出。全网区域图是电网拓扑，不能用作地理位置图。已有两份对应的真实算例时，可按[Python 和 MCP 对照接口](skills/psasp-powerflow/references/api.md)显式映射母线和支路，比较电压、相对相角、两端有功和无功。
+查看本轮目录中的 `validation.json` 和 `diagrams.csv`。如需 PSASP 7.4.1 五档电压配色、宋体 + Times New Roman 字体栈（末尾回退 Noto Serif CJK SC/TC、Noto Sans CJK SC/KR、WenQuanYi Zen Hei）、多方位自动避让的图例卡片，并同时无头导出 300/600 DPI 白底 PNG，可在配置 JSON 中加入 `"style": "psasp"`、`"export_png": true`、`"png_dpi": 300`（可选传入 `"slg_positions": "pos.json"` 对齐 `.slg` 母线几何坐标，且受 `slg_positions_sha256` 授权防篡改保护）。未给限值时记录缺项。PNG 转存（SVG 无头光栅化与 GDI+ EMF 转存相同）单张上限为 3200 万像素（`deliver.py` 的 `max_pixels = 32_000_000`）：按目标 DPI 估算的像素超过上限时，按比例缩小画布并同步降低有效 DPI，返回值里的 `dpi`、`width`、`height` 和 PNG 的 `pHYs` 都是实际生效值，例如大幅面图请求 600 DPI 时可能只有约 150 DPI 或更低。要在 PNG 里保留 600 DPI 的原生像素，需缩小图纸物理幅面或拆成多张导出。全网区域图是电网拓扑，不能用作地理位置图。已有两份对应的真实算例时，可按[Python 和 MCP 对照接口](skills/psasp-powerflow/references/api.md)显式映射母线和支路，比较电压、相对相角、两端有功和无功。
 
 ### 图上显示为零，怎样核对原值
 

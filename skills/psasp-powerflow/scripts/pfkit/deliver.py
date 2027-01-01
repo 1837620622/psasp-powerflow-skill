@@ -441,7 +441,12 @@ def _check_svg_for_raster(svg_bytes: bytes) -> None:
 
 
 # 仅用于只读 HTML 渲染壳，原生 SVG 文件字节不变：宋体 + Times New Roman、白底图例、支路读数白色描边。
-_FONT_STACK = "'Times New Roman','SimSun','宋体','Songti SC','Noto Serif CJK SC',serif"
+# 字体栈保持宋体风格优先，末尾补 Linux 常见的 CJK 回退（Noto Serif CJK TC、Noto Sans CJK SC/KR、
+# WenQuanYi Zen Hei），最后以 serif 兜底。
+_FONT_STACK = (
+    "'Times New Roman','SimSun','宋体','Songti SC','Noto Serif CJK SC','Noto Serif CJK TC',"
+    "'Noto Sans CJK SC','Noto Sans CJK KR','WenQuanYi Zen Hei',serif"
+)
 _ACADEMIC_CSS = (
     f'svg text,svg foreignObject{{font-family:{_FONT_STACK} !important;}}'
     f'.nad-text-nodes{{font-family:{_FONT_STACK} !important;color:#0f172a !important;fill:#0f172a !important;}}'
