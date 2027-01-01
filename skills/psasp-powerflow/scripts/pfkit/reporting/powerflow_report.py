@@ -447,9 +447,9 @@ def build_powerflow_report(
     sec += 1
     doc.heading(_sec_title(sec, "计算条件与数据溯源"), 1)
     base_mvas = sorted({float(res["base_mva"]) for _, res, _ in audits if res.get("base_mva")})
-    base_txt = "、".join(f"{m:g} MVA" for m in base_mvas) if base_mvas else "按原工程设定"
+    base_txt = " " + "、".join(f"{m:g} MVA" for m in base_mvas) if base_mvas else "按原工程设定"
     doc.paragraph(
-        f"本次计算共统计 {len(audits)} 组已核对潮流工况，基准容量为 {base_txt}。"
+        f"本次计算共统计 {len(audits)} 组已核对潮流工况，基准容量为{base_txt}。"
         "各工况计算结果均来自对应仿真输出文件，输入数据指纹与收敛状态见表 1。",
         indent=True,
     )

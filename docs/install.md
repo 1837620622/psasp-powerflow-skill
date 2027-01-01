@@ -1,4 +1,4 @@
-﻿# 安装、更新与自检
+# 安装、更新与自检
 
 [项目主页](../README.md) · [客户端设置](clients.md) · [实机验收](verification.md) · [使用条件](../LICENSE)
 

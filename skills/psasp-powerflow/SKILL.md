@@ -68,8 +68,8 @@ python -B -X utf8 scripts/pf.py route Job --root "$HOME/PSASP-Work" --request -
 
 ## PSASP 原图交付强制规则
 
-- **严禁任何 AI 或 Python 自绘电网示意图。** `diagrams.py` 已彻底移除。电气接线图、地理接线图、潮流分布图、短路分布图、曲线图及**全部预览图**只交 PSASP / `curve.exe` / `PSASPGEO.exe`（或用户显式点名的 PowSyBl）对应工程、作业直接导出的原文件，预览效果与原软件画面完全一致。**科研论文首选 `EMF` 矢量格式**（亦支持 `BMP`、`PNG`）。收取 `EMF` 后可用 `collect_drawings.py --format emf --png-copy --dpi 300`（支持 150/300/600 DPI）保留原始 `.emf` 并由 Windows GDI+ 无损渲染带精确 `pHYs` DPI 与边界防切边告警的高清白底 PNG。
-- 调整排版美观度时，先用 `slg`（`inspect`）做无损解析与 0–100 美观体检，再用 `slg`（`beautify`）生成拓扑 100% 守恒的原生 `.slg` 副本，由 PSASP 打开核对并原生导出真图；亦可用 `slg`（`positions`）提取母线几何坐标注入 PowSyBl 无头全网图（`style="psasp"` 启用中文母线名与 PSASP 原厂电压配色，`export_png=true` 经无头浏览器无损输出 300/600 DPI 白底 PNG）。学术 Word 报告（`潮流计算分析报告.docx`）采用国标 GB/T 7713 五号三线表排版，同步生成带公式 Excel 与 LaTeX `booktabs` 三线表（`潮流计算三线表.tex`），仅嵌入真实软件导出 PNG/EMF/SVG。
+- **严禁任何 AI 或 Python 自绘电网示意图。** `diagrams.py` 已彻底移除。电气接线图、地理接线图、潮流分布图、短路分布图、曲线图及**全部预览图**只交 PSASP / `curve.exe` / `PSASPGEO.exe`（或用户显式点名的 PowSyBl）对应工程、作业直接导出的原文件，预览效果与原软件画面完全一致。**科研论文首选 `EMF` 矢量格式**（亦支持 `BMP`、`PNG`）。收取 `EMF` 后可用 `collect_drawings.py --format emf --png-copy --dpi 300`（支持 150/300/600 DPI）保留原始 `.emf` 并由 Windows GDI+ 无损渲染带精确 `pHYs` DPI 与边界防切边告警的高清白底 PNG。PNG 转存单张上限 3200 万像素，超限时按比例降低有效 DPI，以返回的 `dpi` 为准。
+- 调整排版美观度时，先用 `slg`（`inspect`）做无损解析与 0–100 美观体检，再用 `slg`（`beautify`）生成拓扑 100% 守恒的原生 `.slg` 副本，由 PSASP 打开核对并原生导出真图；亦可用 `slg`（`positions`）提取母线几何坐标注入 PowSyBl 无头全网图（`style="psasp"` 启用中文母线名与 PSASP 原厂电压配色，`export_png=true` 经无头浏览器无损输出 300/600 DPI 白底 PNG，单张上限 3200 万像素，超限时按比例降低有效 DPI 并以返回的 `dpi` 为准）。学术 Word 报告（`潮流计算分析报告.docx`）采用国标 GB/T 7713 五号三线表排版，同步生成带公式 Excel 与 LaTeX `booktabs` 三线表（`潮流计算三线表.tex`），仅嵌入真实软件导出 PNG/EMF/SVG。
 - 先核对方案、负荷、作业名、收敛记录和单位。最大与最小负荷需各保留一套原始卡片，按[双工况核对](references/native.md#双工况核对)分开收图，CLI 和 MCP 先核对两套作业后才开始接收。逐图检查母线电压、双回线路、支路两端功率、箭头、负荷及分接头。核对图中数字、文字和裁切。
 - “收图成功”只表示已收到文件。collect 和 export 不会替你点菜单，也无法证明出图软件。未核实来源或缺图时标明缺项，不得宣布图纸交付完成。用户拒绝桌面操作时不启用窗口或截图工具。
 - 打包后另行解压，核对可编辑工程、单线图和两套作业。区分数据库读取、求解器复算、PSASP 图形界面复开和原图导出，逐项说明实际完成情况。

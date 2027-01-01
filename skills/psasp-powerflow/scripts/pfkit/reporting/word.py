@@ -1,6 +1,7 @@
 """Academic .docx writer with GB/T 7713 five-point three-line tables, captions, headers/footers and real PNG embedding."""
 from __future__ import annotations
 
+import math
 import re
 import struct
 import zipfile
@@ -116,6 +117,16 @@ def _text_weight(text) -> float:
     return min(28.0, best)
 
 
+def _single_line_pct(text, ncols: int) -> int:
+    """Smallest column width, in 1/5000 of the body, that keeps one line of text on a single line: CJK glyphs are one
+    em wide and Latin glyphs about half, at the table font size (10.5 pt five-point up to 6 columns, 9 pt small-five
+    from 7 columns), plus the left and right cell margins and a 4 % safety margin for bold CJK header faces."""
+    font_pt = 9 if ncols >= 7 else 10.5
+    cell_margin = 110 if ncols >= 7 else 160  # left + right tblCellMar, in twips (1 pt = 20 twips)
+    advance = _text_weight(text) * font_pt * 20 / 1.95
+    return int(math.ceil((advance * 1.04 + cell_margin) / _BODY_WIDTH_DXA * 5000))
+
+
 def _column_pcts(header: list, rows: list[list], explicit: list[float] | None = None) -> list[int]:
     ncols = len(header)
     if ncols <= 0:
@@ -131,7 +142,15 @@ def _column_pcts(header: list, rows: list[list], explicit: list[float] | None = 
             weights.append(max(hw * 1.05, bw * 0.96, 4.2))
     total = sum(weights) or 1.0
     min_pct = min(380 if ncols <= 8 else 320, max(1, 5000 // ncols))
-    pcts = [max(min_pct, int(round(5000.0 * w / total))) for w in weights]
+    # Each column fits its whole header on one line (short headers like 母线数 used to wrap to 母线/数 when other
+    # columns carried long case names). The first column also fits its longest label, up to 30 % of the body, so a
+    # case name does not end with a single orphan character on the second line.
+    mins = [max(min_pct, _single_line_pct(header[idx], ncols)) for idx in range(ncols)]
+    longest_first = max([_single_line_pct(row[0], ncols) for row in rows[:40] if row and row[0] is not None] or [0])
+    mins[0] = max(mins[0], min(longest_first, 1500))
+    if sum(mins) > 5000:  # very wide tables: shrink the floors proportionally instead of exceeding the text width
+        mins = [max(1, m * 5000 // sum(mins)) for m in mins]
+    pcts = [max(mins[i], int(round(5000.0 * w / total))) for i, w in enumerate(weights)]
     for _ in range(ncols * 2 + 4):
         diff = 5000 - sum(pcts)
         if diff == 0:
@@ -140,19 +159,19 @@ def _column_pcts(header: list, rows: list[list], explicit: list[float] | None = 
             widest = max(range(ncols), key=lambda i: pcts[i])
             pcts[widest] += diff
             break
-        reducible = [i for i in range(ncols) if pcts[i] > min_pct]
+        reducible = [i for i in range(ncols) if pcts[i] > mins[i]]
         if not reducible:
             break
-        surplus = sum(pcts[i] - min_pct for i in reducible)
+        surplus = sum(pcts[i] - mins[i] for i in reducible)
         need = -diff
         if surplus <= need:
             for i in reducible:
-                pcts[i] = min_pct
+                pcts[i] = mins[i]
             continue
         for i in sorted(reducible, key=lambda k: pcts[k], reverse=True):
             if need <= 0:
                 break
-            avail = pcts[i] - min_pct
+            avail = pcts[i] - mins[i]
             take = min(avail, max(1, int(round(need * avail / surplus))))
             pcts[i] -= take
             need -= take

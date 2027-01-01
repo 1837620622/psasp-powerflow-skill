@@ -161,6 +161,8 @@ def render_emf_to_png(emf_bytes: bytes, *, dpi: int = 300, trim_margin_px: int =
     Never redraws, modifies, or synthesizes diagram primitives. Only renders the
     software-exported vector metafile onto a pure white background, optionally
     trimming pure-white outer borders while verifying exact non-white pixel conservation.
+    One PNG is capped at 32,000,000 pixels: a larger rclFrame at the requested dpi is
+    scaled down proportionally and the returned dpi is the effective value written to pHYs.
     """
     import ctypes
     from ctypes import wintypes as wt
@@ -466,6 +468,8 @@ def render_svg_to_png(
     using the host's headless Chromium-family browser (Edge / Chrome / Chromium).
 
     Never redraws, modifies, or synthesizes any vector primitive.
+    One PNG is capped at 32,000,000 pixels: a larger canvas at the requested dpi is
+    scaled down proportionally and the returned dpi is the effective value written to pHYs.
     """
     from io import BytesIO
     from PIL import Image, ImageChops

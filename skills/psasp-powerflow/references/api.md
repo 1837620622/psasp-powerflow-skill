@@ -208,4 +208,4 @@ conv = svc.call("xiidm", "Job/Temp", options={"slg": "Job/SLG_1.slg"})
 acdc_check = svc.call("temp", "ACDC_Job/Temp", options={"allow_dc": True})
 ```
 
-原生 `EMF` 矢量图可通过 `pfkit.deliver.render_emf_to_png(emf_bytes, dpi=300, trim_margin_px=24)`（Windows GDI+）无损转高清 PNG；PowSyBl 原生 `SVG` 可通过 `pfkit.deliver.render_svg_to_png(svg_bytes, dpi=300)`（本机无头 Edge/Chrome）无损转高清白底 PNG，均执行非白像素守恒校验，严禁任何重绘。
+原生 `EMF` 矢量图可通过 `pfkit.deliver.render_emf_to_png(emf_bytes, dpi=300, trim_margin_px=24)`（Windows GDI+）无损转高清 PNG；PowSyBl 原生 `SVG` 可通过 `pfkit.deliver.render_svg_to_png(svg_bytes, dpi=300)`（本机无头 Edge/Chrome）无损转高清白底 PNG，均执行非白像素守恒校验，严禁任何重绘。两者单张上限都是 3200 万像素（`max_pixels = 32_000_000`）：估算像素超过上限时按比例缩小画布并降低有效 DPI，返回信息里的 `dpi`（及 `width`、`height`）和 PNG 的 `pHYs` 是实际生效值；需要 600 DPI 原生像素时应缩小图纸物理幅面或拆图导出。
