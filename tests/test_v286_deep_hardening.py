@@ -25,7 +25,7 @@ import auto_install  # noqa: E402
 import collect_drawings  # noqa: E402
 import package as pkg_tool  # noqa: E402
 import windows_test  # noqa: E402
-from pfkit import audit, bridges, desktop, native, route, scratch, slg, workspace_mgr, xiidm  # noqa: E402
+from pfkit import VERSION, audit, bridges, desktop, native, route, scratch, slg, workspace_mgr, xiidm  # noqa: E402
 from pfkit.common import Problem, load  # noqa: E402
 from pfkit.protection import context, transformer  # noqa: E402
 from pfkit.verification import theoretical  # noqa: E402
@@ -240,7 +240,7 @@ class TestV286DeepHardening(unittest.TestCase):
         self.assertIsNone(pkg_tool.PRIVATE.search(b"/home/lin/work/case"))
 
     def test_11_auto_install_version_and_expanduser(self):
-        self.assertEqual(auto_install.VERSION, "2.8.6")
+        self.assertEqual(auto_install.VERSION, VERSION)
         with tempfile.TemporaryDirectory() as tmp:
             install_root = Path(tmp) / "releases"
             with patch.dict(os.environ, {"PSASP_WORKSPACE": "~/psasp-custom-work"}):

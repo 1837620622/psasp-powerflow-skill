@@ -1,5 +1,15 @@
 # 版本记录
 
+## 2.8.7
+
+### 母线差动、接线组别与导出清洗修复，桌面令牌防重放与隐私扫描加固
+
+- **母线差动与保护整定修复（`protection/advanced.py`、`modeling/network.py`、`short_circuit/sequence.py`）**：`bus_differential()` 将母线所接变压器纳入制动区，按各绕组额定电流计入负荷电流，并计算对侧母线三相故障时的穿越电流，同时采纳母线保护条目的 `max_load_a`；最小动作电流算得为零时不再给出 0 A 定值，二次定值留空，灵敏度判据保留不通过结论并写入提示。`pilot_differential()` 在区内中点无零序通路、查不到单相接地电流时记录缺口并继续，不再抛错中断。`network.py` 对三绕组变中/低压侧和双绕组变低压侧的 `y`/`z` 绕组同样拒绝显式中性点，仅 `YN`/`yn`/`ZN`/`zn` 可接地。`sequence.py` 在环路内变压器钟点数折算冲突时直接报错，不再静默取其一。
+- **导出文档控制字符清洗（`reporting/excel.py`、`reporting/setting_sheet.py`、`reporting/latex.py`）**：`excel.py` 新增 `clean_text()`，在单元格、表头、工作表名以及 `_value()` 的列表、字典分支中剔除 XML 1.0 非法控制字符；`setting_sheet.py` 绕过 `_value()` 的行经 `_append()` 同步清洗；`latex.py` 的 `escape_tex()` 一并剔除，避免损坏 `.xlsx`、`.tex`。
+- **子进程隔离、桌面令牌与隐私扫描加固（`desktop.py`、`scratch.py`、`workspace_mgr.py`、`bridges.py`）**：`desktop.py` 的 `_consume_token()` 在内存集合之外将令牌 SHA-256 摘要写入本机私有状态目录（`~/.psasp-powerflow-state`，0700/0600 权限、跨进程文件锁、过期清理），拒绝跨进程重放，状态不可写时拒绝写动作。`scratch._sanitize_env()` 先于 `PSASP_*` 放行规则剔除敏感键，补充 `PASSWD`、`ACCESS_KEY`、`PRIVATE`、`PROXY`、`DATABASE_URL`、`SIGNING`、`BEARER` 等，避免 `PSASP_*` 命名的凭据漏出；`workspace_mgr.run_staged_script()` 追加 `-X utf8`。`workspace_mgr` 隐私扫描改为 `_privacy_views()` 逐视图产出：按文件头魔数跳过压缩包、可执行文件、图片等二进制格式；UTF-16 BOM 文件即使尾部截断或含孤立代理也全文解码复检；无 BOM 含 NUL 的文件按两种字节序全文解码；用摘要比较去重，及时释放上一视图内存。`bridges.py` 的 OpenDSS 运行前新增 `_dss_installation()`，复核授权时记录的 COM CLSID、DLL 路径与 SHA-256。
+- **规范与文档**：`pfkit.VERSION`、`SKILL.md`、`tools/auto_install.py` 同步为 `2.8.7`，`CHANGELOG.md`、`README.md`、`docs/install.md`、`docs/release.md` 与安装器 SHA-256 一并更新；`SKILL.md` frontmatter 补 `license` 与 `compatibility`；`references/protection.md` 写明中性点字段的适用范围、钟点数冲突报错与母线差动计入项；`tests/test_v286_deep_hardening.py` 的版本断言改引用 `pfkit.VERSION`。
+- **回归测试**：`tests/test_v286_logic_fixes.py` 5 项（staged 脚本 UTF-8 模式、跨进程令牌重放、无 BOM UTF-16 中文前缀隐私扫描、凭据环境变量剔除、OpenDSS 授权比对）；`tests/test_v286_blindspot_fixes.py` 12 项（母线差动计入变压器与零定值拦截、钟点数冲突、BOM 截断 UTF-16 复检、Excel/LaTeX 控制字符清洗、非接地绕组拒绝中性点等）。
+
 ## 2.8.6
 
 ### 深度安全隔离、桌面防重放与物理精度加固
