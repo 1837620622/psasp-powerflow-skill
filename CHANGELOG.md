@@ -1,5 +1,14 @@
 # 版本记录
 
+## 2.8.9
+
+### HTML 渲染壳字体栈补齐 Linux CJK 回退字体
+
+- **字体栈（`deliver.py`）**：`_FONT_STACK` 原为 `'Times New Roman','SimSun','宋体','Songti SC','Noto Serif CJK SC',serif`；现保持宋体 + Times New Roman 优先，在 `Noto Serif CJK SC` 后依次补 `Noto Serif CJK TC`、`Noto Sans CJK SC`、`Noto Sans CJK KR`、`WenQuanYi Zen Hei`，仍以 `serif` 兜底（serif 在前，sans 兜底）。只在无头浏览器转存 SVG 为 PNG 的只读 HTML 壳里生效，原生 SVG 文件字节与默认行为不变；README 两处字体栈说明同步列出回退字体。
+- **回归测试（`tests/test_v289_fixes.py`）**：2 项静态断言，检查字体栈保持宋体风格优先、Linux 回退按序排在末尾，以及 `_ACADEMIC_CSS` 两处注入完整字体栈。
+- **未验证**：本机无无头 Edge/Chrome/Chromium，改动后的实际渲染效果未实跑（CI 亦无浏览器），回退由浏览器按 CSS 字体栈解析。
+- **版本与安装器**：`pfkit.VERSION`、`tools/auto_install.py`、`SKILL.md`、`README.md`、`docs/install.md`、`docs/release.md` 同步到 2.8.9，安装器 SHA-256 一并更新。
+
 ## 2.8.8
 
 ### Word 报告列宽、基准容量文案与 PNG 上限说明修复
