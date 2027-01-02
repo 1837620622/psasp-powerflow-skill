@@ -159,7 +159,8 @@ def _transient_metrics(records: list[dict], width: int, low_v_threshold: float, 
     step_est = round(sorted(dts)[len(dts) // 2], 6) if dts else None
 
     peak_angle = max(records, key=lambda r: abs(float(r["angle_raw"])))
-    first_180 = next((r for r in records if abs(float(r["angle_raw"])) > 180.0), None)
+    exceeded_180 = [r for r in records if abs(float(r["angle_raw"])) > 180.0]
+    first_180 = min(exceeded_180, key=lambda r: float(r["time_raw"])) if exceeded_180 else None
     low_v = min(records, key=lambda r: float(r["vmin_raw"]))
     low_w = min(records, key=lambda r: float(r["wmin_raw"]))
 

@@ -119,8 +119,10 @@ def curves(ctx, results, *, selected=None):
         if not p.get("line"):
             continue
         feeders = [q for q in ctx.downstream(p) if q.get("line") and q["at"] == p["far"] and q["line"] != p["line"]]
+        study = getattr(ctx, "study", None)
         for q in feeders or [None]:
-            modes = ctx.modes_with([p["line"], q["line"]] if q else [p["line"]])
+            modes = [m for m in ctx.modes_with([p["line"], q["line"]] if q else [p["line"]])
+                     if study is None or p.get("at") is None or study.energized(m, p["at"])]
             if not modes:
                 continue
             for kind in ("overcurrent", "distance", "zero_sequence"):

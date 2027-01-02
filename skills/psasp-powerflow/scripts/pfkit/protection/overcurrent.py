@@ -39,7 +39,16 @@ def _continuous(current, pickup, step):
     return low
 
 
+def _energized(ctx, mode, item):
+    study = getattr(ctx, "study", None)
+    bus = item.get("at") if isinstance(item, dict) else None
+    return True if (study is None or bus is None) else study.energized(mode, bus)
+
+
 def reach_in_mode(ctx, relay, line, mode, iset_ka, ftype, quantity):
+    if not _energized(ctx, mode, line):
+        return 0.0
+
     def current(fraction):
         fault = ctx.fault(mode, ctx.along(line, fraction), ftype)
         return ctx.through(relay, fault, quantity)
@@ -48,8 +57,8 @@ def reach_in_mode(ctx, relay, line, mode, iset_ka, ftype, quantity):
 
 def scan_reach(ctx, p, iset_ka, ftype, kind, quantity="imax_ka"):
     """Extreme continuous reach over the operating modes of this relay."""
-    candidates = ((reach_in_mode(ctx, p, p, mode, iset_ka, ftype, quantity), mode)
-                  for mode in ctx.modes_with([p["line"]]))
+    modes = [mode for mode in ctx.modes_with([p["line"]]) if _energized(ctx, mode, p)]
+    candidates = ((reach_in_mode(ctx, p, p, mode, iset_ka, ftype, quantity), mode) for mode in modes)
     choose = min if kind == "min" else max
     return choose(candidates, key=lambda pair: pair[0], default=(0.0, None))
 
@@ -173,7 +182,7 @@ def stage3(ctx, p, down, *, t2=0.0):
     t_down = [p["t_downstream"]] if p.get("t_downstream") is not None else []
     for q in ctx.downstream(p):
         res = down.get(q["id"], {})
-        for key in ("overcurrent", "transformer"):
+        for key in ("overcurrent", "distance", "transformer"):
             if res.get(key):
                 active_t = [s.get("t2_s", s.get("t_s", 0.0)) for s in res[key]["stages"] if not s.get("skipped")]
                 if active_t:

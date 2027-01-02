@@ -381,8 +381,10 @@ def normalize(raw: dict) -> dict:
             line["r0_ohm"] = line.get("r0_ohm") if line.get("r0_ohm") is not None else k * line["r1_ohm"]
             model["assumptions"].append(f"{w} 无零序参数，按 X0/X1={k:g} 估算")
         line.setdefault("r0_ohm", 0.0)
+        check(line["r1_ohm"] >= 0 and line["r0_ohm"] >= 0, f"{w} 电阻不能为负")
         check(line["x1_ohm"] > 0 and line["x0_ohm"] > 0, f"{w} 电抗必须为正")
         line["b1_us"] = _f(x, "b1_us_km", 0.0, where=w) * length if x.get("b1_us") is None else _f(x, "b1_us", where=w)
+        check(line["b1_us"] >= 0, f"{w} 电纳 b1_us 不能为负")
         line["rated_a"] = _f(x, "rated_a", required=False, positive=True, where=w)
         line["max_load_a"] = _f(x, "max_load_a", required=False, positive=True, where=w)
         line["ct"] = _ratio(x.get("ct"), w)
@@ -409,6 +411,7 @@ def normalize(raw: dict) -> dict:
         else:
             xm = _f(mu, "x0m_ohm_km", positive=True, where=w) * length
             rm = _f(mu, "r0m_ohm_km", 0.0, where=w) * length
+        check(rm >= 0, f"{w} 互感电阻 r0m_ohm 不能为负")
         za, zb = abs(complex(a["r0_ohm"], a["x0_ohm"])), abs(complex(b["r0_ohm"], b["x0_ohm"]))
         check(0 < abs(complex(rm, xm)) < min(za, zb), f"{w} 互感阻抗须小于两线各自零序阻抗")
         if mu.get("same_direction") is not None:
@@ -446,6 +449,7 @@ def normalize(raw: dict) -> dict:
                   ct_lv=_ratio(t.get("ct_lv"), w, field="ct_lv"),
                   in_service=_flag(t.get("in_service")))
         check(tr["uk_pct"] < 50, f"{w} 短路电压百分数应小于 50")
+        check(tr["pk_kw"] >= 0, f"{w} 短路损耗 pk_kw 不能为负")
         if hv_w in ("D", "Y", "Z"):
             check(tr["hv_neutral"] == "open",
                   f"{w} {hv_w} 绕组没有可接地中性点，请改用 YN/ZN 或去掉 hv_neutral")
@@ -519,11 +523,16 @@ def normalize(raw: dict) -> dict:
         check(set(out) <= elements, f"运行方式 {name} 停运了未知设备 {sorted(set(out) - elements)}")
         check(isinstance(m.get("neutral", {}), dict), f"modes 运行方式 {name} 的 neutral 必须是对象")
         neutral = {}
+        tr_by_id = {t["id"]: t for t in model["transformers"] if not t.get("parent") or t["id"].endswith("-H")}
         for key, value in (m.get("neutral") or {}).items():
             key = parents[key]["windings"]["H"] if key in parents else key
-            check(key in {t["id"] for t in model["transformers"] if not t.get("parent") or t["id"].endswith("-H")},
-                  f"运行方式 {name} 中性点设置引用了未知变压器 {key}")
-            neutral[key] = _neutral(value, "open", f"运行方式 {name} neutral {key}")
+            check(key in tr_by_id, f"运行方式 {name} 中性点设置引用了未知变压器 {key}")
+            n_val = _neutral(value, "open", f"运行方式 {name} neutral {key}")
+            if n_val != "open":
+                hw = tr_by_id[key]["hv_winding"]
+                check(hw in ("YN", "ZN"),
+                      f"运行方式 {name} 中性点设置无效：变压器 {key} 高压侧 {hw} 绕组没有可接地中性点")
+            neutral[key] = n_val
         grounded = _list(m.get("grounded_out"))
         check(set(grounded) <= set(out), f"运行方式 {name} 的 grounded_out 须是本方式停运的线路")
         check(set(grounded) <= coupled, f"运行方式 {name} 的 grounded_out 只对有零序互感的线路有意义")
@@ -543,7 +552,10 @@ def normalize(raw: dict) -> dict:
     for n, p in enumerate(raw.get("protections") or [], 1):
         pid = ident(p, "保护", n)
         w = f"保护 {pid}"
-        types = _list(p.get("types")) or (["overcurrent", "zero_sequence"] if p.get("line") else ["transformer"])
+        default_types = (["overcurrent", "zero_sequence"] if p.get("line")
+                         else ["transformer"] if p.get("transformer")
+                         else ["bus_differential"] if p.get("bus") else [])
+        types = _list(p.get("types")) or default_types
         allowed = {"overcurrent", "zero_sequence", "distance", "transformer", "recloser",
                    "bus_differential", "pilot_differential", "directional"}
         check(set(types) <= allowed, f"{w} 保护类型只能为 {sorted(allowed)}")

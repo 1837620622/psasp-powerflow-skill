@@ -1,5 +1,33 @@
 # 版本记录
 
+## 2.8.13
+
+### 三路深度审计全链路修复：安装路由安全、原生引擎与交直流/SLG、继电保护物理校验及学术报告
+
+- **安全门禁、安装器、路由与洁净交付（`tools/bootstrap.ps1`、`intent.py`、`workspace_mgr.py`、`desktop.py`、`service.py`）**：
+  - `bootstrap.ps1` `Test-TrustedExecutable` 对当前目录仅拦截直接位于 CWD 的可执行文件，仅对 `$source`/`$work` 做子树拦截，修复默认 `%USERPROFILE%` 终端执行 `01-install.cmd` 时误拦截用户虚拟环境与每用户 Python 的问题。
+  - `intent._choose()` 显式补齐工作区父目录识别出 PSASP 作业时的 `capture`（输出 `capture_view` + `application="psasp"`）与 `export`（输出 `collect` 与导图 `needs`）分支，消除 `KeyError: 'export'`。
+  - `workspace_mgr.py` 禁止直接将 `_psasp_tmp`/`临时文件`/`client-configs`/`scratch-*`/`trash` 作为 `project_dir` 打包；大小写不敏感匹配 LF 卡片并在无 `.psasp` 文件时仍独立解压复验 LF 卡片目录；`cleanup_workspace` 遍历阶段使用 `_lstat_non_link`，遇符号链接或 Windows Junction 记入 `skipped_links` 安全跳过。
+  - `desktop._load_consumed()` 改为闭区间 `expiry >= now`，消除与 `_verify_token()` 之间的 1 秒重放窗口。
+  - `service.py` 在双工况收图复核后回写 `index.json` 消除与 `summary.json` 不一致；`_patch()` 补缺键校验；`_report()` 强校验 `cases`/`drawings`/`n1_results` 路径为非空字符串。
+- **原生 PSASP 引擎、无头出图、动态与 SLG（`xiidm.py`、`deliver.py`、`field.py`、`native.py`、`protocol.py`、`powsybl.py`、`operations.py`、`dynamics.py`、`slg.py`、`audit.py`）**：
+  - `xiidm.py` 将 `LF.L5` `l5_layout="auto"` 升级为整表综合判定，避免 5 列无功落入 `[0.5, 1.5]` 时按行误判为 4 列导致电压与无功错位。
+  - `deliver.render_emf_to_png()` 在最小尺寸钳制后二次核验总像素上限（3200 万）并拒绝超 100:1 畸形长宽比。
+  - `field.py` 基准对比向 `native.inspect_temp` 透传 `max_age_hours` 并在 `require_trace=True` 缺迭代序列时跳过读结果。
+  - `native.py` 改写 `_row()` 状态机保留引号内合法空格与双引号内逗号/单引号；`_solver_clock()` 捕获无效 14 位日期转 `Problem` 并在 `_diagnose()` 收录；`_dc_rows()` 校验 `(i, j, circuit)` 不重复、保留唯一名作 `id` 仅重名消歧并补充 `name` 字段；`protocol.detect(allow_dc=True)` 同步核验 `LF.NP4` 结构。
+  - `powsybl._fmt_nad_pq()` 在直流潮流无功为 `None` 时仅输出有功，不再伪造 `+j0.0`；`operations.diagnose()` 捕获非数值阻抗记 `FORMAT` 问题，`expand_plan()` 校验 `cases` 列表类型；`dynamics._transient_metrics()` 按全局最早时间确定 `t_first_exceed_180_s`；`slg.beautify_slg()` 拉直多段折线前核验净减少斜线段数；`audit.database()` 对定长 GB18030 字段直接按 GB18030 解码，避免合法汉字首字节 `0xEF 0xBB 0xBF` 误触发 UTF-8 BOM 冲突。
+- **电网建模、短路、继电保护整定、动作仿真与学术报告（`short_circuit/batch.py`、`protection/*`、`verification/*`、`modeling/*`、`reporting/*`）**：
+  - `short_circuit/batch.py` 与 `protection/context.py` 消除极小位置分数科学计数法并放宽 `_LOC` 兼容解析；`batch.run(..., buses="all")` 过滤三绕组变内部星形点（`internal=True`）。
+  - `overcurrent.py`、`selectivity.py`、`direction.py`、`advanced.py` 与 `sensitivity.py` 过滤合法检修不带电孤岛方式（同时兼容轻量测试桩）；`context.open_end_modes()` 跳过断开后失电点。
+  - `distance.py` 的 `_kb`/`_transformer_limits` 优先按正方向过滤外汲反流方式（无正向方式时兼容弱馈基准回退），并在 `_zone_two` 与距离Ⅲ段捕获 `NoAvailableFault` 防弱馈崩。
+  - `transformer.py` 移除主循环内提前写入 `T0` 的重复分支，完全交由 `attach_neutral_zero_sequence()` 消除保护 ID 字典序依赖。
+  - `zero_sequence.py` 零序Ⅱ段补齐 `missing_feeders` 缺失校验与下游零序可穿透变压器约束；`overcurrent.stage3` 纳入下级距离时限；`recloser.py` 纳入对侧零序Ⅱ段并在对侧Ⅱ段跳过时正确回退 `dt + t_i1`。
+  - `advanced.pilot_differential()` 仅在存在零序通路时执行高阻接地校验；`directional_need()` 排除平行双回线对端 `p["far"]` 并以复数方向判据剔除正向绕行电流。
+  - `simulation.py` 零序跳闸事件回报 `3I0`（`i0_ka`）；`operating.py` 与 `review.py` 保留 `NO_ZERO_SEQUENCE_PATH`/`DEENERGIZED`/`OUT_OF_SERVICE` 免判状态且不计入失败。
+  - `modeling/network.py` 拒绝负 `r1_ohm`/`r0_ohm`/`b1_us`/`r0m_ohm`/`pk_kw`、拒绝 `modes[].neutral` 给无中性点绕组接地、母线保护默认 `["bus_differential"]`；`modeling/project.py` 写入 `model["frequency_hz"]` 且 `files` 仅列实际非空落盘文件。
+  - `reporting/powerflow_report.py` 清洗工作表名与汇总/对比表中的非法 XML 控制字符并将 `converged=False` 判 `ok=False`；`calculation_book.py` 互感表“同向”显示“是/否”；`theoretical.py` 对带电阻电源/主变按复阻抗 `|Z1|` 与 `Z1 = R + jX` 展示。
+- **回归测试与版本**：新增 `tests/test_v2813_deep_audit_fixes.py` 共 28 项独立单元测试（正常与无 `pandas` 均通过）；`pfkit.VERSION`、`tools/auto_install.py`、`SKILL.md`、`README.md`、`docs/install.md`（保持无 UTF-8 BOM）、`docs/release.md` 与 `docs/commercial-license.md` 同步到 `2.8.13`，安装器 SHA-256 一并更新。
+
 ## 2.8.12
 
 ### 畸形 PDF 隐私扫描重同步、状态文件链接报错附路径与文档笔误

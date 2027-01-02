@@ -5,7 +5,6 @@ cards, not a vendor installation. This module never edits an input directory.
 """
 from __future__ import annotations
 
-import csv
 import hashlib
 import math
 import os
@@ -137,17 +136,51 @@ def _has_text(blob):
 
 def _row(line):
     """Parse one comma-separated PSASP card row supporting single- and double-quoted fields."""
-    stripped = line.lstrip()
-    if stripped.startswith('"') or (',' in line and re.search(r'(?:^|,)\s*"', line) and not re.search(r"(?:^|,)\s*'", line)):
-        quote = '"'
-    else:
-        quote = "'"
-    try:
-        normalized = re.sub(r"(['\"])\s+(?=,|$)", r"\1", line)
-        raw = next(csv.reader([normalized], skipinitialspace=True, quotechar=quote, strict=True))
-    except csv.Error as exc:
-        raise Problem("卡片分隔符或引号格式错误") from exc
-    return [s.strip() for s in raw]
+    fields = []
+    n = len(line)
+    i = 0
+    while True:
+        while i < n and line[i] in " \t":
+            i += 1
+        if i >= n:
+            fields.append("")
+            break
+        if line[i] in ("'", '"'):
+            quote = line[i]
+            i += 1
+            buf = []
+            closed = False
+            while i < n:
+                ch = line[i]
+                if ch == quote:
+                    if i + 1 < n and line[i + 1] == quote:
+                        buf.append(quote)
+                        i += 2
+                        continue
+                    i += 1
+                    closed = True
+                    break
+                buf.append(ch)
+                i += 1
+            check(closed, "卡片分隔符或引号格式错误")
+            while i < n and line[i] in " \t":
+                i += 1
+            fields.append("".join(buf).strip())
+            if i >= n:
+                break
+            check(line[i] == ",", "卡片分隔符或引号格式错误")
+            i += 1
+        else:
+            start = i
+            while i < n and line[i] != ",":
+                i += 1
+            token = line[start:i].strip()
+            check("'" not in token and '"' not in token, "卡片分隔符或引号格式错误")
+            fields.append(token)
+            if i >= n:
+                break
+            i += 1
+    return fields
 
 
 def _rows(data, filename):
@@ -299,7 +332,10 @@ def _solver_clock(rows):
     if len(rows) > 1 and len(rows[1]) >= 2:
         clock = "".join(rows[1][:2])
         if re.fullmatch(r"\d{14}", clock):
-            return datetime.strptime(clock, "%Y%m%d%H%M%S")
+            try:
+                return datetime.strptime(clock, "%Y%m%d%H%M%S")
+            except ValueError as exc:
+                raise Problem(f"LF.CAL 内部日期时间无效：{clock}") from exc
     return None
 
 
@@ -360,7 +396,11 @@ def _diagnose(data, files, max_age_h=168, *, age_as_warning=False, allow_dc: boo
         status = [s for s in first[0] if s] if first else []
         if status != ["1", "0"] or first[0][:2] != ["1", "0"]:
             problems.append("LF.CAL 首行不是已支持的成功标志 1,0")
-        local = _solver_clock(first)
+        try:
+            local = _solver_clock(first)
+        except Problem as exc:
+            problems.append(str(exc))
+            local = None
         if local:
             output["solver_local_time"] = local.isoformat()
             if abs(local.timestamp() - files["LF.CAL"]["mtime_ns"] / 1e9) > 27 * 3600:
@@ -479,11 +519,22 @@ def _dc_rows(data, pscale: float, expected_count: int, nodes: dict) -> list[dict
     check(len(tokens) == expected_count * field_count,
           f"LF.NP4 字段总数 {len(tokens)} 与预期直流回线数 {expected_count}（每回 {field_count} 字段）不符")
     dc_list = []
+    seen_topo: set[tuple[int, int, int]] = set()
+    seen_ids: set[str] = set()
     for rec_idx in range(expected_count):
         rec = tokens[rec_idx * field_count:(rec_idx + 1) * field_count]
         i_bus, j_bus, circuit = _int(rec[0]), _int(rec[1]), _int(rec[2])
         check(i_bus in nodes and j_bus in nodes, f"LF.NP4 第 {rec_idx + 1} 回引用未知交流母线 ({i_bus}, {j_bus})")
+        topo_key = (i_bus, j_bus, circuit)
+        check(topo_key not in seen_topo, f"LF.NP4 直流回路端点及编号重复 {topo_key}")
+        seen_topo.add(topo_key)
         dc_name = rec[4].strip("'\" ") or f"DC{i_bus}_{j_bus}_{circuit}"
+        dc_id = dc_name
+        if dc_id in seen_ids:
+            dc_id = f"{dc_name}#{circuit}"
+            if dc_id in seen_ids:
+                dc_id = f"{dc_name}#{i_bus}_{j_bus}_{circuit}"
+        seen_ids.add(dc_id)
         op_mode = _int(rec[5])
         id1_pu, id2_pu, vac_i, vac_j = (number(rec[k]) for k in (6, 7, 8, 9))
         pd1_i, qd1_i, vd1_i_pu, tk1_i, alpha1_deg = (number(rec[k]) for k in (10, 11, 12, 13, 14))
@@ -500,7 +551,8 @@ def _dc_rows(data, pscale: float, expected_count: int, nodes: dict) -> list[dict
         loss_mw = -(p_i_mw + p_j_mw)
         check(loss_mw >= -0.05, f"直流线路 {dc_name} 有功损耗为负 ({loss_mw:.4f} MW)")
         dc_list.append(dict(
-            id=dc_name,
+            id=dc_id,
+            name=dc_name,
             i=str(i_bus),
             j=str(j_bus),
             circuit=circuit,

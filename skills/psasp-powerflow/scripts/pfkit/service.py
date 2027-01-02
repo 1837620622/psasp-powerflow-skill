@@ -217,7 +217,9 @@ def _collect(req):
           and all(path.suffix.lower() in (".bmp", ".emf", ".png") for path in paths),
           "双工况保存名应为最大负荷潮流分布图、最小负荷潮流分布图，格式 EMF、BMP 或 PNG（科研论文首选 EMF）")
     receipt = deliver.collect(req.service.root, req.dest, collect_options)
-    return flowpair.recheck_pair(req.service.root, maximum, minimum, cases, receipt)
+    updated = flowpair.recheck_pair(req.service.root, maximum, minimum, cases, receipt)
+    save(req.dest / "index.json", updated)
+    return updated
 
 
 def _observe(req):
@@ -320,6 +322,7 @@ def _database(req):
 
 
 def _patch(req):
+    check(set(req.opt) == {"patches"}, "patch 仅接受且必须提供 patches 列表")
     return native.stage_patch(req.src, req.dest, req.opt["patches"])
 
 
@@ -384,17 +387,22 @@ def _report(req):
                            "comparison_mode", "n1_results", "drawing_dpi"},
           "report 只接受 title、cases、drawings、v_limits、load_limit_pct、comparison_mode、n1_results、drawing_dpi")
     raw_cases = req.opt.get("cases")
-    if raw_cases:
-        check(isinstance(raw_cases, list) and all(isinstance(c, dict) and "run" in c for c in raw_cases),
-              "cases 须为含 run 的列表")
-        cases = [dict(label=c.get("label") or Path(c["run"]).name,
-                      result=checked_result(req.service.resolve(c["run"]))) for c in raw_cases]
+    if raw_cases is not None:
+        check(isinstance(raw_cases, list) and bool(raw_cases)
+              and all(isinstance(c, dict) and isinstance(c.get("run"), str) and bool(c["run"].strip())
+                      for c in raw_cases),
+              "cases 须为含非空字符串 run 的非空列表")
+        cases = []
+        for c in raw_cases:
+            resolved = req.service.resolve(c["run"])
+            cases.append(dict(label=c.get("label") or resolved.name, result=checked_result(resolved)))
     else:
         check(req.src is not None, "请指定已核对的潮流运行目录或 options.cases")
         cases = [dict(label=req.src.name, result=checked_result(req.src))]
     drawings = []
     for item in req.opt.get("drawings") or []:
-        check(isinstance(item, dict) and "path" in item, "drawings 项须含 path")
+        check(isinstance(item, dict) and isinstance(item.get("path"), str) and bool(item["path"].strip()),
+              "drawings 项须含非空字符串 path")
         drawings.append(dict(path=req.service.resolve(item["path"]), caption=item.get("caption")))
     n1_items = None
     if req.opt.get("n1_results") is not None:
@@ -403,11 +411,14 @@ def _report(req):
         n1_items = []
         for entry in raw_n1:
             check(isinstance(entry, dict), "n1_results 每项须为字典")
-            if "run" in entry and entry["run"]:
+            if "run" in entry and entry["run"] is not None:
+                check(isinstance(entry["run"], str) and bool(entry["run"].strip()),
+                      "n1_results 中的 run 须为非空字符串")
+                resolved_n1 = req.service.resolve(entry["run"])
                 n1_items.append(dict(
-                    outage=entry.get("outage") or entry.get("label") or Path(entry["run"]).name,
+                    outage=entry.get("outage") or entry.get("label") or resolved_n1.name,
                     converged=True,
-                    result=checked_result(req.service.resolve(entry["run"])),
+                    result=checked_result(resolved_n1),
                 ))
             else:
                 check(entry.get("converged") is False and "result" not in entry,

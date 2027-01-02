@@ -16,7 +16,7 @@ _INVALID_SHEET_RE = re.compile(r"[:\\/?*\[\]]")
 
 def _safe_sheet_name(book, base_name: str, suffix: str) -> str:
     """Sanitize and deduplicate an Excel sheet name within Excel's 31-character rules."""
-    cleaned = _INVALID_SHEET_RE.sub("_", str(base_name or "工况")).strip().strip("'") or "工况"
+    cleaned = _INVALID_SHEET_RE.sub("_", excel.clean_text(base_name or "工况")).strip().strip("'") or "工况"
     max_base = max(1, 31 - len(suffix))
     cand = f"{cleaned[:max_base]}{suffix}"
     existing = {s.casefold() for s in book.sheetnames}
@@ -202,9 +202,11 @@ def audit_balance(result: dict, *, v_limits: dict | None = None, load_limit_pct:
     vm_min = min(vm_list, key=lambda x: x[1]) if vm_list else None
     v_pass_rate = (sum(1 for x in vm_list if x[3]) / len(vm_list) * 100.0) if vm_list else 0.0
 
+    converged_flag = result.get("converged")
+    converged_ok = True if converged_flag is None else bool(converged_flag)
     balance_ok = abs(balance_err_mw) <= max(0.05, abs(total_pg) * 0.005)
     return dict(
-        ok=balance_ok and not v_violations and not overloaded,
+        ok=converged_ok and balance_ok and not v_violations and not overloaded,
         source=result.get("source"),
         input_hash=result.get("input_hash"),
         converged=result.get("converged"),
@@ -762,7 +764,7 @@ def build_powerflow_report(
         ])
         for r_idx, (lbl, _, a) in enumerate(audits, 2):
             bal_ws.append([
-                lbl, a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"], a["shunt_loss_mw"], a["dc_loss_mw"],
+                excel.clean_text(lbl), a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"], a["shunt_loss_mw"], a["dc_loss_mw"],
                 f"=IF(ABS(B{r_idx})>0.000001, (D{r_idx}+E{r_idx}+F{r_idx})/B{r_idx}*100, 0)",
                 f"=B{r_idx}-C{r_idx}-D{r_idx}-E{r_idx}-F{r_idx}",
                 a["total_qg_mvar"], a["total_qd_mvar"], a["total_loss_mvar"],
@@ -778,7 +780,7 @@ def build_powerflow_report(
         ])
         for r_idx, (lbl, _, a) in enumerate(audits, 2):
             bal_ws.append([
-                lbl, a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"], a["shunt_loss_mw"],
+                excel.clean_text(lbl), a["total_pg_mw"], a["total_pd_mw"], a["branch_loss_mw"], a["shunt_loss_mw"],
                 f"=IF(ABS(B{r_idx})>0.000001, (D{r_idx}+E{r_idx})/B{r_idx}*100, 0)",
                 f"=B{r_idx}-C{r_idx}-D{r_idx}-E{r_idx}",
                 a["total_qg_mvar"], a["total_qd_mvar"], a["total_loss_mvar"],
@@ -789,9 +791,17 @@ def build_powerflow_report(
 
     if comparison_summary:
         cws = book.create_sheet("调压补偿前后对比" if comparison_mode == "compensation" else "双工况母线对比")
-        cws.append(["母线", f"{comparison_summary['left_label']} U(pu)", f"{comparison_summary['right_label']} U(pu)", "ΔU(pu)", "ΔU(%)"])
+        cws.append([
+            "母线",
+            excel.clean_text(f"{comparison_summary['left_label']} U(pu)"),
+            excel.clean_text(f"{comparison_summary['right_label']} U(pu)"),
+            "ΔU(pu)", "ΔU(%)",
+        ])
         for r_idx, row in enumerate(comparison_summary["bus_deltas"], 2):
-            cws.append([row["name"], row["vm_left"], row["vm_right"], f"=C{r_idx}-B{r_idx}", f"=(C{r_idx}-B{r_idx})*100"])
+            cws.append([
+                excel.clean_text(row["name"]), row["vm_left"], row["vm_right"],
+                f"=C{r_idx}-B{r_idx}", f"=(C{r_idx}-B{r_idx})*100",
+            ])
         excel.finish(cws, formula_columns=("D", "E"))
 
     if n1_matrix:

@@ -55,8 +55,13 @@ def diagnose(folder, max_age_hours=168, allow_dc=False):
                     continue
                 graph[i].add(j)
                 graph[j].add(i)
-                if len(row) > 5 and all(number(x) == 0 for x in row[4:6]):
-                    zero.append([k, i, j, circuit])
+                if len(row) > 5:
+                    try:
+                        if all(number(x) == 0 for x in row[4:6]):
+                            zero.append([k, i, j, circuit])
+                    except ValueError:
+                        issue("FORMAT", f"LF.L{k} 支路 ({i}, {j}, {circuit}) 阻抗列不是有效数值",
+                              "核对原始参数卡 R/X 列格式，勿留空或混入非数值字符")
         left = set(graph)
         while left:
             seed = left.pop()
@@ -114,7 +119,9 @@ def expand_plan(folder, options):
     data, files, info = native._source(folder, allow_dc=allow_dc)
     initial = native._input_hash(files)
     items = []
-    for case in options.get("cases", []):
+    raw_cases = options.get("cases", [])
+    check(isinstance(raw_cases, list), "cases 须为列表")
+    for case in raw_cases:
         check(isinstance(case, dict) and set(case) == {"name", "patches"}, "cases 需 name 和 patches")
         check(isinstance(case["name"], str) and case["name"].isprintable()
               and 1 <= len(case["name"]) <= 80, "工况名格式错误")

@@ -197,7 +197,7 @@ def render_emf_to_png(emf_bytes: bytes, *, dpi: int = 300, trim_margin_px: int =
             warnings_list.append("EMF 图形内容边界略大于 rclFrame，请在原软件适当留白后重新导出")
     px_w = max(64, int(round(w_mm / 25.4 * dpi)))
     px_h = max(64, int(round(h_mm / 25.4 * dpi)))
-    # Clamp extreme canvases while preserving aspect ratio (<= 64 MP).
+    # Clamp extreme canvases while preserving aspect ratio (<= 32 MP).
     max_pixels = 32_000_000
     eff_dpi = float(dpi)
     if px_w * px_h > max_pixels:
@@ -205,6 +205,18 @@ def render_emf_to_png(emf_bytes: bytes, *, dpi: int = 300, trim_margin_px: int =
         px_w = max(64, int(px_w * scale))
         px_h = max(64, int(px_h * scale))
         eff_dpi = dpi * scale
+        # Secondary guard for extreme aspect ratios where clamping one edge to 64 would exceed max_pixels.
+        if px_w * px_h > max_pixels:
+            check(max(px_w, px_h) / max(1, min(px_w, px_h)) <= 100.0,
+                  "EMF 物理幅面长宽比异常（超过 100:1），拒绝光栅化")
+            if px_w >= px_h:
+                new_w = max(64, max_pixels // px_h)
+                eff_dpi *= new_w / px_w
+                px_w = new_w
+            else:
+                new_h = max(64, max_pixels // px_w)
+                eff_dpi *= new_h / px_h
+                px_h = new_h
 
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
     gdiplus = ctypes.WinDLL("gdiplus", use_last_error=True)

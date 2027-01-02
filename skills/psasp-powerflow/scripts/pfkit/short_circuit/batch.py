@@ -8,7 +8,13 @@ from ..modeling.topology import active, islands
 from . import fault as F
 from .sequence import Network, split_line
 
-_LOC = re.compile(r"^(?P<line>.+?)@(?P<pct>\d+(?:\.\d+)?)%$")
+_LOC = re.compile(r"^(?P<line>.+?)@(?P<pct>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)%$")
+
+
+def format_pct(frac: float) -> str:
+    """将 0~1 分数格式化为不含科学计数法的百分比文本。"""
+    text = f"{frac * 100:.9f}".rstrip("0").rstrip(".")
+    return text if text and text != "-0" else "0"
 
 
 def parse_location(model, value):
@@ -26,7 +32,7 @@ def parse_location(model, value):
         return text, None, None
     m = _LOC.match(text)
     check(m and m.group("line") in lines, f"无法识别的故障位置 {value!r}，用母线编号或 线路@百分比")
-    return _endpoint(lines[m.group("line")], m.group("line"), float(m.group("pct")) / 100)
+    return _endpoint(lines[m.group("line")], m.group("line"), number(m.group("pct")) / 100)
 
 
 def _endpoint(line, lid, frac):
@@ -83,7 +89,7 @@ class Study:
         result = F.solve(net, bus, ftype, zf_ohm=zf_ohm, prefault_v=self.prefault_v, observe=observe,
                          keep_complex=keep_complex)
         result.update(mode=mode_name, location=str(location) if not isinstance(location, dict)
-                      else f"{line}@{frac * 100:.12g}%", line=line, position=frac)
+                      else f"{line}@{format_pct(frac)}%", line=line, position=frac)
         return result
 
     def energized(self, mode_name, bus):
@@ -118,7 +124,7 @@ def run(model, options):
     check(len(set(types)) == len(types), "故障类型重复")
     buses = opt.get("buses", "all")
     check(buses == "all" or isinstance(buses, list), "buses 须为 all 或故障位置列表")
-    locations = [b["id"] for b in model["buses"]] if buses == "all" else list(buses)
+    locations = [b["id"] for b in model["buses"] if not b.get("internal")] if buses == "all" else list(buses)
     positions = _positions(opt.get("positions", []))
     lines = opt.get("lines", {})
     check(isinstance(lines, dict), "lines 须为 {线路编号: [位置...]}")
@@ -129,7 +135,7 @@ def run(model, options):
             frac = p / 100.0
             endpoint, _, frac = _endpoint(x, x["id"], frac)
             if endpoint is None or endpoint not in locations:
-                locations.append(f"{x['id']}@{frac * 100:.12g}%")
+                locations.append(f"{x['id']}@{format_pct(frac)}%")
     zfs = opt.get("zf_ohm", 0.0)
     zfs = [F.fault_resistance(z) for z in (zfs if isinstance(zfs, list) else [zfs])]
     check(zfs and len(set(zfs)) == len(zfs), "过渡电阻列表为空或重复")

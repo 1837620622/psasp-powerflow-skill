@@ -53,7 +53,7 @@ def write_cards(model, folder: Path, *, mode=None, pv_code=-1):
     cards = {}
     cards["LF.L0"] = (_line([len(order), len(model["lines"]), len(model["transformers"]), 0, len(gens),
                              len(model["loads"]), 1, 0, 0, 0, 0])
-                      + _line([base, 1.1, 0.9, "1D-4", 1, 50])
+                      + _line([base, 1.1, 0.9, "1D-4", 1, model["frequency_hz"]])
                       + _line([1, _q(model["name"])]))
     cards["LF.L1"] = "".join(_line([_q(buses[b]["name"]), buses[b]["kv"], 1, buses[b]["kv"] * 1.1,
                                     buses[b]["kv"] * 0.9, 0, 0]) for b in order)
@@ -101,8 +101,8 @@ def write_cards(model, folder: Path, *, mode=None, pv_code=-1):
     data, files = native._snapshot(folder, only_inputs=True)
     header = native._header(data)
     native._topology(data, header)
-    return dict(folder=folder.name, files=sorted(cards), bus_numbers=[dict(no=no[b], id=b, name=buses[b]["name"])
-                                                                     for b in order],
+    return dict(folder=folder.name, files=sorted(name for name, text in cards.items() if text),
+                bus_numbers=[dict(no=no[b], id=b, name=buses[b]["name"]) for b in order],
                 lf_header=header, input_hash=native._input_hash(files), verified=False, unverified_fields=UNVERIFIED,
                 note="候选卡片已通过本工具的 LF 读取检查。导入 PSASP 7.4.1 前须在现场核对列位置并重新打开计算",
                 omitted=(["零序互感未写入卡片（PSASP 互感数据卡格式未核实），请在 PSASP 界面中补录"]

@@ -33,6 +33,7 @@ def finding_rows(setting):
 OPERATING_LABELS = {
     "OVERREACH": "越区", "RESTRAINED": "未越区", "UNAVAILABLE": "无可用测量", "NO_PICKUP": "未起动",
     "UNSELECTIVE": "误切健全元件", "NOT_CLEARED": "未确认切除", "SELECTIVE": "仅切故障线路",
+    "NO_ZERO_SEQUENCE_PATH": "无零序通路（不适用）", "DEENERGIZED": "不带电（跳过）", "OUT_OF_SERVICE": "已停运（跳过）",
 }
 
 

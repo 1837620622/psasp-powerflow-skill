@@ -125,25 +125,10 @@ def setting(ctx, p, down):
             backup["checks"].append(judge(f"远后备灵敏系数（{q['id']}）", rem / iset,
                                           k.required("ksen_tbak_remote"), basis=f"{sides}出线末端两相短路"))
     stages = [diff, backup]
-    if tr["hv_winding"] in ("YN", "ZN"):
-        if tr["hv_neutral"] == "open":
-            stages.append(dict(stage="间隙保护", key="GAP", iset_ka=0.1, u0_v=180.0, t_s=0.5,
-                               formula="间隙零序电流 100 A（一次），零序电压 180 V（开口三角）",
-                               basis="中性点经间隙接地，取值须按设备和调度原则核对", checks=[]))
-        else:
-            lines = [q for q in ctx.model["protections"] if q.get("line") and q["at"] == tr["hv"]]
-            partners = [down.get(q["id"], {}).get("zero_sequence") for q in lines]
-            partners = [r for r in partners if r and r.get("stages")]
-            valid_s2 = [r["stages"][1] for r in partners
-                        if len(r.get("stages", [])) > 1 and not r["stages"][1].get("skipped")
-                        and "iset_ka" in r["stages"][1]]
-            if valid_s2:
-                i02_max = max(s["iset_ka"] for s in valid_s2)
-                i0 = i02_max * k["krel_0_2"]
-                t0 = max(s["t_s"] for s in valid_s2) + k["dt"]
-                stages.append(dict(stage="中性点零序过流", key="T0", iset_ka=i0, t_s=t0,
-                                   values=dict(I02_max_ka=i02_max),
-                                   formula="I0 = Krel02 × I02(出线最大)", basis="与高压侧出线零序Ⅱ段配合", checks=[]))
+    if tr["hv_winding"] in ("YN", "ZN") and tr["hv_neutral"] == "open":
+        stages.append(dict(stage="间隙保护", key="GAP", iset_ka=0.1, u0_v=180.0, t_s=0.5,
+                           formula="间隙零序电流 100 A（一次），零序电压 180 V（开口三角）",
+                           basis="中性点经间隙接地，取值须按设备和调度原则核对", checks=[]))
     for s in stages:
         s["iset_a"] = s["iset_ka"] * 1000
         s["iset_sec_a"] = round(s["iset_a"] / ct_hv, 3) if ct_hv else None

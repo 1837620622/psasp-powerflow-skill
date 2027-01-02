@@ -222,27 +222,64 @@ def from_lf_folder(folder: Path, dest: Path, options: dict | None = None, *,
             return None
 
     # Parse active generators (LF.L5) and loads (LF.L6).
-    gens_by_bus: dict[int, list[dict]] = {}
-    slack_bus: int | None = None
-    slack_gen_id: str | None = None
+    l5_active_rows = []
     for idx, row in enumerate(native._rows(data, "LF.L5"), 1):
         flag = native._int(row[0])
         if not flag:
             continue
         bus_no = native._int(row[1])
         check(bus_no in nodes and bus_no > 0, f"LF.L5 第 {idx} 行引用了无效母线 {bus_no}")
-        # Support both 4-col prefix (flag, bus, ctrl, pg, qg, v0) and 5-col prefix (flag, bus, unit_no, ctrl, pg, qg, v0).
-        use_5col = l5_layout == "5"
-        if l5_layout == "auto" and len(row) >= 7:
-            c2 = _opt_num(row, 2)
-            c3 = _opt_num(row, 3)
-            v4_cand = _opt_num(row, 5)
-            v5_cand = _opt_num(row, 6)
-            if (c2 is not None and c2 >= 1 and float(int(c2)) == c2
-                    and c3 is not None and c3 in (-1.0, 0.0, 1.0) and float(int(c3)) == c3
-                    and (v4_cand is None or not (0.5 <= v4_cand <= 1.5))
-                    and v5_cand is not None and 0.5 <= v5_cand <= 1.5):
+        l5_active_rows.append((idx, bus_no, row))
+
+    # Decide 4-col vs 5-col LF.L5 layout at file level to prevent per-row drift when 5-col qg falls in [0.5, 1.5].
+    def _is_int_val(v):
+        return v is not None and float(int(v)) == v
+
+    if l5_layout == "5":
+        use_5col = True
+    elif l5_layout == "4":
+        use_5col = False
+    elif not l5_active_rows or any(len(r) < 7 for _, _, r in l5_active_rows):
+        use_5col = False
+    else:
+        can_5 = all(
+            _is_int_val(_opt_num(r, 2)) and _opt_num(r, 2) >= 1
+            and _is_int_val(_opt_num(r, 3)) and _opt_num(r, 3) in (-1.0, 0.0, 1.0)
+            and (_opt_num(r, 6) is not None and (0.0 <= _opt_num(r, 6) <= 2.0))
+            for _, _, r in l5_active_rows
+        )
+        can_4 = all(
+            _is_int_val(_opt_num(r, 2)) and _opt_num(r, 2) in (-1.0, 0.0, 1.0)
+            and (_opt_num(r, 5) is not None and (0.0 <= _opt_num(r, 5) <= 2.0))
+            for _, _, r in l5_active_rows
+        )
+        if can_5 and not can_4:
+            use_5col = True
+        elif can_4 and not can_5:
+            use_5col = False
+        elif can_5 and can_4:
+            has_slack_4 = any(_opt_num(r, 2) == 0.0 for _, _, r in l5_active_rows)
+            has_slack_5 = any(_opt_num(r, 3) == 0.0 for _, _, r in l5_active_rows)
+            if has_slack_5 and not has_slack_4:
                 use_5col = True
+            elif has_slack_4 and not has_slack_5:
+                use_5col = False
+            else:
+                v5_in = all(_opt_num(r, 6) is not None and 0.5 <= _opt_num(r, 6) <= 1.5 for _, _, r in l5_active_rows)
+                v4_in = all(_opt_num(r, 5) is not None and 0.5 <= _opt_num(r, 5) <= 1.5 for _, _, r in l5_active_rows)
+                if v5_in and not v4_in:
+                    use_5col = True
+                elif v4_in and not v5_in:
+                    use_5col = False
+                else:
+                    check(False, "无法唯一自动判定 LF.L5 为 4 列还是 5 列布局，请显式传入 l5_layout='4' 或 '5'")
+        else:
+            use_5col = False
+
+    gens_by_bus: dict[int, list[dict]] = {}
+    slack_bus: int | None = None
+    slack_gen_id: str | None = None
+    for _idx, bus_no, row in l5_active_rows:
         col_ctrl = 3 if use_5col else 2
         col_pg = 4 if use_5col else 3
         ctrl = native._int(row[col_ctrl])

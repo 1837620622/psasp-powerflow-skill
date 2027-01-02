@@ -228,7 +228,7 @@ def _load_consumed(path: Path, now: int) -> dict[str, int]:
     for key, expiry in record.items():
         check(isinstance(key, str) and len(key) == 64 and type(expiry) is int,
               f"本机令牌状态文件损坏或类型异常（{path}），已拒绝写动作")
-        if expiry > now:
+        if expiry >= now:
             valid[key] = expiry
     return valid
 

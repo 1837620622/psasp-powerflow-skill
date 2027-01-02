@@ -229,7 +229,8 @@ def _special(doc, model):
     if model.get("mutuals"):
         doc.paragraph("平行线路零序互感（按全线平行计入）：", indent=True)
         doc.table(["编号", "线路", "R0m\n/Ω", "X0m\n/Ω", "同向"],
-                  [[m["id"], "、".join(m["pair"]), _f(m["r0m_ohm"]), _f(m["x0m_ohm"]), _f(m["same_direction"])]
+                  [[m["id"], "、".join(m["pair"]), _f(m["r0m_ohm"]), _f(m["x0m_ohm"]),
+                    "是" if m["same_direction"] else "否"]
                    for m in model["mutuals"]],
                   caption="平行线路零序互感参数表",
                   align=["left", "left", "right", "right", "center"])

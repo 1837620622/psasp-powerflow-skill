@@ -173,6 +173,8 @@ def detect(folder, options=None):
             nodes, _, _ = native._parse_rows(data, state["case"], allow_dc=allow_dc)
             native._source_rows(data, {str(n): dict(pg=None, qg=None, pd=None, qd=None)
                                        for n in nodes}, 1)
+            if allow_dc and state["case"].get("dc_count"):
+                native._dc_rows(data, state["case"]["base_mva"], state["case"]["dc_count"], nodes)
             protocol_name = "lf-acdc-csv-candidate" if allow_dc else _PROTOCOL
             report["protocol"] = protocol_name
             report["candidates"].append(protocol_name)

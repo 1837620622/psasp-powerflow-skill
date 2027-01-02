@@ -67,6 +67,9 @@ def _cases(ctx, lines):
                     yield line, dict(mode=mode, location=f"{line}@{pos}%", type=kind, permanent=True)
 
 
+_EXEMPT_TRIP_STATUS = {"DEENERGIZED", "OUT_OF_SERVICE", "NO_ZERO_SEQUENCE_PATH"}
+
+
 def _replay(ctx, ordered, cases):
     if not cases:
         return []
@@ -77,8 +80,14 @@ def _replay(ctx, ordered, cases):
         tripped = result["tripped"]
         unwanted = sorted(set(tripped) - {line})
         trips = [s for s in result["sequence"] if s["event"] == "跳闸"]
-        status = "UNSELECTIVE" if unwanted else (
-            "SELECTIVE" if result["isolated"] and result["selective"] and tripped == [line] else "NOT_CLEARED")
+        if result["status"] in _EXEMPT_TRIP_STATUS and not tripped:
+            status = result["status"]
+        elif unwanted:
+            status = "UNSELECTIVE"
+        elif result["isolated"] and result["selective"] and tripped == [line]:
+            status = "SELECTIVE"
+        else:
+            status = "NOT_CLEARED"
         rows.append(dict(**ev, status=status, tripped=tripped, unwanted=unwanted,
                          isolated=result["isolated"], reclose_status=result["reclose_status"],
                          protections=[s["protection"] for s in trips],
@@ -107,7 +116,8 @@ def review(ctx, ordered):
                 partial = True
                 warnings.append(f"相继动作抽查超过 {MAX_REPLAYS} 项，仅完成前 {MAX_REPLAYS} 项，需分方式复核。")
             replay = _replay(ctx, ordered, cases[:MAX_REPLAYS])
-    failures = sum(r["status"] == "OVERREACH" for r in remote) + sum(r["status"] != "SELECTIVE" for r in replay)
+    failures = (sum(r["status"] == "OVERREACH" for r in remote)
+                + sum(r["status"] not in (_EXEMPT_TRIP_STATUS | {"SELECTIVE"}) for r in replay))
     unavailable = sum(r["status"] == "UNAVAILABLE" for r in remote)
     return dict(remote_checks=remote, trip_checks=replay, operating_failed_count=failures,
                 operating_unavailable=unavailable, operating_warnings=warnings,

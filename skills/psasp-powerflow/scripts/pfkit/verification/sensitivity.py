@@ -46,7 +46,11 @@ def _near_sample(ctx, row):
     p = ctx.prot[row["protection"]]
     kind, field = ("1ph", "i3i0_ka") if row["key"] == "I01" else ("2ph", "imax_ka")
     spot = ctx.along(p, 0.001)
-    amps, mode = min((ctx.through(p, ctx.fault(m, spot, kind), field), m) for m in ctx.protection_modes(p))
+    study = getattr(ctx, "study", None)
+    modes = [m for m in ctx.protection_modes(p) if study is None or p.get("at") is None or study.energized(m, p["at"])]
+    if not modes:
+        return
+    amps, mode = min((ctx.through(p, ctx.fault(m, spot, kind), field), m) for m in modes)
     row.update(where=dict(mode=mode, location=spot, type=kind), measured_ka=amps, sample_fraction=0.001)
 
 

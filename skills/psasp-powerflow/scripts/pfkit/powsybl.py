@@ -362,10 +362,11 @@ def _fmt_nad_pq(p, q) -> str:
     pf = _finite(p)
     if pf is None:
         return ""
-    qf = _finite(q)
-    qf = 0.0 if qf is None else qf
     if abs(pf) < 0.05:
         pf = 0.0
+    qf = _finite(q)
+    if qf is None:
+        return f"{pf:.1f}"
     if abs(qf) < 0.05:
         qf = 0.0
     sign = "+" if qf >= 0 else "-"

@@ -4,32 +4,61 @@ from __future__ import annotations
 import cmath
 import math
 
+from ..short_circuit.batch import parse_location
 from ..verification.sensitivity import judge
 from . import simulation
+from .context import NoAvailableFault
+
+
+def _is_forward_3ph(ctx, p, r):
+    """检查三相故障在保护 p 安装处是否为正方向电流（兼容纯电抗网）。"""
+    bus, line, frac = parse_location(ctx.model, r["location"])
+    net, _ = ctx.study.network(r["mode"], line, frac) if bus is None else ctx.study.network(r["mode"])
+    phi = math.degrees(cmath.phase(ctx.line_ohm(p["line"])[0]))
+    m = simulation._measure(net, r, p, 0j, "3ph", phi)
+    return bool(m and m["forward"])
 
 
 def _kb(ctx, p, q, frac, kind):
     """Branch coefficient I(q)/I(p) for a three-phase fault at frac of the downstream line q."""
     loc = ctx.along(q, frac)
+    label = f"{p['id']}→{q['id']} 分支系数 {'最小' if kind == 'min' else '最大'}"
 
-    def ratio(r):
+    def forward_ratio(r):
         ip = ctx.through(p, r)
-        return ctx.through(q, r) / ip if ip > 1e-9 else None
-    value, where = ctx.extreme(ratio, [loc], ["3ph"], mode_kind=kind, elements=[p["line"], q["line"]],
-                               label=f"{p['id']}→{q['id']} 分支系数 {'最小' if kind == 'min' else '最大'}")
-    return value, where
+        if ip <= 1e-9 or not _is_forward_3ph(ctx, p, r) or not _is_forward_3ph(ctx, q, r):
+            return None
+        return ctx.through(q, r) / ip
+
+    try:
+        return ctx.extreme(forward_ratio, [loc], ["3ph"], mode_kind=kind, elements=[p["line"], q["line"]],
+                           label=label, keep_complex=True)
+    except NoAvailableFault:
+        def raw_ratio(r):
+            ip = ctx.through(p, r)
+            return ctx.through(q, r) / ip if ip > 1e-9 else None
+        return ctx.extreme(raw_ratio, [loc], ["3ph"], mode_kind=kind, elements=[p["line"], q["line"]], label=label)
 
 
 def _transformer_limits(ctx, p, path, zl):
     tr = path.transformer
+    label = f"{p['id']}→{tr['id']} {path.label} {path.bus} 分支系数"
 
-    def ratio(r):
+    def forward_ratio(r):
         ip = ctx.through(p, r)
-        return ctx.tr_side(tr, r, path.side) / ip if ip > 1e-9 else None
+        if ip <= 1e-9 or not _is_forward_3ph(ctx, p, r):
+            return None
+        return ctx.tr_side(tr, r, path.side) / ip
 
     zt = ctx.tr_ohm(dict(tr, uk_pct=path.uk), path.side)
-    kb, loc = ctx.extreme(ratio, [path.bus], ["3ph"], mode_kind="min", elements=path.elements,
-                          label=f"{p['id']}→{tr['id']} {path.label} {path.bus} 分支系数")
+    try:
+        kb, loc = ctx.extreme(forward_ratio, [path.bus], ["3ph"], mode_kind="min", elements=path.elements,
+                              label=label, keep_complex=True)
+    except NoAvailableFault:
+        def raw_ratio(r):
+            ip = ctx.through(p, r)
+            return ctx.tr_side(tr, r, path.side) / ip if ip > 1e-9 else None
+        kb, loc = ctx.extreme(raw_ratio, [path.bus], ["3ph"], mode_kind="min", elements=path.elements, label=label)
     factor = ctx.k["krel_z2_transformer"]
     bound = zl + kb * zt
     values = dict(Krel2=factor, Kb_min=kb, Zt_ohm=zt)
@@ -73,7 +102,10 @@ def _zone_two(ctx, p, down, zl):
         if q.get("line") and res:
             lines.append((q, res["stages"]))
     for path in ctx.transformer_paths(p):
-        fixed.append(_transformer_limits(ctx, p, path, zl))
+        try:
+            fixed.append(_transformer_limits(ctx, p, path, zl))
+        except NoAvailableFault:
+            continue
 
     def pick(changed):
         candidates = list(fixed)
@@ -85,7 +117,10 @@ def _zone_two(ctx, p, down, zl):
             ref = stages[n - 1]
             zq = ref["zset_ohm"]
             frac = 0.99 if revised else min(zq / abs(ctx.line_ohm(q["line"])[0]), 0.99)
-            kb, loc = _kb(ctx, p, q, frac, "min")
+            try:
+                kb, loc = _kb(ctx, p, q, frac, "min")
+            except NoAvailableFault:
+                continue
             label = "Ⅱ" if revised else "Ⅰ"
             candidates.append(dict(zset_ohm=k["krel_z2"] * (zl + kb * zq), partner=q["id"],
                                    partner_stage=f"Z{n}", t_s=ref["t_s"], reference_where=loc,
@@ -156,7 +191,10 @@ def setting(ctx, p, down):
         checks = [judge("近后备灵敏系数", z3 / zl if zl > 0 else 0.0, k.required("ksen_z3_near"), basis="Zset3 / ZL")]
         for q in ctx.downstream(p):
             if q.get("line"):
-                kb, _ = _kb(ctx, p, q, 0.99, "max")
+                try:
+                    kb, _ = _kb(ctx, p, q, 0.99, "max")
+                except NoAvailableFault:
+                    continue
                 zq = abs(ctx.line_ohm(q["line"])[0])
                 denom = zl + kb * zq
                 checks.append(judge(f"远后备灵敏系数（{q['id']}）", z3 / denom if denom > 0 else 0.0,

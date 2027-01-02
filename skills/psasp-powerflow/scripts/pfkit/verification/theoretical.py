@@ -78,8 +78,13 @@ def hand_calc(model, mode_name, bus, prefault_v=1.0):
         z = equipment.source(s, mode["source_level"], base)
         sk = s["sk_max_mva"] if mode["source_level"] == "max" else s["sk_min_mva"]
         x0_txt = f"{abs(z['z0']):.5f}" if z["z0"] is not None else "∞"
-        steps.append(f"系统电源 {s['id']}：X1 = SB/Sk = {base:g}/{sk:g} = {z['z1'].imag:.5f}，"
-                     f"X0 = {x0_txt}。")
+        if abs(z["z1"].real) > 1e-12:
+            z0_txt = _c(z["z0"]) if z["z0"] is not None else "∞"
+            steps.append(f"系统电源 {s['id']}：|Z1| = SB/Sk = {base:g}/{sk:g} = {abs(z['z1']):.5f}"
+                         f"（R/X = {s.get('r_x', 0.0):g}，Z1 = {_c(z['z1'])}），Z0 = {z0_txt}。")
+        else:
+            steps.append(f"系统电源 {s['id']}：X1 = SB/Sk = {base:g}/{sk:g} = {z['z1'].imag:.5f}，"
+                         f"X0 = {x0_txt}。")
     for g in on["generators"]:
         z = equipment.generator(g, base)
         steps.append(f"发电机 {g['id']}：X1 = Xd''×SB/SN = {g['xd2']:g}×{base:g}/{g['sn_mva']:g} = {z['z1'].imag:.5f}。")
@@ -89,8 +94,12 @@ def hand_calc(model, mode_name, bus, prefault_v=1.0):
                      f"{z['zb']:.3f} = {_c(z['z1'])}，Z0 = {_c(z['z0'])}。")
     for t in on["transformers"]:
         z = equipment.transformer(t, base)
-        steps.append(f"变压器 {t['id']}：X = Uk%/100 × SB/SN = {t['uk_pct']:g}/100×{base:g}/{t['sn_mva']:g} = "
-                     f"{z['z1'].imag:.5f}，接线 {t['vector_group']}。")
+        if abs(z["z1"].real) > 1e-12:
+            steps.append(f"变压器 {t['id']}：|Z| = Uk%/100 × SB/SN = {t['uk_pct']:g}/100×{base:g}/{t['sn_mva']:g} = "
+                         f"{abs(z['z1']):.5f}（Pk = {t.get('pk_kw', 0.0):g} kW，Z1 = {_c(z['z1'])}），接线 {t['vector_group']}。")
+        else:
+            steps.append(f"变压器 {t['id']}：X = Uk%/100 × SB/SN = {t['uk_pct']:g}/100×{base:g}/{t['sn_mva']:g} = "
+                         f"{z['z1'].imag:.5f}，接线 {t['vector_group']}。")
     steps.append(f"由节点阻抗矩阵得故障点戴维南等值：Z1Σ = {_c(z1)}，Z2Σ = {_c(z2)}，"
                  + (f"Z0Σ = {_c(z0)}。" if z0 is not None else "零序网络无接地点（Z0Σ → ∞）。"))
     v = prefault_v

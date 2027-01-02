@@ -45,7 +45,11 @@ function Test-TrustedExecutable([string]$Program) {
             return $false
         }
         $full = [IO.Path]::GetFullPath($item.FullName)
-        foreach ($blocked in @((Get-Location).Path, $source, $work)) {
+        $cwd = [IO.Path]::GetFullPath((Get-Location).Path).TrimEnd('\')
+        if ([IO.Path]::GetDirectoryName($full).TrimEnd('\') -ieq $cwd) {
+            return $false
+        }
+        foreach ($blocked in @($source, $work)) {
             if (-not $blocked) { continue }
             $prefix = [IO.Path]::GetFullPath($blocked).TrimEnd('\') + '\'
             if ($full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {

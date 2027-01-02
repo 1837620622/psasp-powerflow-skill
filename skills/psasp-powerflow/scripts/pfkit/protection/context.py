@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from ..common import Problem, check
 from ..modeling.topology import active
-from ..short_circuit.batch import Study, parse_location
+from ..short_circuit.batch import Study, format_pct, parse_location
 
 
 @dataclass(frozen=True)
@@ -68,7 +68,7 @@ class Context:
             return line["from"]
         if f >= 1 - 1e-9:
             return line["to"]
-        return f"{line['id']}@{f * 100:.12g}%"
+        return f"{line['id']}@{format_pct(f)}%"
 
     def _online_ids(self, name):
         if name not in self._online:
@@ -111,7 +111,7 @@ class Context:
                 return b["imax_ka"] if side == "hv" else b.get("j_imax_ka", 0.0)
         return 0.0
 
-    def extreme(self, measure, locations, types, *, mode_kind="max", elements=(), label=""):
+    def extreme(self, measure, locations, types, *, mode_kind="max", elements=(), label="", keep_complex=False):
         """Max (or min) of measure(result) over modes where elements are in service.
 
         locations: callable(mode) -> list, or a list. Returns (value, where) with where a dict.
@@ -124,7 +124,8 @@ class Context:
                 if bus is not None and not self.study.energized(mode, bus):
                     continue
                 for t in types:
-                    value = measure(self.fault(mode, loc, t))
+                    fault_res = self.fault(mode, loc, t, keep_complex=True) if keep_complex else self.fault(mode, loc, t)
+                    value = measure(fault_res)
                     if value is None:
                         continue
                     if mode_kind == "min" and value < 1e-6:
@@ -275,7 +276,10 @@ class Context:
             for end, spot in ((line["to"], f"{other}@99.9%"), (line["from"], f"{other}@0.1%")):
                 name = f"{base}｜{other} {end} 侧断开"
                 self._open_terminal(base, name, other, end)
-                out.append((name, spot))
+                _, lid, frac = parse_location(self.model, spot)
+                net, node = self.study.network(name, lid, frac)
+                if node in net.index:
+                    out.append((name, spot))
         return out
 
     def line_ohm(self, line_id):

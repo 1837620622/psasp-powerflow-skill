@@ -125,7 +125,7 @@ def _picked_stages(net, result, entries, prots, three):
             else:
                 hit = m["forward"] and _mho(m["zm"], stage["zset_ohm"], phi)
             if hit:
-                yield pid, kind, stage, m["i_ka"]
+                yield pid, kind, stage, m["i0_ka"] if kind == "zero_sequence" else m["i_ka"]
 
 
 @dataclass(frozen=True)

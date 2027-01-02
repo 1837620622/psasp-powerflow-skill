@@ -194,8 +194,11 @@ def execute(j, source, *, profile=None, capture_window=True, hwnd=None, timeout=
             operations.write_result(j.folder, result)
             j.safe["calibrated"] = True
             j.step("comparison")
-            baseline = native.inspect_temp(j.folder / "Temp", allow_dc=allow_dc)
-            if baseline.get("ok") and not baseline.get("stale"):
+            baseline = native.inspect_temp(j.folder / "Temp",
+                                           max_age_hours=cfg.get("max_age_hours", 168),
+                                           allow_dc=allow_dc)
+            if (baseline.get("ok") and not baseline.get("stale")
+                    and (not cfg.get("require_trace") or baseline.get("trace"))):
                 original = native.read_result(j.folder / "Temp", cfg)
                 report = audit.diff(original, result)
                 save(j.folder / "comparison.json", report)

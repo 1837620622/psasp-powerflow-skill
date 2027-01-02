@@ -25,13 +25,13 @@ def setting(ctx, p, results):
     t_arc = max(k["t_arc_min"], t_min)
     if double:
         far = [q for q in ctx.model["protections"] if q.get("line") == p["line"] and q["at"] == p["far"]]
-        t_far = 0.0
+        t_far = None
         for q in far:
-            for key in ("distance", "overcurrent"):
+            for key in ("distance", "overcurrent", "zero_sequence"):
                 res = results.get(q["id"], {}).get(key)
-                if res and len(res["stages"]) > 1 and not res["stages"][1].get("skipped"):
-                    t_far = max(t_far, res["stages"][1]["t_s"])
-        if not far:
+                if res and len(res["stages"]) > 1 and not res["stages"][1].get("skipped") and "t_s" in res["stages"][1]:
+                    t_far = res["stages"][1]["t_s"] if t_far is None else max(t_far, res["stages"][1]["t_s"])
+        if t_far is None:
             t_far = k["dt"] + k["t_i1"]
         t_need = t_far + k["t_breaker"] - (k["t_i1"] + k["t_breaker"]) + k["t_deion"] + k["t_margin"]
         t_arc = max(t_arc, t_need)

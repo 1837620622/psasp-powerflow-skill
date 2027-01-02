@@ -42,7 +42,9 @@ def review(ctx, p, block):
         voltage, current, base = phasors
         return 3 * abs(current[0]) * base, ahead(voltage[0], current[0], turn)
 
-    modes = ctx.modes_with([p["line"]])
+    study = getattr(ctx, "study", None)
+    modes = [m for m in ctx.modes_with([p["line"]])
+             if study is None or p.get("at") is None or study.energized(m, p["at"])]
     if not modes:
         return None
     far = ctx.along(p, 1.0)

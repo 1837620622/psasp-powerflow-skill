@@ -92,13 +92,20 @@ def pilot_differential(ctx, p):
         ikr = None
         notes.append("区内中点无可用单相接地电流（可能无零序通路），Ik_1ph_min_ka 未计算")
     modes = ctx.modes_with([p["line"]])
+    study = getattr(ctx, "study", None)
     hr_vals = []
     for m in modes:
+        if study is not None and p.get("at") is not None and not study.energized(m, p["at"]):
+            continue
         try:
-            hr_vals.append(ctx.fault(m, ctx.along(p, 0.5), "1ph", zf=100.0)["fault_ka"])
+            fr = ctx.fault(m, ctx.along(p, 0.5), "1ph", zf=100.0)
         except Problem:
             continue
+        if fr.get("zero_path", True):
+            hr_vals.append(fr["fault_ka"])
     ikr_hr = min(hr_vals) if hr_vals else None
+    if ikr_hr is None and modes:
+        notes.append("无有效零序通路，跳过高阻接地灵敏度校验")
     checks = [judge("灵敏系数", ik / iop if iop > 0 else 0.0, k.required("ksen_pilot"), basis="区内最小金属性故障")]
     if ikr_hr is not None:
         checks.append(judge("高阻接地灵敏系数", ikr_hr / iop if iop > 0 else 0.0, 1.0, basis="线路中点经 100 Ω 接地"))
@@ -115,25 +122,36 @@ def pilot_differential(ctx, p):
 
 def directional_need(ctx, p, result):
     """Does a reverse fault drive more current through the relay than its non-directional settings?"""
+    import cmath
+    from . import simulation
+
     out = []
     behind = [x for x in ctx.model["lines"] if p["at"] in (x["from"], x["to"]) and x["id"] != p["line"]]
     locations = {m: [p["at"]] for m in ctx.modes_with([p["line"]])}
     for x in behind:
+        other = x["to"] if x["from"] == p["at"] else x["from"]
+        if other == p["far"]:
+            continue
         for m in ctx.modes_with([p["line"], x["id"]]):
-            locations[m].append(x["to"] if x["from"] == p["at"] else x["from"])
+            if other not in locations[m]:
+                locations[m].append(other)
     oc = result.get("overcurrent")
     if not oc:
         return []
+    phi = math.degrees(cmath.phase(ctx.line_ohm(p["line"])[0]))
     for stage in oc["stages"][:2]:
         if stage.get("skipped"):
             continue
         worst = 0.0
         for mode, locs in locations.items():
+            net, _ = ctx.study.network(mode)
             for loc in locs:
                 if loc in ctx.buses and not ctx.study.energized(mode, loc):
                     continue
-                r = ctx.fault(mode, loc, "3ph")
-                worst = max(worst, ctx.through(p, r))
+                r = ctx.fault(mode, loc, "3ph", keep_complex=True)
+                m = simulation._measure(net, r, p, 0j, "3ph", phi)
+                if m is not None and not m["forward"]:
+                    worst = max(worst, ctx.through(p, r))
         need = worst >= stage["iset_ka"]
         out.append(dict(stage=stage["stage"], reverse_max_ka=worst, iset_ka=stage["iset_ka"], needs_direction=need))
     return out

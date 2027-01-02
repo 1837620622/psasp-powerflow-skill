@@ -447,6 +447,10 @@ def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[
         from . import native
         proj = inside(root, project_dir)
         check(proj.is_dir(), "project_dir 必须是工作区内的目录")
+        proj_rel = proj.relative_to(root)
+        if proj_rel.parts:
+            proj_reason = _is_blocked_rel(proj_rel.parts, True)
+            check(proj_reason is None, f"待交付工程目录本身被禁止交付：{proj_rel.as_posix()}（{proj_reason}）")
         proj_name = proj.name
         lf_dirs: list[Path] = []
         for dirpath, dirnames, filenames in os.walk(proj, topdown=True, followlinks=False):
@@ -460,7 +464,8 @@ def _collect_source_entries(root: Path, project_dir: str | None, drawings: list[
                 check(st is not None and stat.S_ISDIR(st.st_mode), f"拒绝目录符号链接或重解析点：{rel.as_posix()}")
                 reason = _is_blocked_rel(rel.parts, True)
                 check(reason is None, f"待交付工程含禁用目录：{rel.as_posix()}（{reason}）")
-            if "LF.L1" in filenames and "LF.LP1" in filenames:
+            upper_files = {f.upper() for f in filenames}
+            if {"LF.L1", "LF.LP1"} <= upper_files:
                 lf_dirs.append(cur)
             for fname in filenames:
                 item = cur / fname
@@ -520,39 +525,56 @@ def _verify_extracted(extract_dir: Path, expected_hashes: dict[str, str]) -> dic
         fp = extract_dir / arc_name
         check(fp.is_file() and digest(fp) == expected, f"解压核验失败：{arc_name}")
 
-    # Verify PSASP projects (.psasp + optional .slg + solved LF card folders)
-    for psasp_file in sorted(extract_dir.rglob("*.psasp")):
+    # Verify PSASP projects (.psasp + optional .slg + solved LF card folders), case-insensitively.
+    psasp_files: list[Path] = []
+    slg_files: list[Path] = []
+    lf_dirs: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(extract_dir, topdown=True, followlinks=False):
+        cur = Path(dirpath)
+        dirnames.sort()
+        filenames.sort()
+        upper_files = {f.upper() for f in filenames}
+        if {"LF.L1", "LF.LP1"} <= upper_files:
+            lf_dirs.append(cur)
+        for fname in filenames:
+            low = fname.casefold()
+            if low.endswith(".psasp"):
+                psasp_files.append(cur / fname)
+            elif low.endswith(".slg"):
+                slg_files.append(cur / fname)
+
+    for psasp_file in psasp_files:
         text = psasp_file.read_text("gb18030", errors="replace")
         check("[Project]" in text, f"工程文件头异常：{psasp_file.name}")
         checks["models_checked"] += 1
         proj_root = psasp_file.parent
         db_dir = proj_root / "db"
         if db_dir.is_dir():
-            myd_files = list(db_dir.glob("*.MYD"))
+            myd_files = [p for p in db_dir.iterdir() if p.is_file() and p.suffix.casefold() == ".myd"]
             check(any(f.stat().st_size > 0 for f in myd_files), f"工程数据库为空：{proj_root.name}/db")
-        for slg_file in sorted(proj_root.rglob("*.slg")):
-            try:
-                info = slg.inspect_slg(slg_file)
-                check(info["roundtrip_exact"], f"SLG 结构异常：{slg_file.name}")
-            except Exception as exc:
-                raw_slg = slg_file.read_bytes()
-                check(len(raw_slg) >= 24 and (b"SLG" in raw_slg[:32] or b"PSASP" in raw_slg[:64]),
-                      f"SLG 文件校验失败：{slg_file.name}（{exc}）")
-                checks["notes"].append(f"提示：{slg_file.name} 含未适配扩展结构，已通过头部魔数核验（{exc}）")
-            checks["slg_checked"] += 1
-        for l1 in sorted(proj_root.rglob("LF.L1")):
-            lf_dir = l1.parent
-            if (lf_dir / "LF.LP1").is_file():
-                state = native.inspect_temp(lf_dir, max_age_hours=87600, allow_dc=_has_dc(lf_dir))
-                rel_lf = lf_dir.relative_to(extract_dir).as_posix()
-                # ZIP extraction resets file mtimes to extraction order (2-second precision),
-                # so ignore only mtime-ordering notices on extracted archives while still
-                # enforcing convergence, non-zero output and card-integrity checks.
-                real_issues = [msg for msg in state["issues"] if "早于最近输入" not in msg]
-                check(not real_issues,
-                      f"潮流结果卡片校验未通过：{rel_lf}（{'；'.join(real_issues)}）")
-                checks["lf_dirs_checked"] += 1
-                checks["lf_dirs"].append(dict(path=rel_lf, ok=True, warnings=len(state.get("warnings") or [])))
+
+    for slg_file in slg_files:
+        try:
+            info = slg.inspect_slg(slg_file)
+            check(info["roundtrip_exact"], f"SLG 结构异常：{slg_file.name}")
+        except Exception as exc:
+            raw_slg = slg_file.read_bytes()
+            check(len(raw_slg) >= 24 and (b"SLG" in raw_slg[:32] or b"PSASP" in raw_slg[:64]),
+                  f"SLG 文件校验失败：{slg_file.name}（{exc}）")
+            checks["notes"].append(f"提示：{slg_file.name} 含未适配扩展结构，已通过头部魔数核验（{exc}）")
+        checks["slg_checked"] += 1
+
+    for lf_dir in lf_dirs:
+        state = native.inspect_temp(lf_dir, max_age_hours=87600, allow_dc=_has_dc(lf_dir))
+        rel_lf = lf_dir.relative_to(extract_dir).as_posix()
+        # ZIP extraction resets file mtimes to extraction order (2-second precision),
+        # so ignore only mtime-ordering notices on extracted archives while still
+        # enforcing convergence, non-zero output and card-integrity checks.
+        real_issues = [msg for msg in state["issues"] if "早于最近输入" not in msg]
+        check(not real_issues,
+              f"潮流结果卡片校验未通过：{rel_lf}（{'；'.join(real_issues)}）")
+        checks["lf_dirs_checked"] += 1
+        checks["lf_dirs"].append(dict(path=rel_lf, ok=True, warnings=len(state.get("warnings") or [])))
 
     # Verify native drawings (format signatures + non-empty)
     draw_root = extract_dir / "02_原生导出图纸"
@@ -706,24 +728,35 @@ def cleanup_workspace(root: str | Path, *, dry_run: bool = True, include_legacy_
     skip_walk_top = protected_parents | {"runs", TMP_ROOT_NAME.casefold()}
     if include_legacy_tmp:
         skip_walk_top = skip_walk_top | {"临时文件"}
+    def _lstat_non_link(p: Path):
+        try:
+            st = p.lstat()
+        except OSError:
+            return None, False
+        is_link = stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+        return st, is_link
+
     for item in list(base.iterdir()):
         low = item.name.casefold()
         if low in protected_parents or low == "runs":
             continue
+        st_top, top_link = _lstat_non_link(item)
+        if st_top is None:
+            continue
+        if top_link:
+            skipped_links.append(item.relative_to(base).as_posix())
+            continue
         if low == "__pycache__":
             _safe_candidate(item, "Python 字节码缓存")
-        elif item.is_file() and low.endswith(".pyc"):
+        elif stat.S_ISREG(st_top.st_mode) and low.endswith(".pyc"):
             _safe_candidate(item, "Python 编译文件")
-        elif item.is_dir() and low.startswith("scratch-"):
+        elif stat.S_ISDIR(st_top.st_mode) and low.startswith("scratch-"):
             try:
                 if not any(item.iterdir()):
                     _safe_candidate(item, "空临时目录")
             except OSError:
                 pass
-        elif item.is_dir() and low not in skip_walk_top:
-            st_top = _physical(item)
-            if st_top is None or not stat.S_ISDIR(st_top.st_mode):
-                continue
+        elif stat.S_ISDIR(st_top.st_mode) and low not in skip_walk_top:
             for dp, dns, fns in os.walk(item, topdown=True, followlinks=False):
                 cur = Path(dp)
                 keep_dns = []
@@ -732,9 +765,10 @@ def cleanup_workspace(root: str | Path, *, dry_run: bool = True, include_legacy_
                     dlow = dn.casefold()
                     if dlow in protected_parents or dlow == "runs":
                         continue
-                    st_sub = _physical(sub)
-                    if st_sub is None or not stat.S_ISDIR(st_sub.st_mode):
-                        skipped_links.append(sub.relative_to(base).as_posix())
+                    st_sub, sub_link = _lstat_non_link(sub)
+                    if st_sub is None or sub_link or not stat.S_ISDIR(st_sub.st_mode):
+                        if sub_link:
+                            skipped_links.append(sub.relative_to(base).as_posix())
                         continue
                     if dlow == "__pycache__":
                         _safe_candidate(sub, "子目录 Python 字节码缓存")

@@ -459,6 +459,11 @@ def _choose(root, path, text, result, named):
             steps = [_step("fieldtest", folder=folder, capture=False)]
         else:
             steps = [_step("native" if task == "solve" else "fieldtest", folder=folder)]
+    elif task == "capture":
+        steps = [_step("capture", action="capture_view", application="psasp")]
+    elif task == "export":
+        needs.append("由操作者在原软件中手动另存原生图，程序仅负责核验和接收保存后的文件")
+        steps = [_step("collect")]
     else:
         step_args = {"folder": folder}
         if allow_dc and task in ("diagnose", "temp"):

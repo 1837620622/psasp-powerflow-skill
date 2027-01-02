@@ -93,7 +93,10 @@ def database(folder, dest):
                     if typ == "str":
                         # Truncate at first NUL byte in fixed C-string slots to ignore stale tail bytes.
                         raw_str = data.split(b"\x00", 1)[0].rstrip(b" ")
-                        x = textcodec.decode(raw_str, "gb18030")[0]
+                        try:
+                            x = raw_str.decode("gb18030")
+                        except UnicodeDecodeError as exc:
+                            raise Problem(f"{name} 字符串 GB18030 解码失败") from exc
                         check(all(ch.isprintable() for ch in x), f"{name} 字符串含控制符")
                     else:
                         x = struct.unpack("<i" if typ == "int" else "<d", data)[0]

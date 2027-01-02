@@ -525,10 +525,18 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
     tol = opts.get("snap_tolerance", 3)
     check(type(tol) is int and 0 <= tol <= 10, "snap_tolerance 须为 0 至 10 的整数")
     if opts.get("orthogonalize", True) and tol > 0:
+        def _count_slanted(points):
+            return sum(
+                1 for idx in range(0, len(points) - 1, 2)
+                if points[idx][0] != points[idx + 1][0] and points[idx][1] != points[idx + 1][1]
+            )
+
         snapped = 0
         for w in doc["wires"]:
             pts = list(w["pts"])
             n_pts = len(pts)
+            before_slanted = _count_slanted(pts)
+            cur_slanted = before_slanted
             for p in range(0, n_pts - 1, 2):
                 x1, y1 = pts[p]
                 x2, y2 = pts[p + 1]
@@ -536,47 +544,62 @@ def beautify_slg(src_slg: str | Path, dst_slg: str | Path, *, options: dict | No
                     continue
                 is_single = (n_pts == 2)
                 is_last = (p + 2 >= n_pts)
+                candidates = []
                 if is_single:
                     # Single-segment wire: align end point to busbar-side start point.
                     if abs(x1 - x2) <= tol:
-                        pts[p + 1] = (x1, y2)
-                        snapped += 1
-                    elif abs(y1 - y2) <= tol:
-                        pts[p + 1] = (x2, y1)
-                        snapped += 1
+                        cand = list(pts)
+                        cand[p + 1] = (x1, y2)
+                        candidates.append(cand)
+                    if abs(y1 - y2) <= tol:
+                        cand = list(pts)
+                        cand[p + 1] = (x2, y1)
+                        candidates.append(cand)
                 elif not is_last:
                     # Multi-segment polyline: only move shared internal corner (p+1 and p+2 together)
-                    # so busbar start (pts[0]), terminal end (pts[-1]) and corners never tear apart.
+                    # when doing so strictly reduces slanted segments without tilting neighbors.
                     joined = (pts[p + 2] == pts[p + 1])
                     if abs(x1 - x2) <= tol:
+                        cand = list(pts)
                         new_pt = (x1, y2)
-                        pts[p + 1] = new_pt
+                        cand[p + 1] = new_pt
                         if joined:
-                            pts[p + 2] = new_pt
-                        snapped += 1
-                    elif abs(y1 - y2) <= tol:
+                            cand[p + 2] = new_pt
+                        candidates.append(cand)
+                    if abs(y1 - y2) <= tol:
+                        cand = list(pts)
                         new_pt = (x2, y1)
-                        pts[p + 1] = new_pt
+                        cand[p + 1] = new_pt
                         if joined:
-                            pts[p + 2] = new_pt
-                        snapped += 1
+                            cand[p + 2] = new_pt
+                        candidates.append(cand)
                 else:
-                    # Final segment of multi-segment polyline: snap internal start (p) to fixed terminal end (p+1)
-                    # while keeping previous segment corner (p-1) joined.
+                    # Final segment: snap internal start (p) to fixed terminal end (p+1)
+                    # only if it strictly reduces slanted segments without tilting the previous segment.
                     joined_prev = (p >= 2 and pts[p - 1] == pts[p])
                     if abs(x1 - x2) <= tol:
+                        cand = list(pts)
                         new_pt = (x2, y1)
-                        pts[p] = new_pt
+                        cand[p] = new_pt
                         if joined_prev:
-                            pts[p - 1] = new_pt
-                        snapped += 1
-                    elif abs(y1 - y2) <= tol:
+                            cand[p - 1] = new_pt
+                        candidates.append(cand)
+                    if abs(y1 - y2) <= tol:
+                        cand = list(pts)
                         new_pt = (x1, y2)
-                        pts[p] = new_pt
+                        cand[p] = new_pt
                         if joined_prev:
-                            pts[p - 1] = new_pt
-                        snapped += 1
+                            cand[p - 1] = new_pt
+                        candidates.append(cand)
+                for cand in candidates:
+                    c_slanted = _count_slanted(cand)
+                    if c_slanted < cur_slanted:
+                        pts = cand
+                        cur_slanted = c_slanted
+                        break
             w["pts"] = pts
+            if cur_slanted < before_slanted:
+                snapped += before_slanted - cur_slanted
         if snapped:
             changes.append(f"正交拉直 {snapped} 处轻微倾斜导线")
 
