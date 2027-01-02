@@ -1,5 +1,15 @@
 # 版本记录
 
+## 2.8.10
+
+### 令牌防重放 fail-closed、渲染环境净化、母差绕组级过滤与隐私扫描精准化
+
+- **桌面令牌防重放加固（`desktop.py`）**：`_load_consumed()` 改为 fail-closed，仅在状态文件不存在时返回空集合，损坏/超限/类型异常或非普通文件均抛 `Problem` 拒绝写动作；`_token_state_dir()` 在 POSIX 校验属主 UID 与 `0700` 权限防预创建攻击；`_token_state_lock()` 与 `_save_consumed()` 提前经 `_physical()` 校验实体普通文件（补足 Windows `O_NOFOLLOW == 0` 缺口）。
+- **无头渲染、OpenDSS 授权与辅助脚本隔离（`deliver.py`、`bridges.py`、`organize_scripts.py`）**：`render_svg_to_png()` 净化浏览器环境变量并设 `stdin=DEVNULL`；`render_svg_to_png()` 与 `render_emf_to_png()` 将全白空白图检查提前至 `trim_margin_px > 0` 之前；`bridges._dss_installation()` 拒 `//` 前缀、校验 `_physical()` 并附带 `pywin32` 版本，`_opendss()` 复核 `pywin32` 版本一致；`organize_scripts.run_script()` 校验字符串参数并以 `-E -s -B -X utf8` 启动子进程。
+- **保护整定与报表一致性（`protection/advanced.py`、`reporting/setting_sheet.py`、`reporting/calculation_book.py`、`reporting/word.py`）**：`bus_differential()` 对三绕组变按 `[own_w, other_w]` 绕组对过滤单侧停运方式；母差最小动作电流为零时保留 `iset_ka=0.0` 契约且判不通过，但在 `setting_sheet.py` 定值单/计算表与 `calculation_book.py` Word 计算书中不再输出 `0 A` 定值与零值公式；`word._column_pcts()` 拒绝非有限/布尔 `explicit` 权重并确保极宽表缩放后列宽总和恒等于 `5000`。
+- **隐私扫描精准化（`workspace_mgr.py`）**：`_PRIVACY_BINARY_MAGIC` 追加 `.slg` 魔数 `psasp70-`；`_privacy_views()` 对 PDF 仅定向提取并反转义解码 `\xfe\xff` UTF-16BE 字符串片段，既能检出元信息宽字符路径，又避免对压缩流做双字节序全量解码。
+- **回归测试与文档**：新增 `tests/test_v2810_hardening_fixes.py` 共 10 项独立单元测试；`pfkit.VERSION`、`tools/auto_install.py`、`SKILL.md`、`README.md`、`docs/install.md`（保持无 UTF-8 BOM）、`docs/release.md` 与 `docs/commercial-license.md` 同步到 `2.8.10`，安装器 SHA-256 一并更新。
+
 ## 2.8.9
 
 ### HTML 渲染壳字体栈补齐 Linux CJK 回退字体

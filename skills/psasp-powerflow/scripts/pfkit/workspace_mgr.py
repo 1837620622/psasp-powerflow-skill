@@ -146,7 +146,40 @@ _PRIVACY_BINARY_MAGIC = (
     b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c",
     b"Rar!", b"\x7fELF", b"\xd0\xcf\x11\xe0", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff",
     b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"SQLite format 3\x00",
+    b"psasp70-",
 )
+
+
+def _pdf_utf16be_text(data: bytes) -> bytes:
+    """定向提取 PDF 中以 FE FF 引导的 UTF-16BE 字符串片段并反转义，避免全量解码压缩流。"""
+    chunks: list[bytes] = []
+    pos = 0
+    limit = len(data)
+    while True:
+        idx = data.find(b"\xfe\xff", pos)
+        if idx < 0:
+            break
+        cur = idx + 2
+        end = min(limit, cur + 512)
+        buf = bytearray()
+        while cur < end:
+            b = data[cur]
+            if b == 0x5C and cur + 1 < end:  # PDF escape: \\ \( \)
+                nxt = data[cur + 1]
+                if nxt in (0x5C, 0x28, 0x29):
+                    buf.append(nxt)
+                    cur += 2
+                    continue
+            if b in (0x29, 0x3E):  # unescaped ')' or '>'
+                break
+            buf.append(b)
+            cur += 1
+        if buf:
+            text = bytes(buf).decode("utf-16-be", errors="ignore").encode("utf-8", errors="ignore")
+            if text:
+                chunks.append(text)
+        pos = max(cur, idx + 2)
+    return b"\n".join(chunks)
 
 
 def _privacy_views(data: bytes):
@@ -154,9 +187,15 @@ def _privacy_views(data: bytes):
 
     无 BOM 的 UTF-16 文本可能以不含 NUL 的中文字符开头，仅在头部采样会漏掉
     位于 4 KB 之后的 ASCII 本机路径，因此只要出现 NUL 就按两种字节序全文解码。
+    PDF 仅定向解码 \\xfe\\xff UTF-16BE 字符串片段，避免全量解码压缩流造成内存膨胀。
     """
     yield data
     if data.startswith(_PRIVACY_BINARY_MAGIC):
+        return
+    if data.startswith(b"%PDF-"):
+        pdf_u16 = _pdf_utf16be_text(data)
+        if pdf_u16:
+            yield pdf_u16
         return
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         # A trailing lone surrogate or odd byte must not skip privacy scanning.

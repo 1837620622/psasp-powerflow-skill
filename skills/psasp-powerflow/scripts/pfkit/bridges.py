@@ -3,18 +3,20 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 
 from . import _dss_worker, textcodec
 from .scratch import child_environment
-from .common import Problem, check, digest, load, number, save, table, unique
+from .common import Problem, _physical, check, digest, load, number, save, table, unique
 
 _EXE = "PSASP_MATPOWER_EXE"
 _ROOT = "PSASP_MATPOWER_ROOT"
@@ -65,21 +67,29 @@ def _dss_available():
 
 
 def _dss_installation():
-    """读取当前 OpenDSS COM 注册信息：CLSID 与进程内 DLL 路径/摘要。"""
+    """读取当前 OpenDSS COM 注册信息：CLSID 与进程内 DLL 路径/摘要及 pywin32 版本。"""
     import winreg
     try:
         clsid = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, r"OpenDSSEngine.DSS\CLSID")
         dll = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, rf"CLSID\{clsid}\InprocServer32")
     except OSError as exc:
         raise Problem("当前 Python 环境无法读取 OpenDSSEngine.DSS 注册信息") from exc
-    path = Path(os.path.expandvars(dll.strip('"')))
-    check(path.is_absolute() and not str(path).startswith("\\"), "需要本机 OpenDSS COM DLL")
+    raw_dll = dll.strip().strip('"')
+    check(bool(raw_dll) and not raw_dll.startswith(("\\\\", "//")), "需要本机 OpenDSS COM DLL")
+    path = Path(os.path.expandvars(raw_dll))
+    check(path.is_absolute() and not str(path).startswith(("\\\\", "//")), "需要本机 OpenDSS COM DLL")
     try:
         resolved = path.resolve(strict=True)
     except (OSError, RuntimeError) as exc:
         raise Problem("OpenDSS COM DLL 不可用") from exc
-    check(resolved.is_file(), "OpenDSS COM DLL 不可用")
-    return dict(clsid=clsid, runtime=dict(path=str(resolved), sha256=digest(resolved)))
+    st = _physical(resolved)
+    check(st is not None and stat.S_ISREG(st.st_mode), "OpenDSS COM DLL 不可用或为链接")
+    try:
+        pywin32_ver = importlib.metadata.version("pywin32")
+    except importlib.metadata.PackageNotFoundError:
+        pywin32_ver = None
+    return dict(clsid=clsid, runtime=dict(path=str(resolved), sha256=digest(resolved)),
+                pywin32=pywin32_ver)
 
 
 def catalog() -> dict:
@@ -299,6 +309,14 @@ def _opendss(model, folder, dest, timeout, *, expected_install=None):
         if expected_rt.get("sha256"):
             check(current["runtime"]["sha256"] == expected_rt["sha256"],
                   "OpenDSS COM DLL 摘要与授权时不一致")
+        if expected_install.get("pywin32"):
+            cur_pywin32 = current.get("pywin32")
+            if cur_pywin32 is None:
+                try:
+                    cur_pywin32 = importlib.metadata.version("pywin32")
+                except importlib.metadata.PackageNotFoundError:
+                    cur_pywin32 = None
+            check(cur_pywin32 == expected_install["pywin32"], "pywin32 版本与授权时不一致")
     worker = Path(__file__).with_name("_dss_worker.py").resolve(strict=True)
     save(dest / "submitted.json", dict(commands=commands))
     _launch([sys.executable, "-I", "-B", str(worker)], folder, dest, timeout,

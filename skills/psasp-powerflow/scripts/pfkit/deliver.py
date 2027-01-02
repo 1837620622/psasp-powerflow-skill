@@ -275,12 +275,12 @@ def render_emf_to_png(emf_bytes: bytes, *, dpi: int = 300, trim_margin_px: int =
         from PIL import Image, ImageChops
 
         img = Image.frombuffer("RGB", (px_w, px_h), buf, "raw", "BGRX", 0, 1).copy()
+        white = Image.new("RGB", img.size, (255, 255, 255))
+        diff = ImageChops.difference(img, white)
+        bbox = diff.getbbox()
+        check(bbox is not None, "EMF 渲染后为空白图像，拒绝保存")
         trimmed = False
         if trim_margin_px > 0:
-            white = Image.new("RGB", img.size, (255, 255, 255))
-            diff = ImageChops.difference(img, white)
-            bbox = diff.getbbox()
-            check(bbox is not None, "EMF 渲染后为空白图像，拒绝保存")
             nonwhite_before = (
                 sum(1 for b in diff.tobytes() if b) if px_w * px_h <= 4_000_000 else None
             )
@@ -544,8 +544,12 @@ def render_svg_to_png(
         ]
         if os.name != "nt":
             cmd.insert(2, "--no-sandbox")
+        from .scratch import _sanitize_env
+        browser_env = _sanitize_env(os.environ)
+        browser_env.update(TEMP=str(tmp_dir), TMP=str(tmp_dir), TMPDIR=str(tmp_dir))
         try:
-            proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+            proc = subprocess.run(cmd, env=browser_env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=timeout, check=False)
         except subprocess.TimeoutExpired as exc:
             raise Problem(f"无头浏览器渲染 SVG 超时（>{timeout}s）") from exc
         check(proc.returncode == 0 and png_file.is_file() and png_file.stat().st_size > 0,
@@ -555,12 +559,12 @@ def render_svg_to_png(
     with Image.open(BytesIO(raw_png), formats=["PNG"]) as opened:
         img = opened.convert("RGB")
     rendered_w, rendered_h = img.size
+    white = Image.new("RGB", img.size, (255, 255, 255))
+    diff = ImageChops.difference(img, white)
+    bbox = diff.getbbox()
+    check(bbox is not None, "SVG 渲染后为空白图像，拒绝保存")
     trimmed = False
     if trim_margin_px > 0:
-        white = Image.new("RGB", img.size, (255, 255, 255))
-        diff = ImageChops.difference(img, white)
-        bbox = diff.getbbox()
-        check(bbox is not None, "SVG 渲染后为空白图像，拒绝保存")
         nonwhite_before = (
             sum(1 for b in diff.tobytes() if b) if rendered_w * rendered_h <= 4_000_000 else None
         )

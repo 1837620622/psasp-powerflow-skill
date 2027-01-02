@@ -253,13 +253,15 @@ def _differential(book, entries, crow):
             amps = v["Ik_ext_max_ka"] * 1000
         primary = error = None
         basis = s.get("formula") or s.get("basis", "")
-        if amps is not None and load is not None and (bus or amps > 0 or load > 0):
+        if amps is not None and load is not None and (amps > 0 or load > 0) and (s.get("iset_ka") or 0) > 0:
             primary = (f"=D{r}*MAX(0.1*E{r},F{r})/1000" if bus else f"=MAX(D{r}*E{r},0.2*F{r})/1000")
             error = f"=ABS(G{r}-H{r})/MAX(ABS(H{r}),1E-9)"
+        elif bus and (s.get("iset_ka") or 0) <= 0:
+            basis = "最小动作电流为零（无有效负荷与穿越电流），无法整定，未复算"
         else:
             basis = "输入不足或采用暂定值，未复算"
         ratio = _ct_ratio(e)
-        sec = f"=G{r}*1000/J{r}" if ratio and primary else s.get("iset_sec_a")
+        sec = f"=G{r}*1000/J{r}" if ratio and primary else (None if bus and (s.get("iset_ka") or 0) <= 0 else s.get("iset_sec_a"))
         _append(ws, [e["id"], e.get("bus") or e.get("line"), s["stage"], f"={_ref(crow, coef)}", amps,
                      load, primary, s["iset_ka"], error, ratio, sec, s.get("t_s"), basis])
     finish(ws, {13: 46}, formula_columns=("D", "G", "I", "K"))
@@ -319,8 +321,11 @@ def setting_rows(setting):
             for s in (block or {}).get("stages", []):
                 if s.get("skipped"):
                     continue
+                zero_busdiff = s.get("key") == "BUSDIFF" and (s.get("iset_a") or 0) <= 0
                 if "zset_ohm" in s:
                     pri, unit, sec, sunit = s["zset_ohm"], "Ω", s.get("zset_sec_ohm"), "Ω"
+                elif zero_busdiff:
+                    pri, unit, sec, sunit = None, "", None, ""
                 elif "iset_a" in s:
                     pri, unit, sec, sunit = s["iset_a"], "A", s.get("iset_sec_a"), "A"
                 else:
@@ -332,9 +337,12 @@ def setting_rows(setting):
                 failed.extend(s.get("invariant_failures", []))
                 if s.get("incomplete"):
                     failed.append(s["incomplete"])
+                note = _note(block, s)
+                if zero_busdiff:
+                    note = (note + "；" if note else "") + "最小动作电流为零，无法整定"
                 rows.append(dict(protection=e["id"], location=where, at=e.get("at"), kind=block["name"],
                                  stage=s["stage"], primary=pri, unit=unit, secondary=sec, sec_unit=sunit,
-                                 t_s=s.get("t_s"), ct=ct, note=_note(block, s), t2_s=s.get("t2_s"),
+                                 t_s=s.get("t_s"), ct=ct, note=note, t2_s=s.get("t2_s"),
                                  pt_ratio=block.get("pt_ratio"), t_accel_s=s.get("t_accel_s"),
                                  failed_checks="、".join(failed)))
     return rows

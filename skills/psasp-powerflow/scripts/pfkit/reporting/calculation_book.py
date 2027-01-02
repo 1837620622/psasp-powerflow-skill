@@ -99,8 +99,11 @@ def setting_book(model, setting, path, sc_summary=None):
                     skipped += 1
                     doc.paragraph(f"{s['stage']}：{s.get('reason', '未整定')}")
                     continue
-                value = (f"Zset = {_f(s['zset_ohm'])} Ω（二次 {_f(s.get('zset_sec_ohm'))} Ω）" if "zset_ohm" in s else
-                         f"Iset = {_f(s.get('iset_a'), 1)} A（二次 {_f(s.get('iset_sec_a'))} A）" if "iset_a" in s else "")
+                if s.get("key") == "BUSDIFF" and (s.get("iset_a") or 0) <= 0:
+                    value = "未整定（最小动作电流为零，灵敏度不通过）"
+                else:
+                    value = (f"Zset = {_f(s['zset_ohm'])} Ω（二次 {_f(s.get('zset_sec_ohm'))} Ω）" if "zset_ohm" in s else
+                             f"Iset = {_f(s.get('iset_a'), 1)} A（二次 {_f(s.get('iset_sec_a'))} A）" if "iset_a" in s else "")
                 lines = [f"{s['stage']}：{s.get('formula', '')}"]
                 if s.get("basis"):
                     lines.append(f"依据：{s['basis']}")

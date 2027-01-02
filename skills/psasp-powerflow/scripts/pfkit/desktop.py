@@ -192,7 +192,12 @@ def _token_state_dir() -> Path:
             if info is None or not stat.S_ISDIR(info.st_mode):
                 continue
             if os.name != "nt":
+                if info.st_uid != os.getuid():
+                    continue
                 os.chmod(folder, 0o700)
+                info = _physical(folder)
+                if info is None or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or (info.st_mode & 0o077):
+                    continue
             return folder
         except OSError:
             continue
@@ -200,24 +205,31 @@ def _token_state_dir() -> Path:
 
 
 def _load_consumed(path: Path, now: int) -> dict[str, int]:
-    """读取未过期的已消费令牌摘要；文件缺失、损坏或类型异常时按空集合处理。"""
-    try:
-        info = path.lstat()
-    except OSError:
+    """读取未过期的已消费令牌摘要；仅文件不存在时视为空集合，损坏/异常时 fail-closed 拒写。"""
+    if not os.path.lexists(path):
         return {}
-    if not stat.S_ISREG(info.st_mode) or info.st_size > 1_000_000:
-        return {}
+    info = _physical(path)
+    check(info is not None and stat.S_ISREG(info.st_mode) and info.st_size <= 1_000_000,
+          "本机令牌状态文件损坏或类型异常，已拒绝写动作")
     try:
         record = json.loads(path.read_bytes().decode("utf-8"))
-    except (OSError, ValueError, UnicodeError):
-        return {}
-    if not isinstance(record, dict):
-        return {}
-    return {key: expiry for key, expiry in record.items()
-            if isinstance(key, str) and len(key) == 64 and type(expiry) is int and expiry > now}
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise Problem("本机令牌状态文件损坏或类型异常，已拒绝写动作") from exc
+    check(isinstance(record, dict), "本机令牌状态文件损坏或类型异常，已拒绝写动作")
+    valid: dict[str, int] = {}
+    for key, expiry in record.items():
+        check(isinstance(key, str) and len(key) == 64 and type(expiry) is int,
+              "本机令牌状态文件损坏或类型异常，已拒绝写动作")
+        if expiry > now:
+            valid[key] = expiry
+    return valid
 
 
 def _save_consumed(path: Path, entries: dict[str, int]) -> None:
+    if os.path.lexists(path):
+        existing = _physical(path)
+        check(existing is not None and stat.S_ISREG(existing.st_mode),
+              "本机令牌状态文件为链接或非常规文件，已拒绝写动作")
     payload = json.dumps(entries, separators=(",", ":"), sort_keys=True).encode("ascii")
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     flags = os.O_CREAT | os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
@@ -234,6 +246,10 @@ def _save_consumed(path: Path, entries: dict[str, int]) -> None:
 def _token_state_lock(folder: Path):
     """跨进程互斥锁，避免并发写动作同时通过重放检查。"""
     path = folder / _TOKEN_STATE_LOCK
+    if os.path.lexists(path):
+        existing = _physical(path)
+        check(existing is not None and stat.S_ISREG(existing.st_mode),
+              "本机令牌状态锁为链接或非常规文件，已拒绝写动作")
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags, 0o600)

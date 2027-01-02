@@ -131,7 +131,8 @@ def _column_pcts(header: list, rows: list[list], explicit: list[float] | None = 
     ncols = len(header)
     if ncols <= 0:
         return []
-    if explicit and len(explicit) == ncols and all(w > 0 for w in explicit):
+    if (explicit and len(explicit) == ncols
+            and all(isinstance(w, (int, float)) and not isinstance(w, bool) and math.isfinite(w) and w > 0 for w in explicit)):
         weights = [float(w) for w in explicit]
     else:
         sample = rows[:40]
@@ -148,8 +149,14 @@ def _column_pcts(header: list, rows: list[list], explicit: list[float] | None = 
     mins = [max(min_pct, _single_line_pct(header[idx], ncols)) for idx in range(ncols)]
     longest_first = max([_single_line_pct(row[0], ncols) for row in rows[:40] if row and row[0] is not None] or [0])
     mins[0] = max(mins[0], min(longest_first, 1500))
-    if sum(mins) > 5000:  # very wide tables: shrink the floors proportionally instead of exceeding the text width
-        mins = [max(1, m * 5000 // sum(mins)) for m in mins]
+    min_total = sum(mins)
+    if min_total > 5000:  # very wide tables: shrink the floors proportionally instead of exceeding the text width
+        mins = [max(1, m * 5000 // min_total) for m in mins]
+        while sum(mins) > 5000:
+            widest_min = max(range(ncols), key=lambda i: mins[i])
+            if mins[widest_min] <= 1:
+                break
+            mins[widest_min] -= 1
     pcts = [max(mins[i], int(round(5000.0 * w / total))) for i, w in enumerate(weights)]
     for _ in range(ncols * 2 + 4):
         diff = 5000 - sum(pcts)

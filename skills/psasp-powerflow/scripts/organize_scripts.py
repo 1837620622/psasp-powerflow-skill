@@ -155,6 +155,8 @@ def run_script(root, label, name, arguments=(), *, timeout=120):
     original = _stamp(path)
     checksum = digest(path)
     check(type(timeout) is int and 1 <= timeout <= 3600, "timeout 应为 1 至 3600 之间的整数秒")
+    arg_list = list(arguments)
+    check(all(isinstance(a, str) and "\0" not in a for a in arg_list), "脚本参数必须为不含空字符的字符串")
     report = {}
     result = dict(directory=str(work), file=str(path), sha256=checksum, cleanup=report)
     with child_environment(work, report=report) as env:
@@ -163,7 +165,7 @@ def run_script(root, label, name, arguments=(), *, timeout=120):
         env.update(PSASP_HELPER_WORKSPACE=str(root), PYTHONUTF8="1")
         check(_stamp(path) == original and digest(path) == checksum, "脚本在执行前发生变化")
         try:
-            process = subprocess.run([sys.executable, "-B", str(path), *arguments],
+            process = subprocess.run([sys.executable, "-E", "-s", "-B", "-X", "utf8", str(path), *arg_list],
                                      cwd=env["TEMP"], env=env, timeout=timeout,
                                      stdin=subprocess.DEVNULL, capture_output=True, check=False)
             result.update(ok=process.returncode == 0, exit_code=process.returncode,

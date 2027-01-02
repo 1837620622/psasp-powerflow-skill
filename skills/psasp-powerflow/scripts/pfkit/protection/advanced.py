@@ -28,13 +28,19 @@ def bus_differential(ctx, p):
     # current into the bus, and their rated current is load current at the bus CT.
     for tr in ctx.transformers.values():
         side = next((s for s in ("hv", "mv", "lv") if tr.get(s) == bus), None)
-        if side is None or not ctx.modes_with([tr["id"]]):
+        if side is None:
+            continue
+        windings = tr.get("windings") or {}
+        own_w = windings.get(side[0].upper()) or tr["id"]
+        if not ctx.modes_with([own_w]):
             continue
         loads.append(ctx.i_rated(tr, side) * 1000.0)
         for other in (s for s in ("hv", "mv", "lv") if tr.get(s) and s != side):
+            other_w = windings.get(other[0].upper())
+            pair_elems = [own_w, other_w] if (windings and other_w) else [tr["id"]]
             try:
                 v, _ = ctx.extreme(lambda r, tr=tr, side=side: ctx.tr_side(tr, r, side), [tr[other]],
-                                   ["3ph"], mode_kind="max", elements=[tr["id"]],
+                                   ["3ph"], mode_kind="max", elements=pair_elems,
                                    label=f"{p['id']} 区外故障穿越电流 {tr['id']}")
             except NoAvailableFault:
                 continue
