@@ -3,7 +3,7 @@
 ## 托管临时目录与洁净交付（v2.6.1 推荐）
 
 - 所有新建的过程辅助脚本统一收口至工作区 `_psasp_tmp/<用途>/`，执行时自动隔离 `cwd` 与 `TEMP`/`TMP`/`TMPDIR`，正常退出、报错或超时立即清理子进程垃圾。
-- 正式给客户交付前必须使用 `packagedelivery`（MCP：`psasp_package_delivery`）按白名单打包，内置零泄露黑名单强拦截 `.py`/`.pyc`/`__pycache__`/`runs/`/`_psasp_tmp`/`临时文件`/`scratch-*`/`.log`/`support.zip`/本机隐私路径，并自动在独立临时目录解压复验 CRC、SHA-256、工程/SLG/图纸完整性。
+- 正式给客户交付前必须使用 `packagedelivery`（MCP：`psasp_package_delivery`）按白名单打包，内置零泄露黑名单强拦截 `.py`/`.pyc`/`__pycache__`/`runs/`/`_psasp_tmp`/`临时文件`/`scratch-*`/`.log`/`support.zip`/本机隐私路径，并自动在独立临时目录解压复验 CRC、SHA-256、工程/SLG/图纸完整性。PDF 隐私扫描解析明文、literal `(...)` 与 hex `<...>` 转义字符串（含 UTF-16BE、八进制转义），但**不解压 FlateDecode 等压缩流**，压缩流内部文本不在扫描范围，含压缩流的 PDF 仍需人工核对。
 - 任务收尾使用 `cleanup`（MCP：`psasp_cleanup`）：先 `dry_run=true` 预览待清理项和释放字节数，确认无误后再 `dry_run=false` 一键回收 `_psasp_tmp/`、`__pycache__`、`*.pyc` 及孤立空 `scratch-*`，绝不触碰原工程、`Temp/`、`native-temp/`、正式交付目录与客户 ZIP。
 
 ## 辅助脚本

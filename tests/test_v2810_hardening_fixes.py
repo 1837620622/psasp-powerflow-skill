@@ -254,9 +254,13 @@ class TestV2810HardeningFixes(unittest.TestCase):
             workspace_mgr._privacy_check(clean_pdf)
 
     def test_10_version_and_install_doc_bom_hygiene(self):
+        import re
         from pfkit import VERSION
 
-        self.assertEqual(VERSION, "2.8.10")
+        source = (SCRIPTS / "pfkit" / "__init__.py").read_text(encoding="utf-8")
+        declared = re.search(r'^VERSION = "([^"]+)"$', source, re.M).group(1)
+        self.assertEqual(VERSION, declared)
+        self.assertRegex(VERSION, r"^\d+\.\d+\.\d+$")
         self.assertFalse((ROOT / "docs/install.md").read_bytes().startswith(b"\xef\xbb\xbf"))
 
 

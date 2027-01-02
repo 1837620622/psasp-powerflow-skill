@@ -41,7 +41,8 @@ _BLOCKED_FILES = frozenset({
     "thumbs.db", ".ds_store", ".env",
 })
 _PRIVACY_RE = re.compile(
-    rb"[A-Za-z]:[\\/]+Users[\\/]+[^\\/\r\n\"'<>|]{1,64}[\\/]|"
+    rb"[A-Za-z]:[\\/]+Users[\\/]+[^\\/\r\n\"'<>|\s][^\\/\r\n\"'<>|]{0,63}(?:[\\/]|(?=[\"'\s<>|]|$))|"
+    rb"\\\\[^\\/\r\n\"'<>|\s]{1,64}[\\/]+Users[\\/]+[^\\/\r\n\"'<>|\s][^\\/\r\n\"'<>|]{0,63}(?:[\\/]|(?=[\"'\s<>|]|$))|"
     rb"(?:^|[\s\"'(=>])/(?:home|Users)/[^/\r\n\"'<>|\s]{1,64}/|"
     rb"-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----|"
     rb"gh[pousr]_[A-Za-z0-9]{32,}|"
@@ -150,35 +151,122 @@ _PRIVACY_BINARY_MAGIC = (
 )
 
 
-def _pdf_utf16be_text(data: bytes) -> bytes:
-    """定向提取 PDF 中以 FE FF 引导的 UTF-16BE 字符串片段并反转义，避免全量解码压缩流。"""
+_PDF_STRING_MAX = 2048
+_PDF_HEX_MAX = 4096
+_PDF_TEXT_TOTAL_MAX = 4 * 1024 * 1024
+_PDF_STRING_SCAN_MAX = 65536
+_PDF_HEX_SCAN_MAX = 65536
+_PDF_ESCAPES = {
+    0x6E: 0x0A, 0x72: 0x0D, 0x74: 0x09, 0x62: 0x08, 0x66: 0x0C,
+    0x28: 0x28, 0x29: 0x29, 0x5C: 0x5C,
+}
+_PDF_HEX_DIGITS = b"0123456789abcdefABCDEF"
+
+
+def _pdf_decode_chunk(raw: bytes) -> bytes:
+    """FE FF 引导的按 UTF-16BE 解为 UTF-8，其余字节原样返回供正则扫描。"""
+    if raw.startswith(b"\xfe\xff"):
+        return raw[2:].decode("utf-16-be", errors="ignore").encode("utf-8", errors="ignore")
+    return raw
+
+
+def _pdf_text_strings(data: bytes) -> bytes:
+    """定向提取 PDF literal `(...)` 与 hex `<...>` 字符串并完整反转义。
+
+    literal 串支持 `\\n \\r \\t \\b \\f \\( \\) \\\\`、行继续符、1-3 位八进制 `\\ddd`
+    与其余 `\\x` 取字符本身；hex 串忽略空白、奇数位补 0；两者解码后若以 FE FF 开头
+    按 UTF-16BE 转 UTF-8。单串与总量设上限，避免异常文件放大内存。
+
+    只做静态字节解析，**不解压 FlateDecode 等压缩流**，压缩流内部文本不在扫描范围；
+    未压缩的元数据串与内容流里的文本仍会被提取。
+    """
     chunks: list[bytes] = []
-    pos = 0
-    limit = len(data)
-    while True:
-        idx = data.find(b"\xfe\xff", pos)
-        if idx < 0:
+    total = 0
+    n = len(data)
+    i = 0
+    while i < n and total < _PDF_TEXT_TOTAL_MAX:
+        p_lit = data.find(b"(", i)
+        p_hex = data.find(b"<", i)
+        if p_lit < 0 and p_hex < 0:
             break
-        cur = idx + 2
-        end = min(limit, cur + 512)
+        if p_lit < 0 or (0 <= p_hex < p_lit):
+            if p_hex + 1 < n and data[p_hex + 1] == 0x3C:  # '<<' dictionary start
+                i = p_hex + 2
+                continue
+            i = p_hex + 1
+            digits = bytearray()
+            scanned = 0
+            closed = False
+            while i < n and scanned < _PDF_HEX_SCAN_MAX:
+                b = data[i]
+                if b == 0x3E:  # '>'
+                    i += 1
+                    closed = True
+                    break
+                if b in _PDF_HEX_DIGITS and len(digits) < _PDF_HEX_MAX:
+                    digits.append(b)
+                i += 1
+                scanned += 1
+            if closed and digits:
+                if len(digits) % 2:
+                    digits.append(0x30)
+                chunk = _pdf_decode_chunk(bytes.fromhex(digits.decode("ascii")))
+                if chunk:
+                    chunks.append(chunk)
+                    total += len(chunk)
+            continue
+        i = p_lit + 1
         buf = bytearray()
-        while cur < end:
-            b = data[cur]
-            if b == 0x5C and cur + 1 < end:  # PDF escape: \\ \( \)
-                nxt = data[cur + 1]
-                if nxt in (0x5C, 0x28, 0x29):
-                    buf.append(nxt)
-                    cur += 2
+        depth = 1
+        scanned = 0
+        while i < n and scanned < _PDF_STRING_SCAN_MAX:
+            b = data[i]
+            if b == 0x5C:  # backslash escape
+                i += 1
+                scanned += 1
+                if i >= n:
+                    break
+                e = data[i]
+                if e == 0x0D:  # line continuation \CR[LF]
+                    i += 2 if i + 1 < n and data[i + 1] == 0x0A else 1
+                    scanned += 2
                     continue
-            if b in (0x29, 0x3E):  # unescaped ')' or '>'
-                break
-            buf.append(b)
-            cur += 1
+                if e == 0x0A:  # line continuation \LF
+                    i += 1
+                    scanned += 1
+                    continue
+                if 0x30 <= e <= 0x37:  # octal \ddd, 1-3 digits
+                    val = 0
+                    count = 0
+                    while i < n and count < 3 and 0x30 <= data[i] <= 0x37:
+                        val = (val << 3) | (data[i] - 0x30)
+                        i += 1
+                        count += 1
+                        scanned += 1
+                    if len(buf) < _PDF_STRING_MAX:
+                        buf.append(val & 0xFF)
+                    continue
+                i += 1
+                scanned += 1
+                if len(buf) < _PDF_STRING_MAX:
+                    buf.append(_PDF_ESCAPES.get(e, e))
+                continue
+            if b == 0x28:  # nested '('
+                depth += 1
+            elif b == 0x29:  # ')'
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    break
+            if len(buf) < _PDF_STRING_MAX:
+                buf.append(b)
+            i += 1
+            scanned += 1
         if buf:
-            text = bytes(buf).decode("utf-16-be", errors="ignore").encode("utf-8", errors="ignore")
-            if text:
-                chunks.append(text)
-        pos = max(cur, idx + 2)
+            chunk = _pdf_decode_chunk(bytes(buf))
+            if chunk:
+                chunks.append(chunk)
+                total += len(chunk)
     return b"\n".join(chunks)
 
 
@@ -187,15 +275,16 @@ def _privacy_views(data: bytes):
 
     无 BOM 的 UTF-16 文本可能以不含 NUL 的中文字符开头，仅在头部采样会漏掉
     位于 4 KB 之后的 ASCII 本机路径，因此只要出现 NUL 就按两种字节序全文解码。
-    PDF 仅定向解码 \\xfe\\xff UTF-16BE 字符串片段，避免全量解码压缩流造成内存膨胀。
+    PDF 仅定向提取 literal `(...)` 与 hex `<...>` 字符串并反转义（含 FE FF 引导的 UTF-16BE），
+    不解压 FlateDecode 等压缩流，压缩流内文本不在扫描范围。
     """
     yield data
     if data.startswith(_PRIVACY_BINARY_MAGIC):
         return
     if data.startswith(b"%PDF-"):
-        pdf_u16 = _pdf_utf16be_text(data)
-        if pdf_u16:
-            yield pdf_u16
+        pdf_text = _pdf_text_strings(data)
+        if pdf_text:
+            yield pdf_text
         return
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         # A trailing lone surrogate or odd byte must not skip privacy scanning.

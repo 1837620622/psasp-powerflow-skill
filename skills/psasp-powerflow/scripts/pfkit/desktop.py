@@ -210,16 +210,16 @@ def _load_consumed(path: Path, now: int) -> dict[str, int]:
         return {}
     info = _physical(path)
     check(info is not None and stat.S_ISREG(info.st_mode) and info.st_size <= 1_000_000,
-          "本机令牌状态文件损坏或类型异常，已拒绝写动作")
+          f"本机令牌状态文件损坏或类型异常（{path}），已拒绝写动作")
     try:
         record = json.loads(path.read_bytes().decode("utf-8"))
     except (OSError, ValueError, UnicodeError) as exc:
-        raise Problem("本机令牌状态文件损坏或类型异常，已拒绝写动作") from exc
-    check(isinstance(record, dict), "本机令牌状态文件损坏或类型异常，已拒绝写动作")
+        raise Problem(f"本机令牌状态文件损坏或类型异常（{path}），已拒绝写动作") from exc
+    check(isinstance(record, dict), f"本机令牌状态文件损坏或类型异常（{path}），已拒绝写动作")
     valid: dict[str, int] = {}
     for key, expiry in record.items():
         check(isinstance(key, str) and len(key) == 64 and type(expiry) is int,
-              "本机令牌状态文件损坏或类型异常，已拒绝写动作")
+              f"本机令牌状态文件损坏或类型异常（{path}），已拒绝写动作")
         if expiry > now:
             valid[key] = expiry
     return valid
@@ -229,7 +229,7 @@ def _save_consumed(path: Path, entries: dict[str, int]) -> None:
     if os.path.lexists(path):
         existing = _physical(path)
         check(existing is not None and stat.S_ISREG(existing.st_mode),
-              "本机令牌状态文件为链接或非常规文件，已拒绝写动作")
+              f"本机令牌状态文件为链接或非常规文件（{path}），已拒绝写动作")
     payload = json.dumps(entries, separators=(",", ":"), sort_keys=True).encode("ascii")
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     flags = os.O_CREAT | os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)

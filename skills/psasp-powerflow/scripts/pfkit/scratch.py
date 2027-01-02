@@ -60,15 +60,18 @@ _SENSITIVE_ENV_PARTS = (
     "API_KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE", "AUTH",
     "ACCESS_KEY", "PRIVATE", "PROXY", "DATABASE_URL", "SIGNING", "BEARER",
 )
-_DANGEROUS_PYTHON_ENV = frozenset({
+_DANGEROUS_ENV = frozenset({
     "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONEXECUTABLE",
     "PYTHONUSERBASE", "PYTHONINSPECT", "PYTHONBREAKPOINT", "PYTHONCASEOK",
     "PYTHONOPTIMIZE", "PYTHONWARNINGS",
+    # 动态加载器钩子：避免子进程被注入任意库或劫持库搜索路径
+    "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+    "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH",
 })
 
 
 def _sanitize_env(source=None) -> dict[str, str]:
-    """剔除敏感凭据与危险 Python 钩子环境变量，保留 PSASP 与系统运行必需项。"""
+    """剔除敏感凭据、动态加载器钩子与危险 Python 环境变量，保留 PSASP 与系统运行必需项。"""
     raw = os.environ if source is None else source
     clean: dict[str, str] = {}
     for key, val in raw.items():
@@ -80,7 +83,7 @@ def _sanitize_env(source=None) -> dict[str, str]:
         if up.startswith("PSASP_"):
             clean[key] = val
             continue
-        if up in _DANGEROUS_PYTHON_ENV:
+        if up in _DANGEROUS_ENV:
             continue
         if up in _SAFE_ENV_KEYS:
             clean[key] = val
