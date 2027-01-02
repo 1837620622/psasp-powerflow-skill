@@ -1,11 +1,20 @@
 # 版本记录
 
+## 2.8.12
+
+### 畸形 PDF 隐私扫描重同步、状态文件链接报错附路径与文档笔误
+
+- **畸形 PDF 隐私扫描重同步（`workspace_mgr.py`）**：`_pdf_text_strings()` 拆出 `_pdf_hex_string()`、`_pdf_literal_string()` 与 `_pdf_recover_span()`。hex 串只接受十六进制数字与 PDF 空白，遇到其他字节或到 64 KB 窗口上限仍未闭合时按游离 `<` 处理并从其后重同步；literal 串到窗口上限仍未闭合时，在吞掉的窗口内补扫成对的 literal 与 hex 串（嵌套未闭合最多下钻 8 层）后再继续。合法串前出现单个未闭合的 `<` 或 `(` 时，后续 `(...)`、`<FEFF…>` 等可提取字符串不再被丢掉；扫描仍为线性、无回溯，单串上限 2048 字节、hex 串上限 4096 字符、总量上限 4 MB、不解压 FlateDecode 压缩流的边界不变。
+- **状态文件链接报错附路径（`desktop.py`）**：新增 `_state_physical()`，`_load_consumed()`、`_save_consumed()`、`_token_state_lock()` 与 `_token_state_dir()` 被 `common._physical()` 以符号链接、Windows 重解析点或硬链接拦截时，`Problem` 文案带上完整状态文件、锁文件或目录路径并保留拒绝原因，fail-closed 语义不变；`_token_state_lock()` 的“链接或非常规文件”报错也补上锁文件路径。
+- **文档笔误（`CHANGELOG.md`）**：2.8.11 条目“本机路径隐私正则”说明中多出的一个“片”字已删除，改为“Windows 用户名后由 `[\\/]` 改为分隔符或串尾/空白/引号/尖括号/竖线收尾”。
+- **回归测试与版本**：新增 `tests/test_v2812_p3_fixes.py` 共 7 项独立单元测试；`pfkit.VERSION`、`tools/auto_install.py`、`SKILL.md`、`README.md`、`docs/install.md`（保持无 UTF-8 BOM）、`docs/release.md` 与 `docs/commercial-license.md` 同步到 `2.8.12`，安装器 SHA-256 一并更新。
+
 ## 2.8.11
 
 ### PDF 隐私扫描补全、本机路径正则边界与子进程环境加固
 
 - **PDF 隐私扫描（`workspace_mgr.py`）**：`_pdf_utf16be_text()` 升级为 `_pdf_text_strings()`，按 PDF 语法静态提取 literal `(...)` 与 hex `<...>` 字符串并完整反转义：命名转义 `\n \r \t \b \f \( \) \\`、行继续符、1–3 位八进制 `\ddd`、其余 `\x` 取字符本身；hex 串忽略空白、奇数位补 0；解码后以 FE FF 开头按 UTF-16BE 转 UTF-8。单串上限 2048 字节、hex 串上限 4096 字符、总量上限 4 MB。不解压 FlateDecode 等压缩流，压缩流内文本不在扫描范围（已写入 docstring、`SKILL.md` 与 `references/cleanup.md`）。
-- **本机路径隐私正则（`workspace_mgr.py`）**：Windows 片用户名后由 `[\\/]` 改为分隔符或串尾/空白/引号/尖括号/竖线收尾，并补 `\\server\Users\<user>` UNC 形式；`C:\Users`、`C:\Users\` 无用户名不误报。
+- **本机路径隐私正则（`workspace_mgr.py`）**：Windows 用户名后由 `[\\/]` 改为分隔符或串尾/空白/引号/尖括号/竖线收尾，并补 `\\server\Users\<user>` UNC 形式；`C:\Users`、`C:\Users\` 无用户名不误报。
 - **令牌状态文件报错附路径（`desktop.py`）**：`_load_consumed()` 四种损坏或类型异常与 `_save_consumed()` 非常规文件的 `Problem` 文案带上状态文件完整路径（`（{path}）`），保留原有“损坏或类型异常”“链接或非常规文件”字样。
 - **子进程环境净化（`scratch.py`）**：`_DANGEROUS_PYTHON_ENV` 更名为 `_DANGEROUS_ENV`，新增 `LD_PRELOAD`、`LD_LIBRARY_PATH`、`LD_AUDIT`、`DYLD_INSERT_LIBRARIES`、`DYLD_LIBRARY_PATH`、`DYLD_FRAMEWORK_PATH`，`PATH`、`SYSTEMROOT`、`TEMP` 等运行必需项保留。
 - **回归测试与文档**：新增 `tests/test_v2811_hardening_fixes.py` 共 16 项独立单元测试；`tests/test_v2810_hardening_fixes.py` 的版本断言改为与 `pfkit/__init__.py` 自洽；`pfkit.VERSION`、`tools/auto_install.py`、`SKILL.md`、`README.md`、`docs/install.md`（保持无 UTF-8 BOM）、`docs/release.md` 与 `docs/commercial-license.md` 同步到 `2.8.11`，安装器 SHA-256 一并更新。

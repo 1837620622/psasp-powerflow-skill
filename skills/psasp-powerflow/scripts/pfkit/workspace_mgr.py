@@ -161,6 +161,8 @@ _PDF_ESCAPES = {
     0x28: 0x28, 0x29: 0x29, 0x5C: 0x5C,
 }
 _PDF_HEX_DIGITS = b"0123456789abcdefABCDEF"
+_PDF_WHITESPACE = b"\x00\t\n\x0c\r "
+_PDF_RECOVER_DEPTH = 8
 
 
 def _pdf_decode_chunk(raw: bytes) -> bytes:
@@ -170,12 +172,130 @@ def _pdf_decode_chunk(raw: bytes) -> bytes:
     return raw
 
 
+def _pdf_hex_string(data: bytes, start: int, end: int):
+    """从 `start`（`<` 之后）解析 hex 串，返回 `(chunk, next)`。
+
+    合法 hex 串只含十六进制数字与 PDF 空白并以 `>` 结束；遇到其他字节或到 `end`
+    仍未闭合时视为游离的 `<`，返回 `(None, start)` 供调用方重同步，避免吞掉后续合法串。
+    """
+    i = start
+    digits = bytearray()
+    scanned = 0
+    while i < end and scanned < _PDF_HEX_SCAN_MAX:
+        b = data[i]
+        if b == 0x3E:  # '>'
+            i += 1
+            if not digits:
+                return b"", i
+            if len(digits) % 2:
+                digits.append(0x30)
+            return _pdf_decode_chunk(bytes.fromhex(digits.decode("ascii"))), i
+        if b in _PDF_HEX_DIGITS:
+            if len(digits) < _PDF_HEX_MAX:
+                digits.append(b)
+        elif b not in _PDF_WHITESPACE:
+            return None, start
+        i += 1
+        scanned += 1
+    return None, start
+
+
+def _pdf_literal_string(data: bytes, start: int, end: int):
+    """从 `start`（`(` 之后）解析 literal 串，返回 `(buf, next, closed)`。"""
+    i = start
+    buf = bytearray()
+    depth = 1
+    scanned = 0
+    closed = False
+    while i < end and scanned < _PDF_STRING_SCAN_MAX:
+        b = data[i]
+        if b == 0x5C:  # backslash escape
+            i += 1
+            scanned += 1
+            if i >= end:
+                break
+            e = data[i]
+            if e == 0x0D:  # line continuation \CR[LF]
+                i += 2 if i + 1 < end and data[i + 1] == 0x0A else 1
+                scanned += 2
+                continue
+            if e == 0x0A:  # line continuation \LF
+                i += 1
+                scanned += 1
+                continue
+            if 0x30 <= e <= 0x37:  # octal \ddd, 1-3 digits
+                val = 0
+                count = 0
+                while i < end and count < 3 and 0x30 <= data[i] <= 0x37:
+                    val = (val << 3) | (data[i] - 0x30)
+                    i += 1
+                    count += 1
+                    scanned += 1
+                if len(buf) < _PDF_STRING_MAX:
+                    buf.append(val & 0xFF)
+                continue
+            i += 1
+            scanned += 1
+            if len(buf) < _PDF_STRING_MAX:
+                buf.append(_PDF_ESCAPES.get(e, e))
+            continue
+        if b == 0x28:  # nested '('
+            depth += 1
+        elif b == 0x29:  # ')'
+            depth -= 1
+            if depth == 0:
+                i += 1
+                closed = True
+                break
+        if len(buf) < _PDF_STRING_MAX:
+            buf.append(b)
+        i += 1
+        scanned += 1
+    return buf, i, closed
+
+
+def _pdf_recover_span(data: bytes, start: int, end: int, emit, depth: int = 0) -> None:
+    """在未闭合 literal 吞掉的区间 [start, end) 内补扫成对的 literal 与 hex 串。
+
+    区间来自一次到上限仍未闭合的 literal 扫描，各次调用的区间互不重叠；嵌套未闭合的
+    literal 最多再下钻 `_PDF_RECOVER_DEPTH` 层，因此整体仍是线性扫描、无回溯。
+    """
+    pos = start
+    while pos < end:
+        p_lit = data.find(b"(", pos, end)
+        p_hex = data.find(b"<", pos, end)
+        if p_lit < 0 and p_hex < 0:
+            return
+        if p_lit < 0 or (0 <= p_hex < p_lit):
+            if p_hex + 1 < end and data[p_hex + 1] == 0x3C:  # '<<' dictionary start
+                pos = p_hex + 2
+                continue
+            chunk, nxt = _pdf_hex_string(data, p_hex + 1, end)
+            if chunk is None:
+                pos = p_hex + 1
+            else:
+                emit(chunk)
+                pos = max(nxt, p_hex + 1)
+            continue
+        buf, nxt, closed = _pdf_literal_string(data, p_lit + 1, end)
+        if closed:
+            emit(_pdf_decode_chunk(bytes(buf)))
+        elif depth < _PDF_RECOVER_DEPTH:
+            _pdf_recover_span(data, p_lit + 1, nxt, emit, depth + 1)
+        pos = max(nxt, p_lit + 1)
+
+
 def _pdf_text_strings(data: bytes) -> bytes:
     """定向提取 PDF literal `(...)` 与 hex `<...>` 字符串并完整反转义。
 
     literal 串支持 `\\n \\r \\t \\b \\f \\( \\) \\\\`、行继续符、1-3 位八进制 `\\ddd`
-    与其余 `\\x` 取字符本身；hex 串忽略空白、奇数位补 0；两者解码后若以 FE FF 开头
-    按 UTF-16BE 转 UTF-8。单串与总量设上限，避免异常文件放大内存。
+    与其余 `\\x` 取字符本身；hex 串只含十六进制数字与空白、奇数位补 0；两者解码后若以
+    FE FF 开头按 UTF-16BE 转 UTF-8。单串与总量设上限，避免异常文件放大内存。
+
+    遇到畸形的游离 `<`（hex 串内出现非十六进制非空白字符，或到窗口上限仍未闭合）会从
+    `<` 之后重同步；未闭合的 `(` 到窗口上限仍未闭合时，会在其吞掉的窗口内补扫成对的
+    literal 与 hex 串后再继续，因此前面单个未闭合 `<` 或 `(` 不会让后续合法串被丢掉，
+    整体仍是线性扫描，不回溯。
 
     只做静态字节解析，**不解压 FlateDecode 等压缩流**，压缩流内部文本不在扫描范围；
     未压缩的元数据串与内容流里的文本仍会被提取。
@@ -184,6 +304,13 @@ def _pdf_text_strings(data: bytes) -> bytes:
     total = 0
     n = len(data)
     i = 0
+
+    def emit(chunk: bytes) -> None:
+        nonlocal total
+        if chunk and total < _PDF_TEXT_TOTAL_MAX:
+            chunks.append(chunk)
+            total += len(chunk)
+
     while i < n and total < _PDF_TEXT_TOTAL_MAX:
         p_lit = data.find(b"(", i)
         p_hex = data.find(b"<", i)
@@ -193,80 +320,21 @@ def _pdf_text_strings(data: bytes) -> bytes:
             if p_hex + 1 < n and data[p_hex + 1] == 0x3C:  # '<<' dictionary start
                 i = p_hex + 2
                 continue
-            i = p_hex + 1
-            digits = bytearray()
-            scanned = 0
-            closed = False
-            while i < n and scanned < _PDF_HEX_SCAN_MAX:
-                b = data[i]
-                if b == 0x3E:  # '>'
-                    i += 1
-                    closed = True
-                    break
-                if b in _PDF_HEX_DIGITS and len(digits) < _PDF_HEX_MAX:
-                    digits.append(b)
-                i += 1
-                scanned += 1
-            if closed and digits:
-                if len(digits) % 2:
-                    digits.append(0x30)
-                chunk = _pdf_decode_chunk(bytes.fromhex(digits.decode("ascii")))
-                if chunk:
-                    chunks.append(chunk)
-                    total += len(chunk)
+            chunk, nxt = _pdf_hex_string(data, p_hex + 1, n)
+            if chunk is None:
+                i = p_hex + 1
+            else:
+                emit(chunk)
+                i = max(nxt, p_hex + 1)
             continue
-        i = p_lit + 1
-        buf = bytearray()
-        depth = 1
-        scanned = 0
-        while i < n and scanned < _PDF_STRING_SCAN_MAX:
-            b = data[i]
-            if b == 0x5C:  # backslash escape
-                i += 1
-                scanned += 1
-                if i >= n:
-                    break
-                e = data[i]
-                if e == 0x0D:  # line continuation \CR[LF]
-                    i += 2 if i + 1 < n and data[i + 1] == 0x0A else 1
-                    scanned += 2
-                    continue
-                if e == 0x0A:  # line continuation \LF
-                    i += 1
-                    scanned += 1
-                    continue
-                if 0x30 <= e <= 0x37:  # octal \ddd, 1-3 digits
-                    val = 0
-                    count = 0
-                    while i < n and count < 3 and 0x30 <= data[i] <= 0x37:
-                        val = (val << 3) | (data[i] - 0x30)
-                        i += 1
-                        count += 1
-                        scanned += 1
-                    if len(buf) < _PDF_STRING_MAX:
-                        buf.append(val & 0xFF)
-                    continue
-                i += 1
-                scanned += 1
-                if len(buf) < _PDF_STRING_MAX:
-                    buf.append(_PDF_ESCAPES.get(e, e))
-                continue
-            if b == 0x28:  # nested '('
-                depth += 1
-            elif b == 0x29:  # ')'
-                depth -= 1
-                if depth == 0:
-                    i += 1
-                    break
-            if len(buf) < _PDF_STRING_MAX:
-                buf.append(b)
-            i += 1
-            scanned += 1
+        buf, nxt, closed = _pdf_literal_string(data, p_lit + 1, n)
         if buf:
-            chunk = _pdf_decode_chunk(bytes(buf))
-            if chunk:
-                chunks.append(chunk)
-                total += len(chunk)
+            emit(_pdf_decode_chunk(bytes(buf)))
+        if closed:
+            i = max(nxt, p_lit + 1)
+            continue
+        _pdf_recover_span(data, p_lit + 1, nxt, emit)
+        i = max(nxt, p_lit + 1)
     return b"\n".join(chunks)
 
 

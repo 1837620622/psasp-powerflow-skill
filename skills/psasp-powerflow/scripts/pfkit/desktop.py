@@ -176,6 +176,14 @@ def _consume_token(value):
     _CONSUMED_TOKENS[value] = now
 
 
+def _state_physical(path: Path, label: str):
+    """`_physical()` 遇链接、重解析点或硬链接等拒绝时，在报错中附上完整路径并保持 fail-closed。"""
+    try:
+        return _physical(path)
+    except Problem as exc:
+        raise Problem(f"本机令牌状态{label}（{path}）：{exc}，已拒绝写动作") from exc
+
+
 def _token_state_dir() -> Path:
     """本机私有状态目录；不可写时退回用户临时目录，均限制为仅当前账户可访问。"""
     uid = os.getuid() if hasattr(os, "getuid") else "user"
@@ -188,14 +196,14 @@ def _token_state_dir() -> Path:
     for folder in candidates:
         try:
             folder.mkdir(mode=0o700, exist_ok=True)
-            info = _physical(folder)
+            info = _state_physical(folder, "目录")
             if info is None or not stat.S_ISDIR(info.st_mode):
                 continue
             if os.name != "nt":
                 if info.st_uid != os.getuid():
                     continue
                 os.chmod(folder, 0o700)
-                info = _physical(folder)
+                info = _state_physical(folder, "目录")
                 if info is None or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or (info.st_mode & 0o077):
                     continue
             return folder
@@ -208,7 +216,7 @@ def _load_consumed(path: Path, now: int) -> dict[str, int]:
     """读取未过期的已消费令牌摘要；仅文件不存在时视为空集合，损坏/异常时 fail-closed 拒写。"""
     if not os.path.lexists(path):
         return {}
-    info = _physical(path)
+    info = _state_physical(path, "文件")
     check(info is not None and stat.S_ISREG(info.st_mode) and info.st_size <= 1_000_000,
           f"本机令牌状态文件损坏或类型异常（{path}），已拒绝写动作")
     try:
@@ -227,7 +235,7 @@ def _load_consumed(path: Path, now: int) -> dict[str, int]:
 
 def _save_consumed(path: Path, entries: dict[str, int]) -> None:
     if os.path.lexists(path):
-        existing = _physical(path)
+        existing = _state_physical(path, "文件")
         check(existing is not None and stat.S_ISREG(existing.st_mode),
               f"本机令牌状态文件为链接或非常规文件（{path}），已拒绝写动作")
     payload = json.dumps(entries, separators=(",", ":"), sort_keys=True).encode("ascii")
@@ -247,9 +255,9 @@ def _token_state_lock(folder: Path):
     """跨进程互斥锁，避免并发写动作同时通过重放检查。"""
     path = folder / _TOKEN_STATE_LOCK
     if os.path.lexists(path):
-        existing = _physical(path)
+        existing = _state_physical(path, "锁")
         check(existing is not None and stat.S_ISREG(existing.st_mode),
-              "本机令牌状态锁为链接或非常规文件，已拒绝写动作")
+              f"本机令牌状态锁为链接或非常规文件（{path}），已拒绝写动作")
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags, 0o600)
